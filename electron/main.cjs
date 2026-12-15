@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell } = require("electron");
+const { app, BrowserWindow, WebContentsView, ipcMain, shell } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const net = require("node:net");
@@ -7,8 +7,10 @@ const { spawn } = require("node:child_process");
 const APP_ROOT = path.resolve(__dirname, "..");
 const BRAND_CONFIG_PATH = path.join(APP_ROOT, "brand.config.json");
 const IMAGE_PLUGIN_ENTRY = path.join(APP_ROOT, "plugins", "brand-image-gen", "index.mjs");
+const TOPBAR_HEIGHT = 46;
 
 let mainWindow = null;
+let dshView = null;
 let dshProcess = null;
 let dshPort = null;
 let dshReadyUrl = "";
@@ -119,7 +121,54 @@ function emitDshStatus(status) {
   }
 }
 
+function updateDshViewBounds() {
+  if (!mainWindow || mainWindow.isDestroyed() || !dshView) return;
+  const [width, height] = mainWindow.getContentSize();
+  dshView.setBounds({
+    x: 0,
+    y: TOPBAR_HEIGHT,
+    width: Math.max(0, width),
+    height: Math.max(0, height - TOPBAR_HEIGHT),
+  });
+}
+
+function showDshView(url) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (!dshView) {
+    dshView = new WebContentsView({
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    });
+    dshView.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
+      if (/^https?:\/\//i.test(targetUrl)) {
+        shell.openExternal(targetUrl);
+      }
+      return { action: "deny" };
+    });
+    mainWindow.contentView.addChildView(dshView);
+  }
+  updateDshViewBounds();
+  dshView.setVisible(true);
+  if (url && dshView.webContents.getURL() !== url) {
+    dshView.webContents.loadURL(url);
+  }
+}
+
+function hideDshView() {
+  if (dshView) {
+    dshView.setVisible(false);
+    try {
+      dshView.webContents.loadURL("about:blank");
+    } catch {
+      // ignore
+    }
+  }
+}
+
 function stopDsh() {
+  hideDshView();
   if (dshProcess) {
     try {
       dshProcess.kill();
@@ -222,6 +271,7 @@ async function startDshForAccount(account, bootstrap) {
     return "";
   }
   dshReadyUrl = targetUrl;
+  showDshView(dshReadyUrl);
   emitDshStatus({ state: "ready", url: dshReadyUrl });
   return dshReadyUrl;
 }
@@ -282,6 +332,7 @@ function createWindow() {
     },
   });
 
+  mainWindow.on("resize", updateDshViewBounds);
   mainWindow.loadFile(path.join(__dirname, "shell.html"));
 }
 
