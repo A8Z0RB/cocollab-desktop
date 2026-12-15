@@ -6,7 +6,7 @@ const { spawn } = require("node:child_process");
 
 const APP_ROOT = path.resolve(__dirname, "..");
 const BRAND_CONFIG_PATH = path.join(APP_ROOT, "brand.config.json");
-const IMAGE_PLUGIN_DIR = path.join(APP_ROOT, "plugins", "brand-image-gen");
+const IMAGE_PLUGIN_ENTRY = path.join(APP_ROOT, "plugins", "brand-image-gen", "index.mjs");
 
 let mainWindow = null;
 let dshProcess = null;
@@ -107,7 +107,7 @@ ${modelLines}
 
 - insert:
     - id: brand-image-gen
-      name: ${yamlStr(IMAGE_PLUGIN_DIR)}
+      name: ${yamlStr(IMAGE_PLUGIN_ENTRY)}
 `;
 
   fs.writeFileSync(path.join(profileDir, "cordis.patch.yml"), patchYaml, "utf8");
@@ -168,7 +168,7 @@ async function startDshForAccount(account, bootstrap) {
   // Launch DSH using Electron's embedded Node.js runtime (no external Node needed)
   dshProcess = spawn(
     process.execPath,
-    [runnerPath, "--profile", "web", "--port", String(dshPort), "--host", "127.0.0.1"],
+    [runnerPath, "--profile", "web", "--port", String(dshPort), "--host", "127.0.0.1", "--no-open"],
     {
       cwd: app.getPath("home"),
       env: {
@@ -184,7 +184,25 @@ async function startDshForAccount(account, bootstrap) {
     }
   );
 
-  dshProcess.stdout.on("data", (d) => console.log("[dsh]", d.toString().trim()));
+  let detectedUrl = "";
+  const urlReadyPromise = new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(""), 45000);
+    dshProcess.stdout.on("data", (d) => {
+      const text = d.toString();
+      console.log("[dsh]", text.trim());
+      const m = text.match(/https?:\/\/127\.0\.0\.1:\d+[^\s]*/);
+      if (m && !detectedUrl) {
+        detectedUrl = m[0];
+        clearTimeout(timer);
+        resolve(detectedUrl);
+      }
+    });
+    dshProcess.on("exit", () => {
+      clearTimeout(timer);
+      resolve("");
+    });
+  });
+
   dshProcess.stderr.on("data", (d) => console.error("[dsh:err]", d.toString().trim()));
   dshProcess.on("exit", (code) => {
     console.log("[dsh] exited with code", code);
@@ -194,8 +212,11 @@ async function startDshForAccount(account, bootstrap) {
     }
   });
 
-  const targetUrl = `http://127.0.0.1:${dshPort}`;
-  const ready = await waitForHttp(targetUrl, 45000);
+  const targetUrl = (await urlReadyPromise) || `http://127.0.0.1:${dshPort}`;
+  if (!dshProcess) {
+    return "";
+  }
+  const ready = detectedUrl ? true : await waitForHttp(targetUrl, 15000);
   if (!ready) {
     emitDshStatus({ state: "error", message: "内置工作区启动超时，请检查日志" });
     return "";

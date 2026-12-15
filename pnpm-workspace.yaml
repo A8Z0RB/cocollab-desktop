@@ -1,3 +1,4 @@
+nodeLinker: hoisted
 allowBuilds:
   "@deepseek-ai/dsh-subprocess-local": true
   electron: true
