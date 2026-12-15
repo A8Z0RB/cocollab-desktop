@@ -29,7 +29,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build Windows installer & portable zip
-        run: pnpm build:win
+        run: pnpm exec electron-builder --win --publish never
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
@@ -38,7 +38,6 @@ jobs:
           path: |
             release/Cocollab Setup *.exe
             release/Cocollab-*-win.zip
-            release/latest.yml
 
       # ------------------------------------------------------------------
       # Optional: Free code signing via SignPath Foundation (for OSS repos)
@@ -66,4 +65,3 @@ jobs:
           files: |
             release/Cocollab Setup *.exe
             release/Cocollab-*-win.zip
-            release/latest.yml
