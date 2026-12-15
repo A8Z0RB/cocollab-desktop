@@ -1,0 +1,33 @@
+{
+  "brandName": "Cocollab",
+  "appId": "top.cocollab.desktop",
+  "gatewayOrigin": "https://api.cocollab.top",
+  "fallbackModels": {
+    "defaultLlm": "deepseek-flash",
+    "llm": [
+      { "id": "deepseek-flash", "label": "DeepSeek Flash（默认）", "group": "default" },
+      { "id": "gemini-4-neon", "label": "Gemini 4 Neon", "group": "default" },
+      { "id": "gemini-4-hydrogen", "label": "Gemini 4 Hydrogen", "group": "default" },
+      { "id": "gemini-4-carbon", "label": "Gemini 4 Carbon", "group": "default" },
+      { "id": "gemini-3.5-flash-lite", "label": "Gemini 3.5 Flash Lite", "group": "default" },
+      { "id": "qwen3.8-max", "label": "Qwen 3.8 Max", "group": "default" },
+      { "id": "qwen3.7-max", "label": "Qwen 3.7 Max", "group": "default" },
+      { "id": "kimi-k3.1-pro", "label": "Kimi K3.1 Pro", "group": "default" },
+      { "id": "kimi-k3", "label": "Kimi K3", "group": "default" },
+      { "id": "glm-5.3", "label": "GLM 5.3", "group": "default" },
+      { "id": "glm-5.3-flash", "label": "GLM 5.3 Flash", "group": "default" },
+      { "id": "minimax-m4", "label": "MiniMax M4", "group": "default" }
+    ],
+    "defaultImage": "gpt-image-2.6",
+    "image": [
+      { "id": "gpt-image-2.6", "label": "gpt-image-2.6", "supportsEdit": true },
+      { "id": "gpt-image-2.6-flare", "label": "gpt-image-2.6-flare", "supportsEdit": true },
+      { "id": "gpt-image-2.5", "label": "gpt-image-2.5", "supportsEdit": true },
+      { "id": "gpt-image-2.5-flare", "label": "gpt-image-2.5-flare", "supportsEdit": true },
+      { "id": "gemini-nano-banana-3", "label": "gemini-nano-banana-3", "supportsEdit": true },
+      { "id": "gemini-nano-banana-3-8K", "label": "gemini-nano-banana-3-8K", "supportsEdit": true },
+      { "id": "gemini-nano-banana-2.1", "label": "gemini-nano-banana-2.1", "supportsEdit": true },
+      { "id": "gemini-nano-banana-2.1-4k", "label": "gemini-nano-banana-2.1-4k", "supportsEdit": true }
+    ]
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "name": "cocollab-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "author": "A8Z0RB",
+  "homepage": "https://github.com/A8Z0RB/cocollab-desktop#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/A8Z0RB/cocollab-desktop.git"
+  },
+  "bugs": {
+    "url": "https://github.com/A8Z0RB/cocollab-desktop/issues"
+  },
+  "packageManager": "pnpm@12.9.1",
+  "description": "Cocollab Desktop powered by DeepSeek Harness (DSH) + Cocollab API",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "electron .",
+    "dsh:help": "dsh --help",
+    "build:win": "electron-builder --win",
+    "build:mac": "electron-builder --mac"
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh": "0.3.0-rc.2"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
+  }
+}
