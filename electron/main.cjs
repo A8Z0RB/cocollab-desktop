@@ -116,6 +116,39 @@ ${modelLines}
   config:
     credentialOnboarding: false
 
+- id: ui-settings-account
+  disabled: true
+
+- id: llm-deepseek-account
+  disabled: true
+
+- id: deepseek-chat-import
+  disabled: true
+
+- id: preset-chat
+  disabled: true
+
+- id: preset-ptc
+  disabled: true
+
+- id: preset-minimal
+  disabled: true
+
+- id: preset-cordis
+  disabled: true
+
+- id: creation-recommendations
+  disabled: true
+
+- id: client-ui-creation-recommendations
+  disabled: true
+
+- id: plugin-recommendations
+  disabled: true
+
+- id: client-ui-plugin-recommendations
+  disabled: true
+
 - id: ui-brand-official
   disabled: true
 
@@ -123,6 +156,21 @@ ${modelLines}
   disabled: true
 
 - id: ui-message-feedback
+  disabled: true
+
+- id: command-feedback
+  disabled: true
+
+- id: message-feedback
+  disabled: true
+
+- id: desktop-product-telemetry
+  disabled: true
+
+- id: product-analytics
+  disabled: true
+
+- id: session-telemetry-otel
   disabled: true
 
 - insert:

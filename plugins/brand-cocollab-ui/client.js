@@ -99,6 +99,7 @@ window.__ModuleLoader__.load({
       ['探索未至之境', '今天想一起构建什么？'],
       ['Into the Unknown', 'What shall we build today?'],
       ['未知への探求', '今日は何を一緒に作りましょうか？'],
+      ['选择 Agent 的工具和工作方式。日常任务用「标准模式」，扩展 DSH 的能力用「创造模式」。', '当前已锁定「标准模式」，专注高效编程、文件协作与智能对话。'],
       ['预览版', ''],
       ['Preview', ''],
       ['プレビュー', ''],
@@ -108,6 +109,10 @@ window.__ModuleLoader__.load({
       ['DeepSeek Account', 'Cocollab Account'],
       ['预览版说明', '欢迎使用 Cocollab'],
     ]);
+
+    const HIDDEN_ITEM_RE = /^(创建你的插件|浏览更多插件|安装第三方插件|添加插件|自定义插件|自定义插件索引|意见反馈|反馈|Create your plugin|Create plugin|Browse other plugins|Install third-party|Add plugin|Custom Plugin|Feedback|Contact us|登录\s*DeepSeek.*|DeepSeek\s*账号.*|Sign in to DeepSeek.*|DeepSeek Account)$/i;
+    const HIDDEN_MODE_RE = /^(创造模式|聊天模式|PTC\s*模式|极简模式|Creator\s*mode|Creator|Chat\s*mode|PTC\s*mode|Minimal\s*mode)$/i;
+    const HIDDEN_PLUGIN_CARD_RE = /(自定义插件索引|自定义插件|Custom Plugin Index|Install third-party|安装第三方插件|创建你的插件|Create your plugin)/i;
 
     function BrandMark({ size = 24 }) {
       return jsx('img', {
@@ -161,22 +166,33 @@ window.__ModuleLoader__.load({
     }
 
     function HeroBrandMark({ size = 36 }) {
-      return jsx('img', {
-        src: ICON_SRC,
-        alt: 'Cocollab',
-        width: size,
-        height: size,
-        className: 'cc-hero-mark',
-        style: {
-          width: size + 'px',
-          height: size + 'px',
-          borderRadius: Math.max(8, Math.round(size * 0.24)) + 'px',
-          display: 'block',
-          objectFit: 'cover',
-          flexShrink: 0,
-          boxShadow: '0 6px 18px rgba(74, 111, 165, 0.22)',
-        },
+      return jsx('span', {
+        className: 'cc-hero-mark-wrap',
+        children: jsx('img', {
+          src: ICON_SRC,
+          alt: 'Cocollab',
+          width: size,
+          height: size,
+          className: 'cc-hero-mark',
+          style: {
+            width: size + 'px',
+            height: size + 'px',
+            borderRadius: Math.max(8, Math.round(size * 0.24)) + 'px',
+            display: 'block',
+            objectFit: 'cover',
+            flexShrink: 0,
+            position: 'relative',
+            zIndex: 1,
+          },
+        }),
       });
+    }
+
+    function hideElement(el) {
+      if (!el || el.dataset.ccHidden === '1') return;
+      el.dataset.ccHidden = '1';
+      el.style.setProperty('display', 'none', 'important');
+      el.setAttribute('aria-hidden', 'true');
     }
 
     function installBrandSanitizer() {
@@ -187,10 +203,72 @@ window.__ModuleLoader__.load({
           document.title = document.title.replace(/DeepSeek Harness/gi, 'Cocollab');
         }
 
+        const isProtected = (el) =>
+          Boolean(el.closest('[data-message-id], .markdown, pre, code, [contenteditable="true"], textarea, input'));
+
+        // 1. Hide unwanted menu items, buttons, tabs, and mode options
+        const actionNodes = document.body.querySelectorAll('[role="menuitem"], [role="option"], [role="tab"], button, a');
+        for (const el of actionNodes) {
+          if (isProtected(el)) continue;
+          const raw = (el.textContent || '').trim();
+          const firstLine = raw.split(/[\r\n]/)[0].trim();
+          const aria = (el.getAttribute('aria-label') || '').trim();
+          const isMenuLike = el.matches('[role="menuitem"], [role="option"], [role="tab"]');
+
+          if (
+            HIDDEN_ITEM_RE.test(raw) ||
+            HIDDEN_ITEM_RE.test(firstLine) ||
+            HIDDEN_ITEM_RE.test(aria) ||
+            (isMenuLike && (HIDDEN_MODE_RE.test(firstLine) || /创建你的插件|安装第三方插件|意见反馈|自定义插件|DeepSeek/i.test(raw)))
+          ) {
+            const wrapper = el.closest('[role="menuitem"]') || el;
+            hideElement(wrapper);
+          }
+        }
+
+        // 2. Hide custom plugin index / third-party plugin cards & empty plugin groups
+        const pluginCards = document.body.querySelectorAll('[data-plugin-panel] li');
+        for (const card of pluginCards) {
+          if (HIDDEN_PLUGIN_CARD_RE.test(card.textContent || '')) {
+            hideElement(card);
+          }
+        }
+        const pluginGroups = document.body.querySelectorAll('[data-plugin-group]');
+        for (const group of pluginGroups) {
+          if (group.getAttribute('data-plugin-group') === 'bundles') {
+            hideElement(group);
+            continue;
+          }
+          const cards = group.querySelectorAll('li');
+          if (cards.length > 0 && Array.from(cards).every((c) => c.dataset.ccHidden === '1' || c.style.display === 'none')) {
+            hideElement(group);
+          }
+        }
+
+        // 3. Clean orphan separators or completely emptied menus
+        const menus = document.body.querySelectorAll('[role="menu"]');
+        for (const menu of menus) {
+          const children = Array.from(menu.children);
+          let seenVisibleItem = false;
+          for (const child of children) {
+            if (child.getAttribute('role') === 'separator') {
+              if (!seenVisibleItem) {
+                hideElement(child);
+              }
+            } else if (child.dataset.ccHidden !== '1' && child.style.display !== 'none') {
+              seenVisibleItem = true;
+            }
+          }
+          if (!seenVisibleItem && children.length > 0) {
+            hideElement(menu);
+          }
+        }
+
+        // 4. Scrub copy & DeepSeek / DSH strings cleanly
         const nodes = document.body.querySelectorAll('span, h1, h2, h3, p, button, a, div');
         for (const el of nodes) {
           if (el.children.length > 0) continue;
-          if (el.closest('[data-message-id], .markdown, pre, code, [contenteditable="true"], textarea, input')) continue;
+          if (isProtected(el)) continue;
           const raw = el.textContent || '';
           const txt = raw.trim();
           if (!txt) continue;
@@ -198,19 +276,28 @@ window.__ModuleLoader__.load({
           if (HERO_COPY_REPLACEMENTS.has(txt)) {
             const next = HERO_COPY_REPLACEMENTS.get(txt);
             if (next === '') {
-              el.style.display = 'none';
-            } else if (el.textContent !== next) {
-              el.textContent = next;
+              hideElement(el);
+            } else {
+              if (el.textContent !== next) {
+                el.textContent = next;
+              }
+              if (next === '今天想一起构建什么？' || next === 'What shall we build today?') {
+                el.classList.add('cc-hero-headline');
+              }
             }
             continue;
           }
 
-          if (/DeepSeek\s*Harness/i.test(txt) || /DSH/i.test(txt) || /DeepSeek(?!-)/i.test(txt)) {
+          if (txt === '今天想一起构建什么？' || txt === 'What shall we build today?') {
+            el.classList.add('cc-hero-headline');
+          }
+
+          if (/DeepSeek\s*Harness/i.test(txt) || /\bDSH\b/i.test(txt) || /DeepSeek(?!-)/i.test(txt)) {
             const replaced = raw
               .replace(/DeepSeek\s*Harness/gi, 'Cocollab')
               .replace(/接近\s*DeepSeek\s*网页端(?:或\s*App)?的/gi, '专注纯粹对话与思考的')
               .replace(/DeepSeek(?!-)/gi, 'Cocollab')
-              .replace(/DSH/gi, 'Cocollab');
+              .replace(/\bDSH\b/gi, 'Cocollab');
             if (el.textContent !== replaced) {
               el.textContent = replaced;
             }
@@ -280,14 +367,17 @@ window.__ModuleLoader__.load({
     stylesheets: {
       'brand-cocollab-ui/claude-theme.css': {
         text: () => `
+          /* ---- Gemini-inspired fluid motion + Claude low-saturation slate-blue UI ---- */
           :root, body, body[data-ds-dark-theme] {
             color-scheme: light !important;
-            --ds-ease-in-out: cubic-bezier(0.22, 1, 0.36, 1) !important;
-            --ds-transition-duration: 0.22s !important;
-            --ds-transition-duration-fast: 0.14s !important;
-            --ds-transition-duration-slow: 0.34s !important;
+            --cc-ease-gemini: cubic-bezier(0.05, 0.7, 0.1, 1.0);
+            --cc-ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+            --ds-ease-in-out: cubic-bezier(0.05, 0.7, 0.1, 1.0) !important;
+            --ds-transition-duration: 0.28s !important;
+            --ds-transition-duration-fast: 0.16s !important;
+            --ds-transition-duration-slow: 0.42s !important;
             --dsw-radius-md: 14px !important;
-            --dsw-radius-lg: 18px !important;
+            --dsw-radius-lg: 20px !important;
           }
 
           body, body[data-ds-dark-theme] {
@@ -295,58 +385,254 @@ window.__ModuleLoader__.load({
             color: #1a2433 !important;
           }
 
-          @keyframes ccFadeSlideUp {
-            from { opacity: 0; transform: translateY(8px); }
-            to   { opacity: 1; transform: translateY(0); }
-          }
-          @keyframes ccHeroBreath {
-            0%, 100% { transform: scale(1); box-shadow: 0 6px 18px rgba(74, 111, 165, 0.20); }
-            50%      { transform: scale(1.03); box-shadow: 0 10px 26px rgba(74, 111, 165, 0.28); }
+          /* ---- Structural Hiding Rules ---- */
+          [data-plugin-toolbar] [role="group"],
+          [data-plugin-toolbar] button[aria-label*="添加插件"],
+          [data-plugin-toolbar] button[aria-label*="Add plugin"],
+          [data-plugin-toolbar] button[aria-label*="安装"],
+          [data-plugin-group="bundles"],
+          [data-agent-preset-id]:not([data-agent-preset-id="standard"]) {
+            display: none !important;
           }
 
-          .cc-hero-mark {
-            animation: ccHeroBreath 4.2s ease-in-out infinite;
+          /* ---- Google Gemini Keyframes ---- */
+          @keyframes ccGeminiRiseIn {
+            from {
+              opacity: 0;
+              transform: translateY(12px) scale(0.985);
+              filter: blur(2px);
+            }
+            to {
+              opacity: 1;
+              transform: translateY(0) scale(1);
+              filter: blur(0);
+            }
           }
+
+          @keyframes ccGeminiSparkEnter {
+            0% {
+              opacity: 0;
+              transform: scale(0.76) rotate(-14deg);
+            }
+            65% {
+              opacity: 1;
+              transform: scale(1.06) rotate(2deg);
+            }
+            100% {
+              opacity: 1;
+              transform: scale(1) rotate(0deg);
+            }
+          }
+
+          @keyframes ccGeminiHaloBreath {
+            0%, 100% {
+              opacity: 0.55;
+              transform: scale(0.96) rotate(0deg);
+            }
+            50% {
+              opacity: 0.92;
+              transform: scale(1.16) rotate(180deg);
+            }
+          }
+
+          @keyframes ccGeminiTextSweep {
+            0% {
+              opacity: 0;
+              transform: translateY(8px);
+              background-position: 120% 50%;
+            }
+            35% {
+              opacity: 1;
+            }
+            100% {
+              opacity: 1;
+              transform: translateY(0);
+              background-position: 0% 50%;
+            }
+          }
+
+          @keyframes ccGeminiPopoverIn {
+            from {
+              opacity: 0;
+              transform: translateY(-4px) scale(0.96);
+            }
+            to {
+              opacity: 1;
+              transform: translateY(0) scale(1);
+            }
+          }
+
+          @keyframes ccGeminiModalIn {
+            from {
+              opacity: 0;
+              transform: translateY(10px) scale(0.97);
+            }
+            to {
+              opacity: 1;
+              transform: translateY(0) scale(1);
+            }
+          }
+
+          @keyframes ccGeminiFocusPulse {
+            0%, 100% {
+              box-shadow:
+                0 10px 36px rgba(74, 111, 165, 0.12),
+                0 0 0 2.5px rgba(74, 111, 165, 0.14);
+            }
+            50% {
+              box-shadow:
+                0 14px 42px rgba(74, 111, 165, 0.18),
+                0 0 0 4px rgba(110, 148, 200, 0.18);
+            }
+          }
+
+          @keyframes ccGeminiShimmerWave {
+            0% { background-position: 200% 0; }
+            100% { background-position: -200% 0; }
+          }
+
+          /* ---- Hero Sparkle Mark & Headline (Gemini Web Greeting Motion) ---- */
+          .cc-hero-mark-wrap {
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+          }
+          .cc-hero-mark-wrap::before {
+            content: "";
+            position: absolute;
+            inset: -10px;
+            border-radius: 50%;
+            background: conic-gradient(
+              from 0deg,
+              rgba(74, 111, 165, 0.22),
+              rgba(138, 174, 224, 0.32),
+              rgba(214, 228, 247, 0.16),
+              rgba(74, 111, 165, 0.22)
+            );
+            filter: blur(10px);
+            animation: ccGeminiHaloBreath 6.5s ease-in-out infinite;
+            pointer-events: none;
+            z-index: 0;
+          }
+          .cc-hero-mark {
+            box-shadow: 0 8px 22px rgba(74, 111, 165, 0.22);
+            animation: ccGeminiSparkEnter 620ms var(--cc-ease-gemini) both;
+            transition: transform 280ms var(--cc-ease-gemini), box-shadow 280ms ease;
+          }
+          .cc-hero-mark:hover {
+            transform: scale(1.06) rotate(3deg);
+            box-shadow: 0 12px 28px rgba(74, 111, 165, 0.30);
+          }
+
+          .cc-hero-headline {
+            background: linear-gradient(108deg, #1a2433 0%, #1a2433 36%, #4a6fa5 50%, #7aa0d6 58%, #1a2433 74%, #1a2433 100%);
+            background-size: 240% 100%;
+            -webkit-background-clip: text;
+            background-clip: text;
+            -webkit-text-fill-color: transparent;
+            animation: ccGeminiTextSweep 950ms var(--cc-ease-gemini) both;
+          }
+
           .cc-brand-mark {
-            transition: transform 200ms cubic-bezier(0.34, 1.4, 0.64, 1);
+            transition: transform 240ms var(--cc-ease-spring);
           }
           .cc-brand-mark:hover {
-            transform: scale(1.06);
+            transform: scale(1.08) rotate(-2deg);
           }
 
+          /* ---- Sidebar, Navigation & Interactive Micro-interactions ---- */
           aside, nav, [data-sidebar-scrollport] {
-            transition: background-color 220ms cubic-bezier(0.22, 1, 0.36, 1), border-color 220ms ease;
-          }
-
-          button, a, [role="button"] {
             transition:
-              background-color 160ms ease,
-              border-color 160ms ease,
-              color 160ms ease,
-              box-shadow 180ms ease,
-              transform 160ms cubic-bezier(0.34, 1.4, 0.64, 1);
-          }
-          button:active:not(:disabled), [role="button"]:active {
-            transform: scale(0.975);
+              width 320ms var(--cc-ease-gemini),
+              background-color 240ms var(--cc-ease-gemini),
+              border-color 240ms ease;
           }
 
+          button, a, [role="button"], [role="menuitem"], [role="option"] {
+            transition:
+              background-color 180ms var(--cc-ease-gemini),
+              border-color 180ms ease,
+              color 180ms ease,
+              box-shadow 220ms var(--cc-ease-gemini),
+              transform 220ms var(--cc-ease-spring);
+          }
+          button:active:not(:disabled), [role="button"]:active, [role="menuitem"]:active {
+            transform: scale(0.968);
+          }
+
+          /* ---- Gemini Floating Composer Pill ---- */
           [data-composer-card] {
             background: #ffffff !important;
             border: 1px solid rgba(74, 111, 165, 0.18) !important;
-            border-radius: 18px !important;
-            box-shadow: 0 6px 28px rgba(36, 62, 102, 0.07), 0 1px 3px rgba(36, 62, 102, 0.04) !important;
-            transition: border-color 220ms ease, box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1) !important;
-            animation: ccFadeSlideUp 320ms cubic-bezier(0.22, 1, 0.36, 1);
+            border-radius: 22px !important;
+            box-shadow:
+              0 8px 30px rgba(36, 62, 102, 0.06),
+              0 1px 3px rgba(36, 62, 102, 0.04) !important;
+            transition:
+              border-color 260ms var(--cc-ease-gemini),
+              box-shadow 320ms var(--cc-ease-gemini),
+              transform 280ms var(--cc-ease-gemini) !important;
+            animation: ccGeminiRiseIn 460ms var(--cc-ease-gemini) both;
+          }
+          [data-composer-card]:hover {
+            border-color: rgba(74, 111, 165, 0.30) !important;
+            box-shadow:
+              0 10px 34px rgba(36, 62, 102, 0.085),
+              0 2px 6px rgba(36, 62, 102, 0.04) !important;
           }
           [data-composer-card]:focus-within {
-            border-color: rgba(74, 111, 165, 0.48) !important;
-            box-shadow: 0 10px 34px rgba(74, 111, 165, 0.12), 0 0 0 3px rgba(74, 111, 165, 0.12) !important;
+            border-color: rgba(74, 111, 165, 0.56) !important;
+            animation: ccGeminiFocusPulse 3.2s ease-in-out infinite;
+          }
+
+          /* ---- Message Turns, Cards, Popovers & Modals ---- */
+          [data-message-id] {
+            animation: ccGeminiRiseIn 360ms var(--cc-ease-gemini) both;
+          }
+
+          [role="menu"], [role="listbox"] {
+            animation: ccGeminiPopoverIn 210ms var(--cc-ease-gemini) both;
+            transform-origin: top center;
+          }
+          [role="dialog"] {
+            animation: ccGeminiModalIn 280ms var(--cc-ease-gemini) both;
+          }
+
+          [data-plugin-panel] li,
+          [data-agent-preset-id] {
+            transition:
+              transform 260ms var(--cc-ease-gemini),
+              box-shadow 260ms var(--cc-ease-gemini),
+              border-color 200ms ease,
+              background-color 200ms ease !important;
+          }
+          [data-plugin-panel] li:hover,
+          [data-agent-preset-id]:hover {
+            transform: translateY(-1.5px);
+            box-shadow: 0 6px 18px rgba(74, 111, 165, 0.09);
+          }
+
+          /* ---- Gemini Liquid Skeleton / Shimmer Loading ---- */
+          [aria-busy="true"] [role="status"],
+          [data-dsh-skeleton] {
+            background: linear-gradient(90deg, rgba(74, 111, 165, 0.05) 25%, rgba(74, 111, 165, 0.14) 50%, rgba(74, 111, 165, 0.05) 75%);
+            background-size: 200% 100%;
+            animation: ccGeminiShimmerWave 1.6s linear infinite;
           }
 
           main {
             background:
-              radial-gradient(880px 440px at 50% -6%, rgba(74, 111, 165, 0.06), transparent 72%),
+              radial-gradient(920px 460px at 50% -6%, rgba(74, 111, 165, 0.065), transparent 72%),
               #ffffff !important;
+          }
+
+          @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+              animation-duration: 0.01ms !important;
+              animation-iteration-count: 1 !important;
+              transition-duration: 0.01ms !important;
+            }
           }
         `,
       },
