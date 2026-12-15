@@ -74,6 +74,7 @@ export function apply(ctx) {
       output: {
         schema: {
           type: "object",
+          additionalProperties: false,
           properties: {
             model: { type: "string", required: true },
             filePath: { type: "string", required: true },
@@ -152,6 +153,7 @@ export function apply(ctx) {
       output: {
         schema: {
           type: "object",
+          additionalProperties: false,
           properties: {
             model: { type: "string", required: true },
             filePath: { type: "string", required: true },
