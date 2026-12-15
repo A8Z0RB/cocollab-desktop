@@ -7,6 +7,14 @@ contextBridge.exposeInMainWorld("brandApi", {
   refreshBalance: () => ipcRenderer.invoke("brand:refreshBalance"),
   logout: () => ipcRenderer.invoke("brand:logout"),
   openExternal: (url) => ipcRenderer.invoke("brand:openExternal", url),
+  windowMinimize: () => ipcRenderer.invoke("window:minimize"),
+  windowToggleMaximize: () => ipcRenderer.invoke("window:toggleMaximize"),
+  windowClose: () => ipcRenderer.invoke("window:close"),
+  onWindowState: (cb) => {
+    const listener = (_event, state) => cb(state);
+    ipcRenderer.on("window:state", listener);
+    return () => ipcRenderer.removeListener("window:state", listener);
+  },
   onDshStatus: (cb) => {
     const listener = (_event, status) => cb(status);
     ipcRenderer.on("dsh:status", listener);

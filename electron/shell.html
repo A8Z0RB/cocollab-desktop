@@ -6,128 +6,441 @@
   <title>Cocollab</title>
   <style>
     :root {
-      --bg: #0f1117;
-      --surface: #171a23;
-      --border: #262b38;
-      --text: #e6e9f2;
-      --muted: #8b93a7;
-      --accent: #4f7cff;
-      --accent-hover: #3b68eb;
-      --ok: #22c55e;
-      --danger: #ef4444;
+      /* Claude Code Desktop inspired layout + low-saturation slate-blue & crisp white palette */
+      --bg-canvas: #ffffff;
+      --bg-shell: #f4f7fb;
+      --bg-subtle: #edf2f8;
+      --bg-surface: #ffffff;
+      --bg-hover: rgba(74, 111, 165, 0.08);
+      --bg-active: rgba(74, 111, 165, 0.14);
+      --border-hairline: rgba(74, 111, 165, 0.14);
+      --border-strong: rgba(74, 111, 165, 0.24);
+      --text-primary: #1a2433;
+      --text-secondary: #52637a;
+      --text-muted: #7c8da3;
+      --accent: #4a6fa5;
+      --accent-hover: #3c5d8f;
+      --accent-soft: #e9f0f8;
+      --accent-ring: rgba(74, 111, 165, 0.18);
+      --danger: #c94a4a;
+      --danger-bg: rgba(201, 74, 74, 0.08);
+      --danger-border: rgba(201, 74, 74, 0.24);
+      --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+      --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+      --shadow-card: 0 18px 48px rgba(36, 62, 102, 0.08), 0 1px 3px rgba(36, 62, 102, 0.05);
+      --shadow-pill: 0 1px 2px rgba(36, 62, 102, 0.05);
     }
+
     * { box-sizing: border-box; }
+
     html, body {
       margin: 0; padding: 0; width: 100%; height: 100%;
-      background: var(--bg); color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg-canvas); color: var(--text-primary);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      -webkit-font-smoothing: antialiased;
       overflow: hidden;
+      user-select: none;
     }
+
     .app-shell {
       display: flex; flex-direction: column; height: 100vh; width: 100vw;
+      background: var(--bg-canvas);
     }
+
+    /* ---- Claude Code Desktop style unified frameless titlebar ---- */
     .topbar {
-      height: 46px; padding: 0 14px;
-      background: var(--surface); border-bottom: 1px solid var(--border);
+      height: 44px; padding: 0 14px;
+      background: var(--bg-shell);
+      border-bottom: 1px solid var(--border-hairline);
       display: flex; align-items: center; justify-content: space-between;
       gap: 12px; flex-shrink: 0;
+      -webkit-app-region: drag;
+      transition: background-color 200ms var(--ease-out-expo);
     }
+
+    .bar-left {
+      display: flex; align-items: center; gap: 12px;
+      min-width: 0;
+    }
+
+    /* ---- macOS / Claude Desktop Traffic Lights ---- */
+    .traffic-lights {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 4px 2px;
+      -webkit-app-region: no-drag;
+    }
+
+    .tl-btn {
+      position: relative;
+      width: 12px; height: 12px; border-radius: 50%;
+      border: 0.5px solid rgba(0, 0, 0, 0.12);
+      padding: 0; margin: 0;
+      display: inline-flex; align-items: center; justify-content: center;
+      cursor: pointer; outline: none;
+      transition:
+        transform 180ms var(--ease-spring),
+        background-color 180ms ease,
+        border-color 180ms ease,
+        box-shadow 180ms ease;
+    }
+
+    .tl-close { background: #ff5f57; border-color: rgba(224, 68, 62, 0.45); }
+    .tl-min   { background: #febc2e; border-color: rgba(216, 158, 36, 0.45); }
+    .tl-max   { background: #28c840; border-color: rgba(31, 168, 52, 0.45); }
+
+    body.window-unfocused .tl-btn {
+      background: #cbd5e1;
+      border-color: rgba(100, 116, 139, 0.25);
+    }
+    body.window-unfocused .traffic-lights:hover .tl-close { background: #ff5f57; }
+    body.window-unfocused .traffic-lights:hover .tl-min   { background: #febc2e; }
+    body.window-unfocused .traffic-lights:hover .tl-max   { background: #28c840; }
+
+    .tl-btn svg {
+      width: 8px; height: 8px;
+      opacity: 0;
+      transform: scale(0.6);
+      color: rgba(30, 30, 30, 0.78);
+      transition:
+        opacity 150ms var(--ease-out-expo),
+        transform 180ms var(--ease-spring);
+      pointer-events: none;
+    }
+
+    .traffic-lights:hover .tl-btn svg,
+    .tl-btn:focus-visible svg {
+      opacity: 1;
+      transform: scale(1);
+    }
+
+    .tl-btn:hover {
+      transform: scale(1.12);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
+    }
+
+    .tl-btn:active {
+      transform: scale(0.9);
+      filter: brightness(0.9);
+    }
+
+    .divider-v {
+      width: 1px; height: 14px;
+      background: var(--border-hairline);
+    }
+
     .brand {
-      display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px;
+      display: flex; align-items: center; gap: 8px;
+      font-weight: 600; font-size: 13.5px; letter-spacing: -0.01em;
+      color: var(--text-primary);
     }
+
     .brand-icon {
-      width: 22px; height: 22px; border-radius: 5px; object-fit: cover;
+      width: 20px; height: 20px; border-radius: 5px; object-fit: cover;
+      box-shadow: 0 1px 2px rgba(36, 62, 102, 0.15);
     }
+
+    .brand-badge {
+      font-size: 10px; font-weight: 600;
+      padding: 1px 6px; border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid rgba(74, 111, 165, 0.16);
+      letter-spacing: 0.03em;
+    }
+
+    /* ---- Topbar Right Controls ---- */
     .bar-right {
-      display: flex; align-items: center; gap: 10px; font-size: 13px;
+      display: flex; align-items: center; gap: 8px; font-size: 12.5px;
+      -webkit-app-region: no-drag;
+      animation: fadeSlideDown 280ms var(--ease-out-expo);
     }
+
+    .user-chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      color: var(--text-secondary); font-weight: 500;
+      padding: 3px 8px; border-radius: 7px;
+    }
+    .user-dot {
+      width: 6px; height: 6px; border-radius: 50%;
+      background: #4d8b6f;
+      box-shadow: 0 0 0 2px rgba(77, 139, 111, 0.18);
+    }
+
     .pill {
       display: inline-flex; align-items: center; gap: 6px;
-      background: #1f2432; border: 1px solid var(--border);
-      border-radius: 999px; padding: 4px 12px; color: var(--text);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      box-shadow: var(--shadow-pill);
+      border-radius: 999px; padding: 3px 11px;
+      color: var(--text-secondary);
+      transition: border-color 180ms ease, transform 180ms var(--ease-out-expo);
     }
-    .pill .val { font-weight: 600; color: #7dd3fc; }
+    .pill:hover { border-color: var(--border-strong); }
+    .pill .val { font-weight: 600; color: var(--accent); font-variant-numeric: tabular-nums; }
+
     .btn {
-      background: #232838; color: var(--text); border: 1px solid var(--border);
-      border-radius: 6px; padding: 5px 10px; font-size: 12px; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      border: 1px solid var(--border-hairline);
+      border-radius: 8px; padding: 4px 10px; height: 28px;
+      font-size: 12px; font-weight: 500; cursor: pointer;
+      box-shadow: var(--shadow-pill);
+      transition:
+        background-color 160ms ease,
+        border-color 160ms ease,
+        transform 160ms var(--ease-spring),
+        box-shadow 160ms ease;
     }
-    .btn:hover { background: #2c3347; }
+    .btn:hover:not(:disabled) {
+      background: var(--bg-subtle);
+      border-color: var(--border-strong);
+      transform: translateY(-0.5px);
+    }
+    .btn:active:not(:disabled) { transform: scale(0.97); }
+    .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+
+    .btn-icon { width: 28px; padding: 0; }
+    .btn-icon.spinning svg { animation: spin360 600ms var(--ease-out-expo); }
+
     .btn-primary {
-      background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 500;
+      background: var(--accent); border-color: var(--accent); color: #ffffff;
+      box-shadow: 0 1px 3px rgba(74, 111, 165, 0.28);
     }
-    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent-hover); border-color: var(--accent-hover);
+      box-shadow: 0 3px 8px rgba(74, 111, 165, 0.32);
+    }
+
+    /* ---- Workspace / Overlays ---- */
     .workspace {
-      position: relative; flex: 1; width: 100%; background: var(--bg);
+      position: relative; flex: 1; width: 100%;
+      background:
+        radial-gradient(900px 520px at 50% -10%, rgba(74, 111, 165, 0.08), transparent 70%),
+        linear-gradient(180deg, #f9fbfe 0%, #ffffff 42%);
     }
+
     .overlay {
-      position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-      padding: 20px; background: var(--bg);
+      position: absolute; inset: 0;
+      display: flex; align-items: center; justify-content: center;
+      padding: 24px;
     }
+
     .card {
-      width: 100%; max-width: 420px;
-      background: var(--surface); border: 1px solid var(--border);
-      border-radius: 12px; padding: 24px;
+      width: 100%; max-width: 416px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: 20px; padding: 28px;
+      box-shadow: var(--shadow-card);
+      animation: fadeSlideUp 380ms var(--ease-out-expo);
     }
-    .card h2 { margin: 0 0 6px; font-size: 18px; }
-    .card p.sub { margin: 0 0 18px; font-size: 13px; color: var(--muted); }
+
+    .card-head {
+      display: flex; align-items: center; gap: 12px; margin-bottom: 10px;
+    }
+    .card-logo {
+      width: 38px; height: 38px; border-radius: 10px; object-fit: cover;
+      box-shadow: 0 4px 12px rgba(74, 111, 165, 0.22);
+    }
+    .card h2 {
+      margin: 0; font-size: 19px; font-weight: 650;
+      letter-spacing: -0.02em; color: var(--text-primary);
+    }
+    .card p.sub {
+      margin: 0 0 20px; font-size: 13px; line-height: 1.55; color: var(--text-secondary);
+    }
+
+    /* Segmented control with Claude-style smooth pill */
     .tabs {
-      display: flex; gap: 8px; margin-bottom: 16px;
+      position: relative;
+      display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
+      padding: 4px; margin-bottom: 18px;
+      background: var(--bg-shell);
+      border: 1px solid var(--border-hairline);
+      border-radius: 11px;
     }
+    .tab-slider {
+      position: absolute; top: 4px; left: 4px;
+      width: calc(50% - 4px); height: calc(100% - 8px);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: 8px;
+      box-shadow: 0 1px 3px rgba(36, 62, 102, 0.08);
+      transition: transform 240ms var(--ease-out-expo);
+      pointer-events: none;
+    }
+    .tabs[data-active="key"] .tab-slider { transform: translateX(100%); }
+
     .tab {
-      flex: 1; text-align: center; padding: 7px; border-radius: 6px;
-      border: 1px solid var(--border); background: transparent; color: var(--muted);
-      cursor: pointer; font-size: 13px;
+      position: relative; z-index: 1;
+      text-align: center; padding: 7px 8px; border-radius: 8px;
+      border: none; background: transparent; color: var(--text-secondary);
+      cursor: pointer; font-size: 12.5px; font-weight: 500;
+      transition: color 180ms ease;
     }
-    .tab.active {
-      background: #23293a; color: var(--text); border-color: var(--accent);
+    .tab.active { color: var(--text-primary); font-weight: 600; }
+
+    .field { margin-bottom: 14px; }
+    .field label {
+      display: block; font-size: 12px; font-weight: 500;
+      color: var(--text-secondary); margin-bottom: 6px;
     }
-    .field { margin-bottom: 12px; }
-    .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 5px; }
     .field input {
-      width: 100%; padding: 9px 11px; border-radius: 6px;
-      border: 1px solid var(--border); background: #0f1219; color: var(--text);
-      font-size: 13px; outline: none;
+      width: 100%; padding: 10px 12px; border-radius: 10px;
+      border: 1px solid var(--border-hairline);
+      background: #fbfcfe; color: var(--text-primary);
+      font-size: 13.5px; outline: none;
+      transition: border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
     }
-    .field input:focus { border-color: var(--accent); }
+    .field input::placeholder { color: var(--text-muted); }
+    .field input:focus {
+      background: #ffffff;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-ring);
+    }
+
     .error-msg {
-      color: #fca5a5; background: rgba(239,68,68,0.12); border: 1px solid rgba(239,68,68,0.3);
-      border-radius: 6px; padding: 8px 10px; font-size: 12px; margin-bottom: 12px; display: none;
+      color: var(--danger);
+      background: var(--danger-bg);
+      border: 1px solid var(--danger-border);
+      border-radius: 10px; padding: 9px 12px;
+      font-size: 12.5px; margin-bottom: 14px; display: none;
+      animation: fadeSlideUp 200ms var(--ease-out-expo);
     }
+
     .submit-btn {
-      width: 100%; padding: 10px; font-size: 14px; border-radius: 8px;
+      width: 100%; height: 38px; font-size: 13.5px; font-weight: 600;
+      border-radius: 10px; margin-top: 2px;
     }
+
     .links {
-      margin-top: 14px; display: flex; justify-content: space-between; font-size: 12px; color: var(--muted);
+      margin-top: 16px; display: flex; justify-content: space-between;
+      font-size: 12px; color: var(--text-muted);
     }
-    .links a { color: #7aa2ff; text-decoration: none; cursor: pointer; }
+    .links a {
+      color: var(--accent); text-decoration: none; cursor: pointer; font-weight: 500;
+      transition: opacity 150ms ease;
+    }
+    .links a:hover { opacity: 0.78; text-decoration: underline; }
+
     details.advanced {
-      margin-top: 14px; border-top: 1px solid var(--border); padding-top: 10px;
-      font-size: 12px; color: var(--muted);
+      margin-top: 14px; border-top: 1px solid var(--border-hairline); padding-top: 12px;
+      font-size: 12px; color: var(--text-muted);
     }
     details.advanced summary {
       cursor: pointer; user-select: none; list-style: none;
+      transition: color 150ms ease;
     }
+    details.advanced summary:hover { color: var(--text-secondary); }
     details.advanced summary::-webkit-details-marker { display: none; }
-    details.advanced .adv-body { margin-top: 10px; }
+    details.advanced .adv-body {
+      margin-top: 10px;
+      animation: fadeSlideUp 200ms var(--ease-out-expo);
+    }
+
+    /* ---- Claude-style Loading State ---- */
+    .loading-card {
+      display: flex; flex-direction: column; align-items: center; gap: 14px;
+      padding: 28px 36px; border-radius: 18px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      box-shadow: var(--shadow-card);
+      animation: fadeSlideUp 280ms var(--ease-out-expo);
+    }
+    .loading-pulse {
+      position: relative; width: 44px; height: 44px;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .loading-pulse::before {
+      content: ""; position: absolute; inset: -4px; border-radius: 14px;
+      border: 2px solid rgba(74, 111, 165, 0.25);
+      animation: pulseRing 1.8s var(--ease-out-expo) infinite;
+    }
+    .loading-pulse img {
+      width: 40px; height: 40px; border-radius: 10px;
+    }
     .status-box {
-      text-align: center; color: var(--muted); font-size: 14px;
+      text-align: center; color: var(--text-secondary); font-size: 13.5px; font-weight: 500;
+    }
+    .shimmer-bar {
+      width: 140px; height: 3px; border-radius: 999px;
+      background: var(--bg-subtle); overflow: hidden; position: relative;
+    }
+    .shimmer-bar::after {
+      content: ""; position: absolute; inset: 0; width: 55%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, transparent, var(--accent), transparent);
+      animation: shimmerSlide 1.3s ease-in-out infinite;
+    }
+
+    @keyframes fadeSlideUp {
+      from { opacity: 0; transform: translateY(10px) scale(0.985); }
+      to   { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    @keyframes fadeSlideDown {
+      from { opacity: 0; transform: translateY(-6px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes pulseRing {
+      0%   { transform: scale(0.92); opacity: 0.9; }
+      70%  { transform: scale(1.22); opacity: 0; }
+      100% { transform: scale(1.22); opacity: 0; }
+    }
+    @keyframes shimmerSlide {
+      0%   { transform: translateX(-110%); }
+      100% { transform: translateX(220%); }
+    }
+    @keyframes spin360 {
+      from { transform: rotate(0deg); }
+      to   { transform: rotate(360deg); }
     }
   </style>
 </head>
 <body>
   <div class="app-shell">
-    <header class="topbar">
-      <div class="brand">
-        <img class="brand-icon" src="./icon.png" alt="Cocollab" />
-        <span id="brandName">Cocollab</span>
+    <header class="topbar" id="topbar">
+      <div class="bar-left">
+        <div class="traffic-lights" aria-label="窗口控制">
+          <button class="tl-btn tl-close" id="btnWinClose" title="关闭" aria-label="关闭">
+            <svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+              <path d="M2.2 2.2L7.8 7.8M7.8 2.2L2.2 7.8" />
+            </svg>
+          </button>
+          <button class="tl-btn tl-min" id="btnWinMin" title="最小化" aria-label="最小化">
+            <svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+              <path d="M2 5H8" />
+            </svg>
+          </button>
+          <button class="tl-btn tl-max" id="btnWinMax" title="最大化 / 全屏" aria-label="最大化">
+            <svg id="iconWinMax" viewBox="0 0 10 10" fill="currentColor">
+              <path d="M2.2 2.2H6L2.2 6V2.2ZM7.8 7.8H4L7.8 4V7.8Z" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="divider-v"></div>
+
+        <div class="brand">
+          <img class="brand-icon" src="./icon.png" alt="Cocollab" />
+          <span id="brandName">Cocollab</span>
+          <span class="brand-badge">Desktop</span>
+        </div>
       </div>
+
       <div class="bar-right" id="accountBar" style="display: none;">
-        <span id="userName" style="color: var(--muted);"></span>
+        <span class="user-chip">
+          <span class="user-dot"></span>
+          <span id="userName"></span>
+        </span>
         <div class="pill" title="当前可用余额">
           <span>余额</span>
           <span class="val" id="balanceText">--</span>
         </div>
-        <button class="btn" id="btnRefresh">刷新</button>
+        <button class="btn btn-icon" id="btnRefresh" title="刷新余额" aria-label="刷新余额">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.67M13.5 2.5v2.75h-2.75" />
+          </svg>
+        </button>
         <button class="btn btn-primary" id="btnTopup">充值</button>
         <button class="btn" id="btnLogout">切换账号</button>
       </div>
@@ -135,15 +448,25 @@
 
     <main class="workspace">
       <div class="overlay" id="loadingOverlay" style="display: none;">
-        <div class="status-box" id="loadingText">正在启动内置 AI 工作区...</div>
+        <div class="loading-card">
+          <div class="loading-pulse">
+            <img src="./icon.png" alt="Cocollab" />
+          </div>
+          <div class="status-box" id="loadingText">正在准备 AI 工作区...</div>
+          <div class="shimmer-bar"></div>
+        </div>
       </div>
 
       <div class="overlay" id="loginOverlay">
         <div class="card">
-          <h2 id="loginTitle">登录 Cocollab</h2>
-          <p class="sub">登录后自动配置大模型与生图接口，无需手动安装环境或填写 API。</p>
+          <div class="card-head">
+            <img class="card-logo" src="./icon.png" alt="Cocollab" />
+            <h2 id="loginTitle">登录 Cocollab</h2>
+          </div>
+          <p class="sub">登录后自动配置大模型与生图接口，开箱即用。</p>
 
-          <div class="tabs">
+          <div class="tabs" id="loginTabs" data-active="account">
+            <div class="tab-slider"></div>
             <button class="tab active" id="tabAccount">账号密码登录</button>
             <button class="tab" id="tabKey">API 令牌登录</button>
           </div>
@@ -195,6 +518,26 @@
 
     const el = (id) => document.getElementById(id);
 
+    // ---- Frameless window controls ----
+    el("btnWinClose").onclick = () => window.brandApi.windowClose();
+    el("btnWinMin").onclick = () => window.brandApi.windowMinimize();
+    el("btnWinMax").onclick = () => window.brandApi.windowToggleMaximize();
+    el("topbar").ondblclick = (e) => {
+      if (!e.target.closest("button, .bar-right, .traffic-lights")) {
+        window.brandApi.windowToggleMaximize();
+      }
+    };
+
+    window.brandApi.onWindowState((st) => {
+      document.body.classList.toggle("window-unfocused", !st.focused);
+      const icon = el("iconWinMax");
+      if (icon) {
+        icon.innerHTML = st.maximized
+          ? '<path d="M1.6 4.2H4.2V1.6L5.8 3.2V5.8H3.2L1.6 4.2ZM8.4 5.8H5.8V8.4L4.2 6.8V4.2H6.8L8.4 5.8Z" />'
+          : '<path d="M2.2 2.2H6L2.2 6V2.2ZM7.8 7.8H4L7.8 4V7.8Z" />';
+      }
+    });
+
     function showError(msg) {
       const box = el("errorMsg");
       if (!msg) { box.style.display = "none"; return; }
@@ -206,9 +549,9 @@
       if (!bal) { el("balanceText").textContent = "--"; return; }
       if (bal.unlimited) { el("balanceText").textContent = "无限额度"; return; }
       const usd = Number(bal.remainUsd || 0).toFixed(2);
-      const rate = Number(bal.cnyRate || 7.2);
+      const rate = Number(bal.cnyRate || 7.3);
       const cny = (Number(bal.remainUsd || 0) * rate).toFixed(2);
-      el("balanceText").textContent = `$${usd} (≈¥${cny})`;
+      el("balanceText").textContent = `$${usd} · ¥${cny}`;
     }
 
     function showLoggedIn(account, balance) {
@@ -226,6 +569,7 @@
     }
 
     el("tabAccount").onclick = () => {
+      el("loginTabs").dataset.active = "account";
       el("tabAccount").classList.add("active");
       el("tabKey").classList.remove("active");
       el("paneAccount").style.display = "block";
@@ -233,6 +577,7 @@
       showError("");
     };
     el("tabKey").onclick = () => {
+      el("loginTabs").dataset.active = "key";
       el("tabKey").classList.add("active");
       el("tabAccount").classList.remove("active");
       el("paneKey").style.display = "block";
@@ -285,12 +630,15 @@
     };
 
     el("btnRefresh").onclick = async () => {
-      el("btnRefresh").disabled = true;
+      const btn = el("btnRefresh");
+      btn.disabled = true;
+      btn.classList.add("spinning");
       try {
         const res = await window.brandApi.refreshBalance();
         if (res.ok) renderBalance(res.balance);
       } finally {
-        el("btnRefresh").disabled = false;
+        setTimeout(() => btn.classList.remove("spinning"), 550);
+        btn.disabled = false;
       }
     };
 
@@ -344,7 +692,6 @@
         showLoggedOut();
       }
 
-      // Periodically refresh balance every 60s when logged in
       setInterval(async () => {
         if (el("accountBar").style.display !== "none") {
           const res = await window.brandApi.refreshBalance();

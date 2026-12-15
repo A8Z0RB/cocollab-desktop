@@ -8,7 +8,7 @@ const APP_ROOT = path.resolve(__dirname, "..");
 const BRAND_CONFIG_PATH = path.join(APP_ROOT, "brand.config.json");
 const IMAGE_PLUGIN_ENTRY = path.join(APP_ROOT, "plugins", "brand-image-gen", "index.mjs");
 const BRAND_UI_PLUGIN_ENTRY = path.join(APP_ROOT, "plugins", "brand-cocollab-ui", "index.mjs");
-const TOPBAR_HEIGHT = 46;
+const TOPBAR_HEIGHT = 44;
 
 let mainWindow = null;
 let dshView = null;
@@ -322,6 +322,15 @@ async function fetchBalance(gatewayOrigin, apiKey) {
   return json.data;
 }
 
+function emitWindowState() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("window:state", {
+      maximized: mainWindow.isMaximized() || mainWindow.isFullScreen(),
+      focused: mainWindow.isFocused(),
+    });
+  }
+}
+
 function createWindow() {
   const brand = readBrandConfig();
   mainWindow = new BrowserWindow({
@@ -329,6 +338,8 @@ function createWindow() {
     height: 840,
     minWidth: 960,
     minHeight: 640,
+    frame: false,
+    backgroundColor: "#F4F7FB",
     title: brand.brandName,
     icon: path.join(__dirname, "icon.png"),
     webPreferences: {
@@ -339,6 +350,24 @@ function createWindow() {
   });
 
   mainWindow.on("resize", updateDshViewBounds);
+  mainWindow.on("maximize", () => {
+    updateDshViewBounds();
+    emitWindowState();
+  });
+  mainWindow.on("unmaximize", () => {
+    updateDshViewBounds();
+    emitWindowState();
+  });
+  mainWindow.on("enter-full-screen", () => {
+    updateDshViewBounds();
+    emitWindowState();
+  });
+  mainWindow.on("leave-full-screen", () => {
+    updateDshViewBounds();
+    emitWindowState();
+  });
+  mainWindow.on("focus", emitWindowState);
+  mainWindow.on("blur", emitWindowState);
   mainWindow.loadFile(path.join(__dirname, "shell.html"));
 }
 
@@ -455,6 +484,25 @@ ipcMain.handle("brand:openExternal", async (_event, url) => {
   if (typeof url === "string" && /^https?:\/\//i.test(url)) {
     await shell.openExternal(url);
   }
+});
+
+ipcMain.handle("window:minimize", () => {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.minimize();
+});
+
+ipcMain.handle("window:toggleMaximize", () => {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isFullScreen()) {
+    mainWindow.setFullScreen(false);
+  } else if (mainWindow.isMaximized()) {
+    mainWindow.unmaximize();
+  } else {
+    mainWindow.maximize();
+  }
+});
+
+ipcMain.handle("window:close", () => {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close();
 });
 
 app.whenReady().then(() => {
