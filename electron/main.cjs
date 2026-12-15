@@ -7,6 +7,7 @@ const { spawn } = require("node:child_process");
 const APP_ROOT = path.resolve(__dirname, "..");
 const BRAND_CONFIG_PATH = path.join(APP_ROOT, "brand.config.json");
 const IMAGE_PLUGIN_ENTRY = path.join(APP_ROOT, "plugins", "brand-image-gen", "index.mjs");
+const BRAND_UI_PLUGIN_ENTRY = path.join(APP_ROOT, "plugins", "brand-cocollab-ui", "index.mjs");
 const TOPBAR_HEIGHT = 46;
 
 let mainWindow = null;
@@ -107,7 +108,12 @@ ${modelLines}
     provider: "yourbrand"
     model: ${yamlStr(defaultLlm)}
 
+- id: ui-brand-official
+  disabled: true
+
 - insert:
+    - id: brand-cocollab-ui
+      name: ${yamlStr(BRAND_UI_PLUGIN_ENTRY)}
     - id: brand-image-gen
       name: ${yamlStr(IMAGE_PLUGIN_ENTRY)}
 `;
