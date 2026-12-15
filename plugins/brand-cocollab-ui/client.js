@@ -95,6 +95,20 @@ window.__ModuleLoader__.load({
       Object.entries(TOKENS_LIGHT).map(([k, v]) => [k, { light: v, dark: v }])
     );
 
+    const HERO_COPY_REPLACEMENTS = new Map([
+      ['探索未至之境', '今天想一起构建什么？'],
+      ['Into the Unknown', 'What shall we build today?'],
+      ['未知への探求', '今日は何を一緒に作りましょうか？'],
+      ['预览版', ''],
+      ['Preview', ''],
+      ['プレビュー', ''],
+      ['Vorschau', ''],
+      ['DeepSeek Harness', 'Cocollab'],
+      ['DeepSeek 账号', 'Cocollab 账号'],
+      ['DeepSeek Account', 'Cocollab Account'],
+      ['预览版说明', '欢迎使用 Cocollab'],
+    ]);
+
     function BrandMark({ size = 24 }) {
       return jsx('img', {
         src: ICON_SRC,
@@ -165,6 +179,60 @@ window.__ModuleLoader__.load({
       });
     }
 
+    function installBrandSanitizer() {
+      if (typeof document === 'undefined') return () => {};
+
+      const scrub = () => {
+        if (document.title && /DeepSeek Harness/i.test(document.title)) {
+          document.title = document.title.replace(/DeepSeek Harness/gi, 'Cocollab');
+        }
+
+        const nodes = document.body.querySelectorAll('span, h1, h2, h3, p, button, a, div');
+        for (const el of nodes) {
+          if (el.children.length > 0) continue;
+          if (el.closest('[data-message-id], .markdown, pre, code, [contenteditable="true"], textarea, input')) continue;
+          const raw = el.textContent || '';
+          const txt = raw.trim();
+          if (!txt) continue;
+
+          if (HERO_COPY_REPLACEMENTS.has(txt)) {
+            const next = HERO_COPY_REPLACEMENTS.get(txt);
+            if (next === '') {
+              el.style.display = 'none';
+            } else if (el.textContent !== next) {
+              el.textContent = next;
+            }
+            continue;
+          }
+
+          if (/DeepSeek\s*Harness/i.test(txt) || /DSH/i.test(txt) || /DeepSeek(?!-)/i.test(txt)) {
+            const replaced = raw
+              .replace(/DeepSeek\s*Harness/gi, 'Cocollab')
+              .replace(/接近\s*DeepSeek\s*网页端(?:或\s*App)?的/gi, '专注纯粹对话与思考的')
+              .replace(/DeepSeek(?!-)/gi, 'Cocollab')
+              .replace(/DSH/gi, 'Cocollab');
+            if (el.textContent !== replaced) {
+              el.textContent = replaced;
+            }
+          }
+        }
+      };
+
+      scrub();
+      const obs = new MutationObserver(scrub);
+      obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+      const titleEl = document.querySelector('title');
+      let titleObs = null;
+      if (titleEl) {
+        titleObs = new MutationObserver(scrub);
+        titleObs.observe(titleEl, { childList: true, characterData: true, subtree: true });
+      }
+      return () => {
+        obs.disconnect();
+        titleObs?.disconnect();
+      };
+    }
+
     const inject = ['slots', 'theme'];
     function apply(ctx) {
       let disposeTheme = () => {};
@@ -194,8 +262,10 @@ window.__ModuleLoader__.load({
       const d3 = ctx.slots.inject('conversation.hero.brand.mark', () =>
         ctx.slots.register({ name: 'conversation.hero.brand.mark' }, HeroBrandMark)
       );
+      const dSanitize = installBrandSanitizer();
 
       ctx.effect(() => () => {
+        dSanitize?.();
         d1?.(); d2?.(); d3?.();
         disposeOverride?.();
         disposeTheme?.();

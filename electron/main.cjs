@@ -108,7 +108,21 @@ ${modelLines}
     provider: "yourbrand"
     model: ${yamlStr(defaultLlm)}
 
+- id: ui-settings-general
+  config:
+    welcomeNoticeVersion: "2026-09-28.1"
+
+- id: ui-settings-models
+  config:
+    credentialOnboarding: false
+
 - id: ui-brand-official
+  disabled: true
+
+- id: ui-account-notifications
+  disabled: true
+
+- id: ui-message-feedback
   disabled: true
 
 - insert:
