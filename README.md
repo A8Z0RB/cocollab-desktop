@@ -30,4 +30,18 @@ pnpm build:mac   # macOS DMG in release/
 
 - This project is licensed under the **MIT License** — see [LICENSE](LICENSE).
 - Powered by [DeepSeek Harness (`@deepseek-ai/dsh`)](https://github.com/deepseek-ai/deepseek-harness), licensed under the MIT License — see [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
-- **Code Signing**: Official release binaries are built transparently via GitHub Actions (`.github/workflows/release.yml`). Free code signing provided by SignPath.io, certificate by SignPath Foundation (once enrolled).
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+### Team roles
+
+- **Committers and Reviewers**: [A8Z0RB](https://github.com/A8Z0RB)
+- **Approvers**: [A8Z0RB](https://github.com/A8Z0RB)
+
+### Privacy policy
+
+This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
+
+Official release binaries are built transparently via GitHub Actions (`.github/workflows/release.yml`).
