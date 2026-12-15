@@ -75,12 +75,11 @@ export function apply(ctx) {
         schema: {
           type: "object",
           properties: {
-            model: { type: "string" },
-            filePath: { type: "string" },
-            url: { type: "string" },
-            revisedPrompt: { type: "string" },
+            model: { type: "string", required: true },
+            filePath: { type: "string", required: true },
+            url: { type: "string", required: true },
+            revisedPrompt: { type: "string", required: true },
           },
-          required: ["model", "filePath", "url", "revisedPrompt"],
         },
         render: (_args, value) => [
           {
@@ -154,11 +153,10 @@ export function apply(ctx) {
         schema: {
           type: "object",
           properties: {
-            model: { type: "string" },
-            filePath: { type: "string" },
-            url: { type: "string" },
+            model: { type: "string", required: true },
+            filePath: { type: "string", required: true },
+            url: { type: "string", required: true },
           },
-          required: ["model", "filePath", "url"],
         },
         render: (_args, value) => [
           {

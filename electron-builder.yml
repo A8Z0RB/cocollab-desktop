@@ -11,6 +11,10 @@ files:
   - THIRD-PARTY-LICENSES.txt
   - package.json
   - node_modules/**/*
+  - from: node_modules/node-addon-require-builtin-win32-x64-msvc
+    to: node_modules/node-addon-require-builtin-win32-x64-msvc
+    filter:
+      - "**/*"
 extraFiles:
   - from: THIRD-PARTY-LICENSES.txt
     to: THIRD-PARTY-LICENSES.txt
