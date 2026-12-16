@@ -537,7 +537,7 @@
     </header>
 
     <main class="workspace">
-      <div class="overlay" id="loadingOverlay" style="display: none;">
+      <div class="overlay" id="loadingOverlay" style="display: flex;">
         <div class="loading-card">
           <div class="loading-pulse">
             <img src="./icon.png" alt="Cocollab" />
@@ -555,7 +555,7 @@
         </div>
       </div>
 
-      <div class="overlay" id="loginOverlay">
+      <div class="overlay" id="loginOverlay" style="display: none;">
         <div class="card">
           <div class="card-head">
             <img class="card-logo" src="./icon.png" alt="Cocollab" />
@@ -925,6 +925,20 @@
       } else if (status.state === "error" || status.state === "stopped") {
         el("loadingOverlay").style.display = "flex";
         el("loadingText").textContent = status.message || "工作区异常";
+      }
+    });
+
+    window.brandApi.onStateUpdated(({ bootstrap, balance }) => {
+      if (bootstrap) {
+        currentBootstrap = bootstrap;
+        document.title = bootstrap.brandName || document.title;
+        if (bootstrap.brandName) el("brandName").textContent = bootstrap.brandName;
+        if (el("accountBar").style.display !== "none") {
+          renderImageModels(currentBootstrap, el("selectImageModel")?.value);
+        }
+      }
+      if (balance) {
+        renderBalance(balance);
       }
     });
 

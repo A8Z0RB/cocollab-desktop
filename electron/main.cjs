@@ -15,6 +15,8 @@ let dshView = null;
 let dshProcess = null;
 let dshPort = null;
 let dshReadyUrl = "";
+let dshBootGeneration = 0;
+let dshStarting = false;
 let bootstrapCache = null;
 
 function readBrandConfig() {
@@ -23,6 +25,54 @@ function readBrandConfig() {
 
 function getAccountFilePath() {
   return path.join(app.getPath("userData"), "account.json");
+}
+
+function getBootstrapCachePath() {
+  return path.join(app.getPath("userData"), "bootstrap-cache.json");
+}
+
+function buildFallbackBootstrap(origin) {
+  const brand = readBrandConfig();
+  const cleanOrigin = (origin || brand.gatewayOrigin).replace(/\/+$/, "");
+  return {
+    brandName: brand.brandName,
+    apiBaseUrl: `${cleanOrigin}/v1`,
+    anthropicBaseUrl: cleanOrigin,
+    topupUrl: `${cleanOrigin}/topup`,
+    registerUrl: `${cleanOrigin}/register`,
+    cnyRate: 7.3,
+    models: brand.fallbackModels,
+  };
+}
+
+function readCachedBootstrap(origin) {
+  const brand = readBrandConfig();
+  const cleanOrigin = (origin || brand.gatewayOrigin).replace(/\/+$/, "");
+  if (bootstrapCache && bootstrapCache.apiBaseUrl?.startsWith(cleanOrigin)) {
+    return bootstrapCache;
+  }
+  try {
+    const raw = JSON.parse(fs.readFileSync(getBootstrapCachePath(), "utf8"));
+    if (raw && raw.origin === cleanOrigin && raw.data) {
+      bootstrapCache = raw.data;
+      return raw.data;
+    }
+  } catch {
+    // ignore cache miss
+  }
+  return buildFallbackBootstrap(cleanOrigin);
+}
+
+function writeCachedBootstrap(origin, data) {
+  try {
+    fs.writeFileSync(
+      getBootstrapCachePath(),
+      JSON.stringify({ origin, data, updatedAt: Date.now() }),
+      "utf8"
+    );
+  } catch {
+    // ignore cache write failure
+  }
 }
 
 function normalizeGatewayOrigin(raw, fallback) {
@@ -282,6 +332,8 @@ function hideDshView() {
 }
 
 function stopDsh() {
+  dshBootGeneration += 1;
+  dshStarting = false;
   hideDshView();
   if (dshProcess) {
     try {
@@ -310,7 +362,10 @@ async function waitForHttp(url, timeoutMs = 45000) {
 }
 
 async function startDshForAccount(account, bootstrap) {
+  if (dshStarting && (dshProcess || dshReadyUrl)) return;
   stopDsh();
+  const myGen = dshBootGeneration;
+  dshStarting = true;
   emitDshStatus({ state: "starting", message: "正在启动内置 AI 工作区..." });
 
   const brand = readBrandConfig();
@@ -324,7 +379,9 @@ async function startDshForAccount(account, bootstrap) {
     models,
   });
 
-  dshPort = await findFreePort();
+  const allocatedPort = await findFreePort();
+  if (myGen !== dshBootGeneration) return;
+  dshPort = allocatedPort;
   const runnerPath = path.join(__dirname, "dsh-runner.mjs");
   const dshHome = getDshHome();
   const imgList = Array.isArray(models?.image) ? models.image : [];
@@ -386,12 +443,17 @@ async function startDshForAccount(account, bootstrap) {
   });
 
   const targetUrl = (await urlReadyPromise) || `http://127.0.0.1:${dshPort}`;
-  if (!dshProcess) {
+  if (myGen !== dshBootGeneration || !dshProcess) {
+    dshStarting = false;
     return "";
   }
   const ready = detectedUrl ? true : await waitForHttp(targetUrl, 15000);
+  dshStarting = false;
+  if (myGen !== dshBootGeneration || !dshProcess) {
+    return "";
+  }
   if (!ready) {
-    emitDshStatus({ state: "error", message: "内置工作区启动超时，请检查日志" });
+    emitDshStatus({ state: "error", message: "内置工作区启动超时，请检查端口或日志" });
     return "";
   }
   dshReadyUrl = targetUrl;
@@ -410,20 +472,13 @@ async function fetchBootstrap(gatewayOrigin) {
     const json = await resp.json();
     if (resp.ok && json?.ok && json.data) {
       bootstrapCache = json.data;
+      writeCachedBootstrap(origin, json.data);
       return json.data;
     }
   } catch (err) {
-    console.warn("[bootstrap] fallback to local brand.config.json:", err.message);
+    console.warn("[bootstrap] fallback to cache/brand.config.json:", err.message);
   }
-  bootstrapCache = {
-    brandName: brand.brandName,
-    apiBaseUrl: `${origin}/v1`,
-    anthropicBaseUrl: origin,
-    topupUrl: `${origin}/topup`,
-    registerUrl: `${origin}/register`,
-    cnyRate: 7.2,
-    models: brand.fallbackModels,
-  };
+  bootstrapCache = readCachedBootstrap(origin);
   return bootstrapCache;
 }
 
@@ -501,22 +556,48 @@ function createWindow() {
   mainWindow.loadFile(path.join(__dirname, "shell.html"));
 }
 
+function refreshRuntimeStateInBackground(origin, account) {
+  Promise.allSettled([
+    fetchBootstrap(origin),
+    account?.apiKey ? fetchBalance(origin, account.apiKey) : Promise.resolve(null),
+  ]).then(([bootRes, balRes]) => {
+    const latestBootstrap = bootRes.status === "fulfilled" ? bootRes.value : null;
+    const latestBalance = balRes.status === "fulfilled" ? balRes.value : null;
+
+    if (account?.apiKey && latestBootstrap?.models) {
+      const imgList = Array.isArray(latestBootstrap.models.image) ? latestBootstrap.models.image : [];
+      const validPref =
+        account.preferredImageModel &&
+        imgList.some((m) => (typeof m === "string" ? m : m?.id) === account.preferredImageModel)
+          ? account.preferredImageModel
+          : "";
+      const activeImg = validPref || latestBootstrap.models.defaultImage || imgList[0]?.id || "gemini-nano-banana-3";
+      writeImageConfig(activeImg, imgList);
+      writeDshPatch({
+        brandName: latestBootstrap.brandName || readBrandConfig().brandName,
+        apiBaseUrl: latestBootstrap.apiBaseUrl || `${origin}/v1`,
+        models: latestBootstrap.models,
+      });
+    }
+
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("brand:stateUpdated", {
+        bootstrap: latestBootstrap,
+        balance: latestBalance,
+      });
+    }
+  }).catch(() => {});
+}
+
 ipcMain.handle("brand:getState", async () => {
   const brand = readBrandConfig();
   const account = readAccount();
   const origin = account?.gatewayOrigin || brand.gatewayOrigin;
-  const bootstrap = await fetchBootstrap(origin);
-  let balance = null;
-  if (account?.apiKey) {
-    try {
-      balance = await fetchBalance(origin, account.apiKey);
-    } catch {
-      balance = null;
-    }
-    if (!dshReadyUrl && !dshProcess) {
-      startDshForAccount(account, bootstrap);
-    }
+  const bootstrap = readCachedBootstrap(origin);
+  if (account?.apiKey && !dshReadyUrl && !dshProcess && !dshStarting) {
+    startDshForAccount(account, bootstrap);
   }
+  refreshRuntimeStateInBackground(origin, account);
   return {
     brandName: bootstrap.brandName || brand.brandName,
     gatewayOrigin: origin,
@@ -528,7 +609,7 @@ ipcMain.handle("brand:getState", async () => {
           preferredImageModel: account.preferredImageModel || "",
         }
       : null,
-    balance,
+    balance: null,
     dshUrl: dshReadyUrl,
   };
 });
@@ -717,6 +798,12 @@ ipcMain.handle("window:close", () => {
 
 app.whenReady().then(() => {
   createWindow();
+  const saved = readAccount();
+  if (saved?.apiKey) {
+    const brand = readBrandConfig();
+    const origin = saved.gatewayOrigin || brand.gatewayOrigin;
+    startDshForAccount(saved, readCachedBootstrap(origin));
+  }
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });

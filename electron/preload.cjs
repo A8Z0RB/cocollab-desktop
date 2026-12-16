@@ -23,4 +23,9 @@ contextBridge.exposeInMainWorld("brandApi", {
     ipcRenderer.on("dsh:status", listener);
     return () => ipcRenderer.removeListener("dsh:status", listener);
   },
+  onStateUpdated: (cb) => {
+    const listener = (_event, payload) => cb(payload);
+    ipcRenderer.on("brand:stateUpdated", listener);
+    return () => ipcRenderer.removeListener("brand:stateUpdated", listener);
+  },
 });
