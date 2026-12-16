@@ -10,7 +10,6 @@ contextBridge.exposeInMainWorld("brandApi", {
   redeemCode: (payload) => ipcRenderer.invoke("brand:redeemCode", payload),
   setModalOpen: (open) => ipcRenderer.invoke("brand:setModalOpen", open),
   setImageModel: (model) => ipcRenderer.invoke("brand:setImageModel", model),
-  setModelGroup: (group) => ipcRenderer.invoke("brand:setModelGroup", group),
   checkUpdates: () => ipcRenderer.invoke("brand:checkUpdates"),
   getCuaState: () => ipcRenderer.invoke("brand:getCuaState"),
   setCuaEnabled: (enabled) => ipcRenderer.invoke("brand:setCuaEnabled", enabled),

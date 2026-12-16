@@ -634,10 +634,6 @@
       </div>
 
       <div class="bar-right" id="accountBar" style="display: none;">
-        <label class="pill img-pill" title="切换模型渠道分组（自动同步服务端最新分组）">
-          <span>分组</span>
-          <select id="selectModelGroup" aria-label="选择模型分组"></select>
-        </label>
         <label class="pill img-pill" title="默认生图模型（聊天中生成或编辑图片时默认使用，也可直接点名其他模型）">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="3" y="3" width="18" height="18" rx="4" />
@@ -853,27 +849,6 @@
       el("balanceText").textContent = `$${usd} · ¥${cny}`;
     }
 
-    function renderModelGroups(bootstrap, preferred) {
-      const sel = el("selectModelGroup");
-      if (!sel) return;
-      const list = Array.isArray(bootstrap?.models?.groups) && bootstrap.models.groups.length > 0
-        ? bootstrap.models.groups
-        : [{ id: "default", label: "默认分组" }];
-      const active =
-        (preferred && list.some((g) => g.id === preferred) && preferred) ||
-        bootstrap?.models?.defaultGroup ||
-        list[0].id;
-      sel.innerHTML = "";
-      for (const g of list) {
-        const opt = document.createElement("option");
-        opt.value = g.id;
-        opt.textContent = g.label || g.id;
-        if (g.id === active) opt.selected = true;
-        sel.appendChild(opt);
-      }
-      sel.dataset.activeGroup = active;
-    }
-
     function renderImageModels(bootstrap, preferred) {
       const sel = el("selectImageModel");
       if (!sel) return;
@@ -965,34 +940,11 @@
       el("loginOverlay").style.display = "none";
       el("accountBar").style.display = "flex";
       el("userName").textContent = account?.displayName || account?.username || "";
-      renderModelGroups(currentBootstrap, account?.preferredModelGroup);
       renderImageModels(currentBootstrap, account?.preferredImageModel);
       renderBalance(balance);
       refreshCuaPill();
     }
 
-    el("selectModelGroup").onchange = async () => {
-      const sel = el("selectModelGroup");
-      const nextGroup = sel.value;
-      const prevGroup = sel.dataset.activeGroup || "default";
-      if (!nextGroup || nextGroup === prevGroup) return;
-      sel.disabled = true;
-      try {
-        const res = await window.brandApi.setModelGroup(nextGroup);
-        if (!res.ok) {
-          sel.value = prevGroup;
-          alert(res.error || "切换分组失败");
-          return;
-        }
-        sel.dataset.activeGroup = nextGroup;
-        if (res.bootstrap) {
-          currentBootstrap = res.bootstrap;
-          renderModelGroups(currentBootstrap, nextGroup);
-        }
-      } finally {
-        sel.disabled = false;
-      }
-    };
 
     function showLoggedOut() {
       el("loadingOverlay").style.display = "none";
@@ -1331,7 +1283,6 @@
         document.title = bootstrap.brandName || document.title;
         if (bootstrap.brandName) el("brandName").textContent = bootstrap.brandName;
         if (el("accountBar").style.display !== "none") {
-          renderModelGroups(currentBootstrap, el("selectModelGroup")?.value);
           renderImageModels(currentBootstrap, el("selectImageModel")?.value);
         }
       }

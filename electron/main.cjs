@@ -360,33 +360,87 @@ function buildIsolatedRuntimeEnv(extraEnv) {
   return { ...clean, ...extraEnv };
 }
 
-function writeDshPatch({ brandName, apiBaseUrl, models, activeGroup }) {
+function groupProviderId(groupId) {
+  return groupId === "default" ? "yourbrand" : `yourbrand-${String(groupId).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")}`;
+}
+
+// One provider ("API source" in DSH's model picker) per server-side group.
+function buildProviderPlan(models, account, brandName) {
+  const allLlm =
+    Array.isArray(models?.llm) && models.llm.length > 0
+      ? models.llm
+      : [{ id: models?.defaultLlm || "deepseek-chat", label: "Default Model", group: "default", groups: ["default"] }];
+  const groups =
+    Array.isArray(models?.groups) && models.groups.length > 0
+      ? models.groups
+      : [{ id: "default", label: brandName }];
+  const keys = account?.groupKeys || {};
+  const plan = [];
+  let idx = 0;
+  for (const g of groups) {
+    const isDefault = g.id === "default";
+    const key = isDefault ? account?.apiKey : keys[g.id];
+    if (!key) continue;
+    const list = allLlm.filter((m) =>
+      Array.isArray(m.groups) ? m.groups.includes(g.id) : (m.group || "default") === g.id
+    );
+    if (list.length === 0) continue;
+    plan.push({
+      group: g.id,
+      providerId: groupProviderId(g.id),
+      envName: isDefault ? "YOURBRAND_API_KEY" : `YOURBRAND_API_KEY_G${++idx}`,
+      key,
+      displayName: isDefault ? brandName : `${brandName} · ${String(g.label || g.id).replace(/（.*?）|\(.*?\)/g, "").trim() || g.id}`,
+      models: list,
+    });
+  }
+  if (plan.length === 0 || plan[0].group !== "default") {
+    // Always keep a default provider so the agent has a valid default model.
+    const fallback = allLlm.filter((m) => (m.group || "default") === "default");
+    plan.unshift({
+      group: "default",
+      providerId: "yourbrand",
+      envName: "YOURBRAND_API_KEY",
+      key: account?.apiKey || "",
+      displayName: brandName,
+      models: fallback.length > 0 ? fallback : allLlm,
+    });
+  }
+  return plan;
+}
+
+function writeDshPatch({ brandName, apiBaseUrl, models, account }) {
   const cocollabHome = getCocollabHome();
   const profileDir = path.join(cocollabHome, "profiles", "web");
   fs.mkdirSync(profileDir, { recursive: true });
 
-  const allLlm =
-    Array.isArray(models?.llm) && models.llm.length > 0
-      ? models.llm
-      : [{ id: models?.defaultLlm || "deepseek-chat", label: "Default Model", group: "default" }];
-  const targetGroup = String(activeGroup || "").trim() || models?.defaultGroup || "default";
-  const groupFiltered = allLlm.filter((m) =>
-    Array.isArray(m.groups) ? m.groups.includes(targetGroup) : (m.group || "default") === targetGroup
-  );
-  const llmList = groupFiltered.length > 0 ? groupFiltered : allLlm;
+  const plan = buildProviderPlan(models, account, brandName);
+  const defaultProvider = plan[0];
   const preferredDefault = models?.defaultLlm;
   const defaultLlm =
-    (preferredDefault && llmList.some((m) => m.id === preferredDefault) && preferredDefault) ||
-    llmList[0].id;
+    (preferredDefault && defaultProvider.models.some((m) => m.id === preferredDefault) && preferredDefault) ||
+    defaultProvider.models[0].id;
 
-  const modelLines = llmList
-    .map((m) => {
-      const base =
-        `          - id: ${yamlStr(m.id)}\n` +
-        `            name: ${yamlStr(m.label || m.id)}`;
-      return isCuaCapableModelId(m.id)
-        ? `${base}\n            input: ["text", "image"]`
-        : base;
+  const providerBlocks = plan
+    .map((pv) => {
+      const modelLines = pv.models
+        .map((m) => {
+          const base =
+            `          - id: ${yamlStr(m.id)}\n` +
+            `            name: ${yamlStr(m.label || m.id)}`;
+          return isCuaCapableModelId(m.id)
+            ? `${base}\n            input: ["text", "image"]`
+            : base;
+        })
+        .join("\n");
+      return (
+        `      ${pv.providerId}:\n` +
+        `        displayName: ${yamlStr(pv.displayName)}\n` +
+        `        api: "openai-completions"\n` +
+        `        baseURL: ${yamlStr(apiBaseUrl)}\n` +
+        `        apiKeyEnv: ${yamlStr(pv.envName)}\n` +
+        `        models:\n${modelLines}`
+      );
     })
     .join("\n");
 
@@ -394,13 +448,7 @@ function writeDshPatch({ brandName, apiBaseUrl, models, activeGroup }) {
 - id: llm-pi-ai
   config:
     providers:
-      yourbrand:
-        displayName: ${yamlStr(brandName)}
-        api: "openai-completions"
-        baseURL: ${yamlStr(apiBaseUrl)}
-        apiKeyEnv: "YOURBRAND_API_KEY"
-        models:
-${modelLines}
+${providerBlocks}
 
 - id: agent-default-model
   config:
@@ -578,6 +626,33 @@ async function waitForHttp(url, timeoutMs = 45000) {
   return false;
 }
 
+// Fetch/refresh per-group API keys (one dedicated token per server group). Returns true if keys changed.
+async function syncGroupKeys(account, origin, bootstrap) {
+  const groups = bootstrap?.models?.groups;
+  if (!account?.webAuth || !Array.isArray(groups)) return false;
+  const missing = groups.some((g) => g.id !== "default" && !account.groupKeys?.[g.id]);
+  if (!missing) return false;
+  try {
+    const resp = await fetch(`${origin}/client-api/group-keys`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ webAuth: account.webAuth }),
+      signal: AbortSignal.timeout(20000),
+    });
+    const json = await resp.json().catch(() => ({}));
+    if (!resp.ok || !json?.ok) return false;
+    const next = json.data?.groupKeys || {};
+    const changed = JSON.stringify(next) !== JSON.stringify(account.groupKeys || {});
+    if (changed) {
+      account.groupKeys = next;
+      saveAccount(account);
+    }
+    return changed;
+  } catch {
+    return false;
+  }
+}
+
 async function startDshForAccount(account, bootstrap) {
   if (dshStarting && (dshProcess || dshReadyUrl)) return;
   stopDsh();
@@ -589,12 +664,13 @@ async function startDshForAccount(account, bootstrap) {
   const gatewayOrigin = (account.gatewayOrigin || brand.gatewayOrigin).replace(/\/+$/, "");
   const apiBaseUrl = bootstrap?.apiBaseUrl || `${gatewayOrigin}/v1`;
   const models = bootstrap?.models || brand.fallbackModels;
+  await syncGroupKeys(account, gatewayOrigin, bootstrap);
 
   writeDshPatch({
     brandName: bootstrap?.brandName || brand.brandName,
     apiBaseUrl,
     models,
-    activeGroup: account.preferredModelGroup || models?.defaultGroup || "default",
+    account,
   });
 
   const allocatedPort = await findFreePort();
@@ -635,6 +711,7 @@ async function startDshForAccount(account, bootstrap) {
         COCOLLAB_WORKSPACE_DIR: defaultWorkspaceDir,
         YOURBRAND_CUA_CONFIG_PATH: getCuaConfigPath(),
         YOURBRAND_API_KEY: account.apiKey,
+        ...Object.fromEntries(buildProviderPlan(models, account, bootstrap?.brandName || brand.brandName).map((pv) => [pv.envName, pv.key])),
         YOURBRAND_API_BASE_URL: apiBaseUrl,
         YOURBRAND_DEFAULT_IMAGE_MODEL: activeImageModel,
         YOURBRAND_IMAGE_MODELS: (models?.image || []).map((m) => m.id).join(","),
@@ -804,6 +881,12 @@ function refreshRuntimeStateInBackground(origin, account) {
     const nextSig = latestBootstrap ? getModelsSignature(latestBootstrap) : prevSig;
     const modelsUpdated = Boolean(latestBootstrap && nextSig !== prevSig);
 
+    if (account?.apiKey && latestBootstrap?.models && account?.webAuth) {
+      syncGroupKeys(account, origin, latestBootstrap).then((changed) => {
+        if (changed && !dshStarting) startDshForAccount(account, latestBootstrap);
+      });
+    }
+
     if (account?.apiKey && latestBootstrap?.models) {
       const imgList = Array.isArray(latestBootstrap.models.image) ? latestBootstrap.models.image : [];
       const validPref =
@@ -817,7 +900,7 @@ function refreshRuntimeStateInBackground(origin, account) {
         brandName: latestBootstrap.brandName || readBrandConfig().brandName,
         apiBaseUrl: latestBootstrap.apiBaseUrl || `${origin}/v1`,
         models: latestBootstrap.models,
-        activeGroup: account.preferredModelGroup || latestBootstrap.models.defaultGroup || "default",
+        account,
       });
     }
 
@@ -849,7 +932,6 @@ ipcMain.handle("brand:getState", async () => {
           username: account.username,
           displayName: account.displayName,
           preferredImageModel: account.preferredImageModel || "",
-          preferredModelGroup: account.preferredModelGroup || bootstrap?.models?.defaultGroup || "default",
         }
       : null,
     balance: null,
@@ -883,7 +965,7 @@ ipcMain.handle("brand:login", async (_event, { gatewayOrigin, username, password
     displayName: data.user?.displayName || username,
     apiKey: data.apiKey,
     webAuth: data.webAuth || null,
-    preferredModelGroup: data.user?.group || "default",
+    groupKeys: data.groupKeys || {},
   };
   saveAccount(account);
 
@@ -1072,38 +1154,6 @@ ipcMain.handle("brand:setImageModel", async (_event, modelId) => {
   const imgList = bootstrapCache?.models?.image || brand.fallbackModels?.image || [];
   writeImageConfig(cleanId, imgList);
   return { ok: true, model: cleanId };
-});
-
-ipcMain.handle("brand:setModelGroup", async (_event, groupId) => {
-  const cleanGroup = String(groupId || "").trim() || "default";
-  const brand = readBrandConfig();
-  const account = readAccount();
-  if (!account?.apiKey) return { ok: false, error: "请先登录账号" };
-  const origin = (account.gatewayOrigin || brand.gatewayOrigin).replace(/\/+$/, "");
-
-  try {
-    const resp = await fetch(`${origin}/client-api/group`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        group: cleanGroup,
-        webAuth: account.webAuth || null,
-      }),
-      signal: AbortSignal.timeout(15000),
-    });
-    const json = await resp.json().catch(() => ({}));
-    if (!resp.ok || !json?.ok) {
-      return { ok: false, error: json?.error?.message || `切换分组失败 (HTTP ${resp.status})` };
-    }
-  } catch (err) {
-    return { ok: false, error: `网络异常：${err.message}` };
-  }
-
-  account.preferredModelGroup = cleanGroup;
-  saveAccount(account);
-  const bootstrap = await fetchBootstrap(origin).catch(() => readCachedBootstrap(origin));
-  startDshForAccount(account, bootstrap);
-  return { ok: true, group: cleanGroup, bootstrap };
 });
 
 ipcMain.handle("brand:checkUpdates", async () => {
