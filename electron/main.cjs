@@ -626,31 +626,45 @@ async function waitForHttp(url, timeoutMs = 45000) {
   return false;
 }
 
+let syncGroupKeysInFlight = null;
+
 // Fetch/refresh per-group API keys (one dedicated token per server group). Returns true if keys changed.
 async function syncGroupKeys(account, origin, bootstrap) {
   const groups = bootstrap?.models?.groups;
   if (!account?.webAuth || !Array.isArray(groups)) return false;
   const missing = groups.some((g) => g.id !== "default" && !account.groupKeys?.[g.id]);
   if (!missing) return false;
-  try {
-    const resp = await fetch(`${origin}/client-api/group-keys`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ webAuth: account.webAuth }),
-      signal: AbortSignal.timeout(20000),
-    });
-    const json = await resp.json().catch(() => ({}));
-    if (!resp.ok || !json?.ok) return false;
-    const next = json.data?.groupKeys || {};
-    const changed = JSON.stringify(next) !== JSON.stringify(account.groupKeys || {});
-    if (changed) {
-      account.groupKeys = next;
-      saveAccount(account);
+  if (syncGroupKeysInFlight) return syncGroupKeysInFlight;
+  syncGroupKeysInFlight = (async () => {
+    try {
+      const resp = await fetch(`${origin}/client-api/group-keys`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ webAuth: account.webAuth }),
+        signal: AbortSignal.timeout(20000),
+      });
+      const json = await resp.json().catch(() => ({}));
+      if (!resp.ok || !json?.ok) return false;
+      const next = json.data?.groupKeys || {};
+      let dirty = false;
+      if (json.data?.webAuth) {
+        account.webAuth = json.data.webAuth;
+        dirty = true;
+      }
+      const changed = JSON.stringify(next) !== JSON.stringify(account.groupKeys || {});
+      if (changed) {
+        account.groupKeys = next;
+        dirty = true;
+      }
+      if (dirty) saveAccount(account);
+      return changed;
+    } catch {
+      return false;
+    } finally {
+      syncGroupKeysInFlight = null;
     }
-    return changed;
-  } catch {
-    return false;
-  }
+  })();
+  return syncGroupKeysInFlight;
 }
 
 async function startDshForAccount(account, bootstrap) {
