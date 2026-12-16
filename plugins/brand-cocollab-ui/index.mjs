@@ -253,6 +253,42 @@ export function apply(ctx) {
   });
   ctx.effect(() => disposeCuaRoute, "brand-cocollab-ui: cua route");
 
+  let healthCache = { models: {}, updatedAt: 0 };
+  let healthCacheAt = 0;
+  const disposeHealthRoute = ctx.webServer.register({
+    kind: "exact",
+    path: "/api/cocollab/model-health",
+    handler: async (req, res) => {
+      if (req.method !== "GET") {
+        res.writeHead(405, { "Content-Type": "application/json" });
+        return res.end(JSON.stringify({ ok: false }));
+      }
+      const now = Date.now();
+      if (now - healthCacheAt > 25000) {
+        const apiBase = String(process.env.YOURBRAND_API_BASE_URL || "").replace(/\/+$/, "");
+        const origin = apiBase.replace(/\/v1$/i, "");
+        if (origin) {
+          try {
+            const resp = await fetch(`${origin}/client-api/model-health`, { signal: AbortSignal.timeout(5000) });
+            const json = await resp.json().catch(() => null);
+            if (resp.ok && json?.ok && json?.data?.models) {
+              healthCache = json.data;
+              healthCacheAt = now;
+            }
+          } catch {
+            // keep stale cache on transient network error
+          }
+        }
+      }
+      res.writeHead(200, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+      });
+      res.end(JSON.stringify({ ok: true, ...healthCache }));
+    },
+  });
+  ctx.effect(() => disposeHealthRoute, "brand-cocollab-ui: model-health route");
+
   // Gate Computer Use tools and system instructions strictly to CUA-capable models & user toggle
   ctx.inject(["tools"], (scope) => {
     const disposeGuard = scope.tools.guard((execution) => {

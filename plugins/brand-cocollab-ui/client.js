@@ -366,6 +366,44 @@ window.__ModuleLoader__.load({
     function installBrandSanitizer() {
       if (typeof document === 'undefined') return () => {};
 
+      let healthMap = {};
+      const applyHealthDots = () => {
+        const menuItems = document.querySelectorAll('[data-model-menu] [role="menuitemradio"]');
+        for (const item of menuItems) {
+          const nameEl = item.querySelector('.cc-model-name');
+          const rawId = item.dataset.ccModelId || (nameEl ? nameEl.textContent : item.textContent || '').split(' · ')[0].trim();
+          if (!rawId) continue;
+          const info = healthMap[rawId] || { status: 'unknown', label: '近期暂无调用记录' };
+          const status = info.status || 'unknown';
+          const tip = info.label || '近期暂无调用记录';
+          let dot = item.querySelector('.cc-health-dot');
+          if (!dot) {
+            dot = document.createElement('span');
+            if (nameEl && nameEl.parentElement) {
+              nameEl.parentElement.insertBefore(dot, nameEl);
+            } else {
+              item.prepend(dot);
+            }
+          }
+          const cls = `cc-health-dot is-${status}`;
+          if (dot.className !== cls) dot.className = cls;
+          if (dot.getAttribute('title') !== tip) dot.setAttribute('title', tip);
+        }
+      };
+
+      const fetchHealth = () => {
+        fetch('/api/cocollab/model-health', { credentials: 'same-origin' })
+          .then((r) => r.json())
+          .then((d) => {
+            if (d && d.ok && d.models) {
+              healthMap = d.models;
+              applyHealthDots();
+            }
+          })
+          .catch(() => {});
+      };
+      fetchHealth();
+
       const scrub = () => {
         if (document.title && /DeepSeek Harness/i.test(document.title)) {
           document.title = document.title.replace(/DeepSeek Harness/gi, 'Cocollab');
@@ -514,6 +552,7 @@ window.__ModuleLoader__.load({
           const priceText = fullText.slice(sepIdx + 3).trim();
           const parent = targetNode.parentElement;
           if (!parent) continue;
+          item.dataset.ccModelId = modelName;
           parent.classList.add('cc-model-row');
           const nameSpan = document.createElement('span');
           nameSpan.className = 'cc-model-name';
@@ -524,6 +563,7 @@ window.__ModuleLoader__.load({
           targetNode.replaceWith(nameSpan, priceSpan);
           item.dataset.ccPriceAligned = '1';
         }
+        applyHealthDots();
       };
 
       scrub();
@@ -572,9 +612,11 @@ window.__ModuleLoader__.load({
         titleObs.observe(titleEl, { childList: true, characterData: true, subtree: true });
       }
       const domPoll = setInterval(syncModelFromDom, 1000);
+      const healthPoll = setInterval(fetchHealth, 30000);
       syncModelFromDom();
       return () => {
         clearInterval(domPoll);
+        clearInterval(healthPoll);
         document.removeEventListener('click', onModelMenuClick, true);
         obs.disconnect();
         titleObs?.disconnect();
@@ -720,10 +762,33 @@ window.__ModuleLoader__.load({
             display: flex !important;
             align-items: center !important;
             justify-content: space-between !important;
-            gap: 14px !important;
+            gap: 8px !important;
             flex: 1 1 auto !important;
             min-width: 0 !important;
             width: 100% !important;
+          }
+          .cc-health-dot {
+            width: 6.5px;
+            height: 6.5px;
+            border-radius: 50%;
+            flex: 0 0 auto;
+            display: inline-block;
+            background: #cbd5e1;
+          }
+          .cc-health-dot.is-ok {
+            background: #22c55e;
+            box-shadow: 0 0 0 2.5px rgba(34, 197, 94, 0.16);
+          }
+          .cc-health-dot.is-warn {
+            background: #f59e0b;
+            box-shadow: 0 0 0 2.5px rgba(245, 158, 11, 0.16);
+          }
+          .cc-health-dot.is-down {
+            background: #ef4444;
+            box-shadow: 0 0 0 2.5px rgba(239, 68, 68, 0.16);
+          }
+          .cc-health-dot.is-unknown {
+            background: #cbd5e1;
           }
           .cc-model-name {
             flex: 1 1 auto;
