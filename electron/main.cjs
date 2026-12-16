@@ -879,8 +879,8 @@ function createWindow() {
 
 function getModelsSignature(boot) {
   const g = (boot?.models?.groups || []).map((x) => `${x.id}:${x.label}`).join(",");
-  const l = (boot?.models?.llm || []).map((x) => `${x.id}:${x.group || ""}`).join(",");
-  const i = (boot?.models?.image || []).map((x) => x.id).join(",");
+  const l = (boot?.models?.llm || []).map((x) => `${x.id}:${x.group || ""}:${x.label || ""}`).join(",");
+  const i = (boot?.models?.image || []).map((x) => `${x.id}:${x.label || ""}`).join(",");
   return `${g}|${l}|${i}`;
 }
 
