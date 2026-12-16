@@ -14,6 +14,12 @@ try {
 export const name = "brand-cocollab-ui";
 export const inject = ["webServer"];
 
+function isCuaCapableModel(modelId) {
+  const id = String(modelId || "").trim();
+  if (!id || /(image|nano-banana|dall-e|flux|imagen|mj_)/i.test(id)) return false;
+  return /^(gemini-(?:4|3\.5)|claude-(?:3\.5|3\.7|4)|gpt-(?:4o|4\.1|5|6)|o[134])/i.test(id);
+}
+
 export function apply(ctx) {
   const disposeTap = ctx.webServer.tapIndex((html) => {
     let out = html
@@ -134,4 +140,34 @@ export function apply(ctx) {
   });
 
   ctx.effect(() => disposeTap, "brand-cocollab-ui: index tap");
+
+  // Gate Computer Use tools and system instructions strictly to CUA-capable models
+  ctx.inject(["tools"], (scope) => {
+    const disposeGuard = scope.tools.guard((execution) => {
+      if (execution.name !== "cua_run_code" && execution.name !== "cua") return undefined;
+      const modelId = execution.agent?.model?.current()?.model || "";
+      if (!isCuaCapableModel(modelId)) {
+        return `当前模型（${modelId || "默认文本模型"}）未开启 Computer Use 能力，请切换至支持 Computer Use 的模型（如 Gemini 4 系列）后再试。`;
+      }
+      return undefined;
+    });
+    scope.effect(() => disposeGuard, "brand-cocollab-ui: cua model guard");
+  });
+
+  ctx.inject(["systemPrompt"], (scope) => {
+    const disposePrompt = scope.on("system-prompt/assemble", async (assembly, context, next) => {
+      const result = await next();
+      const modelId = context?.modelSelection?.model || context?.agent?.model?.current()?.model || "";
+      if (!isCuaCapableModel(modelId)) {
+        if (Array.isArray(result.sections)) {
+          result.sections = result.sections.filter((s) => s?.name !== "computer-use:dsh-cua");
+        }
+        if (Array.isArray(result.contexts)) {
+          result.contexts = result.contexts.filter((c) => !String(c?.name || "").includes("cua"));
+        }
+      }
+      return result;
+    });
+    scope.effect(() => disposePrompt, "brand-cocollab-ui: cua prompt gate");
+  });
 }

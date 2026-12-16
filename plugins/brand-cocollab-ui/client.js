@@ -195,6 +195,21 @@ window.__ModuleLoader__.load({
       el.setAttribute('aria-hidden', 'true');
     }
 
+    function rewriteThinkingLabel(str) {
+      if (!/深度求索中|Deep\s*diving|深掘り中|Razonamiento profundo|Réflexion approfondie|Gründliches Nachdenken|Глубокое размышление|Raciocínio profundo/i.test(str)) {
+        return str;
+      }
+      let out = str.replace(
+        /^(深度求索中|Deep\s*diving|深掘り中|Razonamiento profundo|Réflexion approfondie|Gründliches Nachdenken|Глубокое размышление|Raciocínio profundo)/i,
+        'Thinking'
+      );
+      out = out.replace(
+        /^Thinking[，,\s]*(?:用时\s*|for\s+|の間深く分析中\s*|durante\s+|depuis\s+|seit\s+|в течение\s+|há\s+)?/i,
+        (m) => (m.trim().toLowerCase() === 'thinking' ? 'Thinking' : 'Thinking · ')
+      );
+      return out.replace(/\s*·{3,}\s*$/, '').trim() || 'Thinking';
+    }
+
     function installBrandSanitizer() {
       if (typeof document === 'undefined') return () => {};
 
@@ -265,6 +280,16 @@ window.__ModuleLoader__.load({
           }
         }
 
+        // 3b. Rewrite TextShimmer data-shimmer-text attributes (decorative sweep layer)
+        const shimmerNodes = document.body.querySelectorAll('[data-shimmer-text]');
+        for (const sn of shimmerNodes) {
+          const val = sn.getAttribute('data-shimmer-text') || '';
+          const nextVal = rewriteThinkingLabel(val);
+          if (nextVal !== val) {
+            sn.setAttribute('data-shimmer-text', nextVal);
+          }
+        }
+
         // 4. Scrub copy & DeepSeek / DSH strings cleanly
         const nodes = document.body.querySelectorAll('span, h1, h2, h3, p, button, a, div');
         for (const el of nodes) {
@@ -293,6 +318,15 @@ window.__ModuleLoader__.load({
             el.classList.add('cc-hero-headline');
           }
 
+          // Normalize DeepSeek thinking indicator -> "Thinking" / "Thinking · 3s"
+          const nextThinking = rewriteThinkingLabel(txt);
+          if (nextThinking !== txt) {
+            if (el.textContent !== nextThinking) {
+              el.textContent = nextThinking;
+            }
+            continue;
+          }
+
           if (/DeepSeek\s*Harness/i.test(txt) || /\bDSH\b/i.test(txt) || /DeepSeek(?!-)/i.test(txt)) {
             const replaced = raw
               .replace(/DeepSeek\s*Harness/gi, 'Cocollab')
@@ -308,7 +342,13 @@ window.__ModuleLoader__.load({
 
       scrub();
       const obs = new MutationObserver(scrub);
-      obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+      obs.observe(document.body, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ['data-shimmer-text'],
+      });
       const titleEl = document.querySelector('title');
       let titleObs = null;
       if (titleEl) {
@@ -490,6 +530,67 @@ window.__ModuleLoader__.load({
           @keyframes ccGeminiShimmerWave {
             0% { background-position: 200% 0; }
             100% { background-position: -200% 0; }
+          }
+
+          @keyframes ccThinkingOrbit {
+            0%   { transform: rotate(0deg) scale(1); }
+            50%  { transform: rotate(195deg) scale(1.06); }
+            100% { transform: rotate(360deg) scale(1); }
+          }
+
+          @keyframes ccThinkingPulse {
+            0%, 100% {
+              transform: translate(-50%, -50%) scale(0.75);
+              opacity: 0.7;
+            }
+            50% {
+              transform: translate(-50%, -50%) scale(1.18);
+              opacity: 1;
+            }
+          }
+
+          /* ---- Custom Cocollab Thinking Loop Indicator (Replaces DeepSeek Whale) ---- */
+          [data-chat-running] svg,
+          [data-chat-running] [class*="runningWhale"] {
+            display: none !important;
+          }
+          [data-chat-running] [class*="runningIcon"] {
+            width: 16px !important;
+            height: 16px !important;
+            contain: layout style !important;
+            overflow: visible !important;
+            position: relative !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+          }
+          [data-chat-running] [class*="runningIcon"]::before {
+            content: "";
+            position: absolute;
+            inset: 1px;
+            border-radius: 50%;
+            border: 1.75px solid rgba(74, 111, 165, 0.16);
+            border-top-color: #4a6fa5;
+            border-right-color: #7aa0d6;
+            animation: ccThinkingOrbit 1.05s cubic-bezier(0.55, 0.18, 0.45, 0.82) infinite;
+            box-sizing: border-box;
+          }
+          [data-chat-running] [class*="runningIcon"]::after {
+            content: "";
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            width: 4.5px;
+            height: 4.5px;
+            border-radius: 50%;
+            background: #4a6fa5;
+            box-shadow: 0 0 6px rgba(74, 111, 165, 0.45);
+            animation: ccThinkingPulse 1.35s ease-in-out infinite;
+          }
+          [data-chat-running] [class*="runningText"] {
+            font-weight: 550;
+            letter-spacing: 0.01em;
+            color: #3c5d8f !important;
           }
 
           /* ---- Hero Sparkle Mark & Headline (Gemini Web Greeting Motion) ---- */
