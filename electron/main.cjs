@@ -1,4 +1,4 @@
-const { app, BrowserWindow, WebContentsView, ipcMain, shell } = require("electron");
+const { app, BrowserWindow, WebContentsView, ipcMain, shell, safeStorage } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const net = require("node:net");
@@ -25,9 +25,27 @@ function getAccountFilePath() {
   return path.join(app.getPath("userData"), "account.json");
 }
 
+function normalizeGatewayOrigin(raw, fallback) {
+  const val = String(raw || fallback || "").trim();
+  let parsed;
+  try {
+    parsed = new URL(val);
+  } catch {
+    throw new Error("网关地址格式无效，请以 https:// 或 http:// 开头");
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error("网关地址仅支持 https:// 或 http:// 协议");
+  }
+  return parsed.origin;
+}
+
 function readAccount() {
   try {
-    return JSON.parse(fs.readFileSync(getAccountFilePath(), "utf8"));
+    const data = JSON.parse(fs.readFileSync(getAccountFilePath(), "utf8"));
+    if (data && data.apiKeyEnc && safeStorage.isEncryptionAvailable()) {
+      data.apiKey = safeStorage.decryptString(Buffer.from(data.apiKeyEnc, "base64"));
+    }
+    return data;
   } catch {
     return null;
   }
@@ -36,7 +54,12 @@ function readAccount() {
 function saveAccount(account) {
   const file = getAccountFilePath();
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(account, null, 2), "utf8");
+  const toSave = { ...account };
+  if (toSave.apiKey && safeStorage.isEncryptionAvailable()) {
+    toSave.apiKeyEnc = safeStorage.encryptString(String(toSave.apiKey)).toString("base64");
+    delete toSave.apiKey;
+  }
+  fs.writeFileSync(file, JSON.stringify(toSave, null, 2), "utf8");
 }
 
 function clearAccount() {
@@ -430,6 +453,18 @@ function createWindow() {
   });
   mainWindow.on("focus", emitWindowState);
   mainWindow.on("blur", emitWindowState);
+  mainWindow.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
+    if (/^https?:\/\//i.test(targetUrl)) {
+      shell.openExternal(targetUrl);
+    }
+    return { action: "deny" };
+  });
+  mainWindow.webContents.on("will-navigate", (event, targetUrl) => {
+    const allowedShellUrl = `file:///${path.join(__dirname, "shell.html").replace(/\\/g, "/").toLowerCase()}`;
+    if (targetUrl.toLowerCase() !== allowedShellUrl) {
+      event.preventDefault();
+    }
+  });
   mainWindow.loadFile(path.join(__dirname, "shell.html"));
 }
 
@@ -461,7 +496,12 @@ ipcMain.handle("brand:getState", async () => {
 
 ipcMain.handle("brand:login", async (_event, { gatewayOrigin, username, password }) => {
   const brand = readBrandConfig();
-  const origin = (gatewayOrigin || brand.gatewayOrigin).replace(/\/+$/, "");
+  let origin;
+  try {
+    origin = normalizeGatewayOrigin(gatewayOrigin, brand.gatewayOrigin);
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
   const resp = await fetch(`${origin}/client-api/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -494,7 +534,12 @@ ipcMain.handle("brand:login", async (_event, { gatewayOrigin, username, password
 
 ipcMain.handle("brand:sendCode", async (_event, { gatewayOrigin, email }) => {
   const brand = readBrandConfig();
-  const origin = (gatewayOrigin || brand.gatewayOrigin).replace(/\/+$/, "");
+  let origin;
+  try {
+    origin = normalizeGatewayOrigin(gatewayOrigin, brand.gatewayOrigin);
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
   try {
     const resp = await fetch(`${origin}/client-api/auth/send-code`, {
       method: "POST",
@@ -514,7 +559,12 @@ ipcMain.handle("brand:sendCode", async (_event, { gatewayOrigin, email }) => {
 
 ipcMain.handle("brand:register", async (_event, { gatewayOrigin, username, password, email, code }) => {
   const brand = readBrandConfig();
-  const origin = (gatewayOrigin || brand.gatewayOrigin).replace(/\/+$/, "");
+  let origin;
+  try {
+    origin = normalizeGatewayOrigin(gatewayOrigin, brand.gatewayOrigin);
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
   try {
     const resp = await fetch(`${origin}/client-api/auth/register`, {
       method: "POST",
@@ -534,7 +584,12 @@ ipcMain.handle("brand:register", async (_event, { gatewayOrigin, username, passw
 
 ipcMain.handle("brand:loginWithKey", async (_event, { gatewayOrigin, apiKey }) => {
   const brand = readBrandConfig();
-  const origin = (gatewayOrigin || brand.gatewayOrigin).replace(/\/+$/, "");
+  let origin;
+  try {
+    origin = normalizeGatewayOrigin(gatewayOrigin, brand.gatewayOrigin);
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
   const cleanKey = String(apiKey || "").trim();
   if (!cleanKey.startsWith("sk-")) {
     return { ok: false, error: "令牌格式应以 sk- 开头" };

@@ -28,7 +28,7 @@ async function saveGeneratedImage(item, outDir) {
     await fs.writeFile(filePath, Buffer.from(item.b64_json, "base64"));
     return { filePath, url: item.url || "" };
   }
-  if (item.url) {
+  if (item.url && /^https?:\/\//i.test(item.url)) {
     const resp = await fetch(item.url, { signal: AbortSignal.timeout(60000) });
     if (resp.ok) {
       const buf = Buffer.from(await resp.arrayBuffer());

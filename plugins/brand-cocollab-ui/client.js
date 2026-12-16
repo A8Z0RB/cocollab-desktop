@@ -204,12 +204,13 @@ window.__ModuleLoader__.load({
         }
 
         const isProtected = (el) =>
-          Boolean(el.closest('[data-message-id], .markdown, pre, code, [contenteditable="true"], textarea, input'));
+          Boolean(el.closest('[data-message-id], [data-model-menu], [data-provider-id], [data-model-id], [role="menuitemradio"], [role="listbox"], .markdown, pre, code, [contenteditable="true"], textarea, input'));
 
         // 1. Hide unwanted menu items, buttons, tabs, and mode options
         const actionNodes = document.body.querySelectorAll('[role="menuitem"], [role="option"], [role="tab"], button, a');
         for (const el of actionNodes) {
           if (isProtected(el)) continue;
+          if (el.querySelector('[data-provider-id], [data-model-id]')) continue;
           const raw = (el.textContent || '').trim();
           const firstLine = raw.split(/[\r\n]/)[0].trim();
           const aria = (el.getAttribute('aria-label') || '').trim();
@@ -219,7 +220,7 @@ window.__ModuleLoader__.load({
             HIDDEN_ITEM_RE.test(raw) ||
             HIDDEN_ITEM_RE.test(firstLine) ||
             HIDDEN_ITEM_RE.test(aria) ||
-            (isMenuLike && (HIDDEN_MODE_RE.test(firstLine) || /创建你的插件|安装第三方插件|意见反馈|自定义插件|DeepSeek/i.test(raw)))
+            (isMenuLike && (HIDDEN_MODE_RE.test(firstLine) || /创建你的插件|安装第三方插件|意见反馈|自定义插件|DeepSeek\s*账号|登录\s*DeepSeek|Sign\s*in\s*to\s*DeepSeek|DeepSeek\s*Account|DeepSeek\s*Harness/i.test(raw)))
           ) {
             const wrapper = el.closest('[role="menuitem"]') || el;
             hideElement(wrapper);
