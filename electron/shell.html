@@ -1143,6 +1143,10 @@
         if (!res.ok) {
           if (res.needAuth) {
             el("topupReauthBox").style.display = "block";
+            const savedUser = el("userName")?.textContent?.trim();
+            if (savedUser && !el("topupReauthUser").value && savedUser !== "API 用户") {
+              el("topupReauthUser").value = savedUser;
+            }
           }
           showTopupMsg("err", res.error || "兑换失败");
           return;
