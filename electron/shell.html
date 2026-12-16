@@ -362,6 +362,56 @@
       animation: fadeSlideUp 200ms var(--ease-gemini);
     }
 
+    /* ---- In-App Topup Modal ---- */
+    .topup-overlay {
+      background: rgba(242, 245, 250, 0.72);
+      backdrop-filter: blur(8px);
+      z-index: 30;
+    }
+    .topup-card {
+      max-width: 440px;
+      padding: 24px 26px;
+    }
+    .topup-head {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 6px;
+    }
+    .topup-head h2 { margin: 0; font-size: 18px; }
+    .topup-close {
+      width: 28px; height: 28px; border-radius: 999px;
+      border: 1px solid var(--border-hairline); background: var(--bg-surface);
+      color: var(--text-secondary); cursor: pointer; font-size: 15px; line-height: 1;
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+    .topup-close:hover { background: var(--bg-subtle); color: var(--text-primary); }
+    .topup-step-title {
+      font-size: 12px; font-weight: 600; color: var(--accent);
+      margin: 14px 0 8px; letter-spacing: 0.01em;
+    }
+    .topup-cards { display: grid; gap: 8px; margin-bottom: 6px; }
+    .topup-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 11px 13px; border-radius: 12px;
+      border: 1px solid rgba(74, 111, 165, 0.22);
+      background: rgba(74, 111, 165, 0.06);
+    }
+    .topup-item-title { font-size: 13.5px; font-weight: 600; color: var(--text-primary); }
+    .topup-item-sub { font-size: 11.5px; color: var(--text-secondary); margin-top: 2px; }
+    .topup-reauth {
+      display: none; padding: 11px 12px; border-radius: 12px;
+      border: 1px solid var(--border-hairline); background: var(--bg-shell);
+      margin-bottom: 12px;
+    }
+    .topup-reauth-tip {
+      font-size: 11.5px; color: var(--text-secondary); margin-bottom: 8px; line-height: 1.45;
+    }
+    .topup-footer {
+      display: flex; justify-content: space-between; align-items: center;
+      margin-top: 12px; font-size: 12px; color: var(--text-secondary);
+    }
+    .topup-footer a { color: var(--accent); text-decoration: none; cursor: pointer; }
+    .topup-footer a:hover { text-decoration: underline; }
+
     .field { margin-bottom: 14px; }
     .field label {
       display: block; font-size: 12px; font-weight: 500;
@@ -684,6 +734,44 @@
           </details>
         </div>
       </div>
+
+      <div class="overlay topup-overlay" id="topupOverlay" style="display: none;">
+        <div class="card topup-card">
+          <div class="topup-head">
+            <h2>账户充值</h2>
+            <button type="button" class="topup-close" id="btnTopupClose" aria-label="关闭充值窗口">×</button>
+          </div>
+          <p class="sub" style="margin-bottom: 8px;">购买卡密后粘贴到下方，点击兑换即可秒到账并自动刷新余额。</p>
+
+          <div class="topup-step-title">第 1 步：购买充值卡密</div>
+          <div class="topup-cards" id="topupCardsList"></div>
+
+          <div class="topup-step-title">第 2 步：输入卡密自动到账</div>
+          <div class="err-msg" id="topupErrMsg"></div>
+          <div class="ok-msg" id="topupOkMsg"></div>
+
+          <div class="topup-reauth" id="topupReauthBox">
+            <div class="topup-reauth-tip">当前账号为令牌登录或登录状态需校验，请输入一次登录账号与密码完成兑换：</div>
+            <div class="field" style="margin-bottom: 8px;">
+              <input id="topupReauthUser" placeholder="用户名或邮箱" autocomplete="username" />
+            </div>
+            <div class="field" style="margin-bottom: 0;">
+              <input id="topupReauthPass" type="password" placeholder="登录密码" autocomplete="current-password" />
+            </div>
+          </div>
+
+          <div class="field" style="margin-bottom: 12px;">
+            <label>充值卡密（兑换码）</label>
+            <input id="topupCodeInput" placeholder="粘贴购买到的卡密，例如：abc123..." />
+          </div>
+          <button class="btn btn-primary submit-btn" id="btnRedeemSubmit">立即兑换到账</button>
+
+          <div class="topup-footer">
+            <a id="linkTopupWeb">打开网页钱包充值</a>
+            <a id="linkTopupWebPage">网页快捷充值页</a>
+          </div>
+        </div>
+      </div>
     </main>
   </div>
 
@@ -906,12 +994,113 @@
       }
     };
 
-    el("btnTopup").onclick = () => {
-      const url = currentBootstrap?.topupUrl || `${currentGatewayOrigin}/topup`;
+    function showTopupMsg(type, msg) {
+      el("topupErrMsg").style.display = "none";
+      el("topupOkMsg").style.display = "none";
+      if (!msg) return;
+      const target = type === "ok" ? el("topupOkMsg") : el("topupErrMsg");
+      target.textContent = msg;
+      target.style.display = "block";
+    }
+
+    function renderTopupCards() {
+      const box = el("topupCardsList");
+      if (!box) return;
+      box.innerHTML = "";
+      const fallbackUrl = currentBootstrap?.topupCardUrl || "https://www.16688.com.cn/goods/G12178865";
+      const cards = Array.isArray(currentBootstrap?.topupCards) && currentBootstrap.topupCards.length > 0
+        ? currentBootstrap.topupCards
+        : [{ title: "5 元充值卡密", priceCny: 5, url: fallbackUrl, badge: "微信 / 支付宝" }];
+      for (const c of cards) {
+        const row = document.createElement("div");
+        row.className = "topup-item";
+        const info = document.createElement("div");
+        const title = document.createElement("div");
+        title.className = "topup-item-title";
+        title.textContent = c.title || "充值卡密";
+        const sub = document.createElement("div");
+        sub.className = "topup-item-sub";
+        sub.textContent = c.badge || "官方卡密";
+        info.appendChild(title);
+        info.appendChild(sub);
+
+        const buyBtn = document.createElement("button");
+        buyBtn.type = "button";
+        buyBtn.className = "btn btn-primary";
+        buyBtn.textContent = `前往购买 ¥${Number(c.priceCny || 0)}`;
+        buyBtn.onclick = () => window.brandApi.openExternal(c.url || fallbackUrl);
+
+        row.appendChild(info);
+        row.appendChild(buyBtn);
+        box.appendChild(row);
+      }
+    }
+
+    async function openTopupModal() {
+      renderTopupCards();
+      showTopupMsg("", "");
+      el("topupReauthBox").style.display = "none";
+      el("topupOverlay").style.display = "flex";
+      await window.brandApi.setModalOpen(true);
+      setTimeout(() => el("topupCodeInput")?.focus(), 80);
+    }
+
+    async function closeTopupModal() {
+      el("topupOverlay").style.display = "none";
+      await window.brandApi.setModalOpen(false);
+    }
+
+    el("btnTopup").onclick = () => openTopupModal();
+    el("btnTopupClose").onclick = () => closeTopupModal();
+    el("topupOverlay").onclick = (e) => {
+      if (e.target === el("topupOverlay")) closeTopupModal();
+    };
+    el("linkTopupWeb").onclick = () => {
+      const url = currentBootstrap?.topupUrl || `${currentGatewayOrigin}/console/topup`;
       window.brandApi.openExternal(url);
     };
+    el("linkTopupWebPage").onclick = () => {
+      const url = `${currentGatewayOrigin}/client-api/topup`;
+      window.brandApi.openExternal(url);
+    };
+    el("btnRedeemSubmit").onclick = async () => {
+      showTopupMsg("", "");
+      const code = el("topupCodeInput").value.trim();
+      if (!code) {
+        showTopupMsg("err", "请先粘贴充值卡密");
+        return;
+      }
+      const needReauth = el("topupReauthBox").style.display !== "none";
+      const username = needReauth ? el("topupReauthUser").value.trim() : "";
+      const password = needReauth ? el("topupReauthPass").value : "";
+      if (needReauth && (!username || !password)) {
+        showTopupMsg("err", "请输入账号和密码完成兑换验证");
+        return;
+      }
+      const btn = el("btnRedeemSubmit");
+      btn.disabled = true;
+      btn.textContent = "兑换中...";
+      try {
+        const res = await window.brandApi.redeemCode({ code, username, password });
+        if (!res.ok) {
+          if (res.needAuth) {
+            el("topupReauthBox").style.display = "block";
+          }
+          showTopupMsg("err", res.error || "兑换失败");
+          return;
+        }
+        el("topupReauthBox").style.display = "none";
+        el("topupCodeInput").value = "";
+        if (res.balance) renderBalance(res.balance);
+        const addCny = Number(res.addedCny || 0).toFixed(2);
+        showTopupMsg("ok", `兑换成功！本次到账 ¥${addCny}，余额已同步更新。`);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "立即兑换到账";
+      }
+    };
     el("linkTopup").onclick = () => {
-      const url = currentBootstrap?.topupUrl || `${currentGatewayOrigin}/topup`;
+      const url = currentBootstrap?.topupCardUrl || "https://www.16688.com.cn/goods/G12178865";
       window.brandApi.openExternal(url);
     };
     // ---- In-app registration (email verification code) ----

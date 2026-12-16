@@ -860,6 +860,7 @@ ipcMain.handle("brand:login", async (_event, { gatewayOrigin, username, password
     username: data.user?.username || username,
     displayName: data.user?.displayName || username,
     apiKey: data.apiKey,
+    webAuth: data.webAuth || null,
   };
   saveAccount(account);
 
@@ -969,6 +970,70 @@ ipcMain.handle("brand:refreshBalance", async () => {
     return { ok: true, balance };
   } catch (err) {
     return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle("brand:setModalOpen", async (_event, open) => {
+  if (open) {
+    if (dshView) dshView.setVisible(false);
+  } else if (dshView && dshReadyUrl) {
+    updateDshViewBounds();
+    dshView.setVisible(true);
+  }
+  return { ok: true };
+});
+
+ipcMain.handle("brand:redeemCode", async (_event, { code, username, password } = {}) => {
+  const brand = readBrandConfig();
+  const account = readAccount();
+  if (!account?.apiKey) return { ok: false, error: "请先登录账号" };
+  const origin = (account.gatewayOrigin || brand.gatewayOrigin).replace(/\/+$/, "");
+  const cleanCode = String(code || "").trim();
+  if (!cleanCode) return { ok: false, error: "请输入兑换码" };
+
+  try {
+    const resp = await fetch(`${origin}/client-api/topup/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        key: cleanCode,
+        webAuth: account.webAuth || null,
+        username: username ? String(username).trim() : undefined,
+        password: password ? String(password) : undefined,
+      }),
+      signal: AbortSignal.timeout(20000),
+    });
+    const json = await resp.json().catch(() => ({}));
+    if (!resp.ok || !json?.ok) {
+      return {
+        ok: false,
+        needAuth: resp.status === 401 || json?.error?.code === "NEED_WEB_AUTH",
+        error: json?.error?.message || `兑换失败 (HTTP ${resp.status})`,
+      };
+    }
+    if (json.data?.webAuth) {
+      account.webAuth = json.data.webAuth;
+      saveAccount(account);
+    }
+    let balance = json.data?.balance || null;
+    if (!balance) {
+      try {
+        balance = await fetchBalance(origin, account.apiKey);
+      } catch {
+        // ignore
+      }
+    }
+    if (balance && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("brand:stateUpdated", { balance });
+    }
+    return {
+      ok: true,
+      addedCny: json.data?.addedCny ?? 0,
+      addedUsd: json.data?.addedUsd ?? 0,
+      balance,
+    };
+  } catch (err) {
+    return { ok: false, error: `网络异常：${err.message}` };
   }
 });
 
