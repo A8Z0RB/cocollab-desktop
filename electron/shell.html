@@ -179,6 +179,29 @@
     .pill:hover { border-color: var(--border-strong); }
     .pill .val { font-weight: 600; color: var(--accent); font-variant-numeric: tabular-nums; }
 
+    .img-pill {
+      padding: 2px 8px 2px 9px;
+      gap: 5px;
+      cursor: pointer;
+    }
+    .img-pill svg { color: var(--accent); flex-shrink: 0; }
+    .img-pill select {
+      border: none;
+      background: transparent;
+      color: var(--text-primary);
+      font-size: 12px;
+      font-weight: 600;
+      outline: none;
+      cursor: pointer;
+      max-width: 175px;
+      text-overflow: ellipsis;
+      font-family: inherit;
+    }
+    .img-pill select option {
+      background: #ffffff;
+      color: var(--text-primary);
+    }
+
     .btn {
       display: inline-flex; align-items: center; justify-content: center; gap: 5px;
       background: var(--bg-surface);
@@ -486,6 +509,15 @@
       </div>
 
       <div class="bar-right" id="accountBar" style="display: none;">
+        <label class="pill img-pill" title="默认生图模型（聊天中生成或编辑图片时默认使用，也可直接点名其他模型）">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="18" height="18" rx="4" />
+            <circle cx="8.5" cy="8.5" r="1.5" />
+            <path d="M21 15l-5-5L5 21" />
+          </svg>
+          <span>生图</span>
+          <select id="selectImageModel" aria-label="选择生图模型"></select>
+        </label>
         <span class="user-chip">
           <span class="user-dot"></span>
           <span id="userName"></span>
@@ -648,10 +680,47 @@
       el("balanceText").textContent = `$${usd} · ¥${cny}`;
     }
 
+    function renderImageModels(bootstrap, preferred) {
+      const sel = el("selectImageModel");
+      if (!sel) return;
+      const list = Array.isArray(bootstrap?.models?.image) && bootstrap.models.image.length > 0
+        ? bootstrap.models.image
+        : [{ id: "gpt-image-2.6", label: "gpt-image-2.6" }];
+      const active = preferred || bootstrap?.models?.defaultImage || list[0]?.id || "gpt-image-2.6";
+      sel.innerHTML = "";
+      let found = false;
+      for (const m of list) {
+        const id = typeof m === "string" ? m : m.id;
+        const label = typeof m === "string" ? m : (m.label || m.id);
+        if (!id) continue;
+        const opt = document.createElement("option");
+        opt.value = id;
+        opt.textContent = label;
+        if (id === active) {
+          opt.selected = true;
+          found = true;
+        }
+        sel.appendChild(opt);
+      }
+      if (!found && active) {
+        const opt = document.createElement("option");
+        opt.value = active;
+        opt.textContent = active;
+        opt.selected = true;
+        sel.prepend(opt);
+      }
+    }
+
+    el("selectImageModel").onchange = async (e) => {
+      const val = e.target.value;
+      await window.brandApi.setImageModel(val);
+    };
+
     function showLoggedIn(account, balance) {
       el("loginOverlay").style.display = "none";
       el("accountBar").style.display = "flex";
       el("userName").textContent = account?.displayName || account?.username || "";
+      renderImageModels(currentBootstrap, account?.preferredImageModel);
       renderBalance(balance);
     }
 

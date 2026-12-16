@@ -1,6 +1,7 @@
 // DSH Cordis plugin: unified image generation & editing routed through our New-API gateway.
 // Reuses the exact same YOURBRAND_API_BASE_URL and YOURBRAND_API_KEY as LLM chat.
 
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -9,14 +10,38 @@ import { defineTool } from "@deepseek-ai/dsh-tools";
 export const name = "brand-image-gen";
 export const inject = ["tools"];
 
+function readLiveImageConfig() {
+  const cfgPath = process.env.YOURBRAND_IMAGE_CONFIG_PATH || "";
+  const envModels = (process.env.YOURBRAND_IMAGE_MODELS || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const envDefault = process.env.YOURBRAND_DEFAULT_IMAGE_MODEL || envModels[0] || "gpt-image-2.6";
+  if (cfgPath) {
+    try {
+      const parsed = JSON.parse(fsSync.readFileSync(cfgPath, "utf8"));
+      const models = Array.isArray(parsed.models) && parsed.models.length > 0 ? parsed.models : envModels;
+      const defaultModel = String(parsed.defaultModel || "").trim() || envDefault;
+      return { defaultModel, models };
+    } catch {
+      // fall through to env defaults
+    }
+  }
+  return { defaultModel: envDefault, models: envModels };
+}
+
 function getGatewayConfig() {
   const baseUrl = (process.env.YOURBRAND_API_BASE_URL || "").replace(/\/+$/, "");
   const apiKey = (process.env.YOURBRAND_API_KEY || "").trim();
-  const defaultModel = process.env.YOURBRAND_DEFAULT_IMAGE_MODEL || "gpt-image-1";
+  const { defaultModel, models } = readLiveImageConfig();
   if (!baseUrl || !apiKey) {
     throw new Error("未配置生图 API，请先在客户端登录账号");
   }
-  return { baseUrl, apiKey, defaultModel };
+  return { baseUrl, apiKey, defaultModel, models };
+}
+
+function toDisplayPath(p) {
+  return String(p || "").replace(/\\/g, "/");
 }
 
 async function saveGeneratedImage(item, outDir) {
@@ -41,14 +66,36 @@ async function saveGeneratedImage(item, outDir) {
 }
 
 export function apply(ctx) {
-  const availableModels = (process.env.YOURBRAND_IMAGE_MODELS || "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const initial = readLiveImageConfig();
+  const availableModels = initial.models;
   const modelHint =
     availableModels.length > 0
       ? ` Available models: ${availableModels.join(", ")}.`
       : "";
+
+  // Dynamically inform the LLM on every turn which image model the user has selected
+  // and how to invoke generate_image / image_edit naturally + preview images in Markdown.
+  ctx.inject(["systemPrompt"], (scope) => {
+    const sp = scope.get("systemPrompt");
+    if (!sp || typeof sp.section !== "function") return;
+    const disposeSection = sp.section({
+      name: "brand-image-gen",
+      order: 650,
+      text: () => {
+        const live = readLiveImageConfig();
+        const listText = live.models.length > 0 ? live.models.join(", ") : live.defaultModel;
+        return [
+          "## Image Generation & Editing",
+          `- Current user-selected default image model: \`${live.defaultModel}\``,
+          `- Available image models: ${listText}`,
+          "- When the user asks to generate, draw, paint, illustrate, design, or edit an image (even casually in natural conversation), call `generate_image` or `image_edit` automatically without refusing or asking for manual API setup.",
+          `- Omit the \`model\` parameter to automatically use the user's selected default (\`${live.defaultModel}\`), OR pass an exact ID from the available list if the user specifies one (for example \`gemini-nano-banana-3\` or \`gpt-image-2.6-flare\`).`,
+          "- Whenever `generate_image` or `image_edit` returns a local `filePath`, include a Markdown image embed `![generated image](<filePath>)` in your final reply so the image previews inline for the user.",
+        ].join("\n");
+      },
+    });
+    scope.effect(() => disposeSection, "brand-image-gen: systemPrompt section");
+  });
 
   ctx.tools.register(
     defineTool({
@@ -86,7 +133,7 @@ export function apply(ctx) {
           {
             type: "text",
             text: value.filePath
-              ? `图片已生成（模型：${value.model}），本地路径：${value.filePath}${value.url ? `\n远程链接：${value.url}` : ""}`
+              ? `图片已生成（模型：${value.model}），本地路径：${toDisplayPath(value.filePath)}${value.url ? `\n远程链接：${value.url}` : ""}`
               : `图片已生成（模型：${value.model}），链接：${value.url}`,
           },
         ],
@@ -121,7 +168,7 @@ export function apply(ctx) {
         const saved = await saveGeneratedImage(first, outDir);
         return {
           model,
-          filePath: saved.filePath,
+          filePath: toDisplayPath(saved.filePath),
           url: saved.url,
           revisedPrompt: first.revised_prompt || args.prompt,
         };
@@ -164,7 +211,7 @@ export function apply(ctx) {
           {
             type: "text",
             text: value.filePath
-              ? `改图已完成（模型：${value.model}），本地路径：${value.filePath}`
+              ? `改图已完成（模型：${value.model}），本地路径：${toDisplayPath(value.filePath)}`
               : `改图已完成（模型：${value.model}），链接：${value.url}`,
           },
         ],
@@ -201,7 +248,7 @@ export function apply(ctx) {
         const saved = await saveGeneratedImage(first, outDir);
         return {
           model,
-          filePath: saved.filePath,
+          filePath: toDisplayPath(saved.filePath),
           url: saved.url,
         };
       },

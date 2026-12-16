@@ -74,6 +74,29 @@ function getDshHome() {
   return path.join(app.getPath("userData"), "dsh-home");
 }
 
+function getImageConfigPath() {
+  return path.join(getDshHome(), "brand-image-config.json");
+}
+
+function writeImageConfig(defaultModel, imageModels) {
+  const cfgPath = getImageConfigPath();
+  fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+  const list = Array.isArray(imageModels) ? imageModels : [];
+  fs.writeFileSync(
+    cfgPath,
+    JSON.stringify(
+      {
+        defaultModel: defaultModel || list[0]?.id || "gpt-image-2.6",
+        models: list.map((m) => (typeof m === "string" ? m : m.id)).filter(Boolean),
+        updatedAt: Date.now(),
+      },
+      null,
+      2
+    ),
+    "utf8"
+  );
+}
+
 function findFreePort() {
   return new Promise((resolve, reject) => {
     const srv = net.createServer();
@@ -304,6 +327,9 @@ async function startDshForAccount(account, bootstrap) {
   dshPort = await findFreePort();
   const runnerPath = path.join(__dirname, "dsh-runner.mjs");
   const dshHome = getDshHome();
+  const activeImageModel =
+    account.preferredImageModel || models?.defaultImage || models?.image?.[0]?.id || "gpt-image-2.6";
+  writeImageConfig(activeImageModel, models?.image);
 
   // Launch DSH using Electron's embedded Node.js runtime (no external Node needed)
   dshProcess = spawn(
@@ -317,8 +343,9 @@ async function startDshForAccount(account, bootstrap) {
         DSH_HOME: dshHome,
         YOURBRAND_API_KEY: account.apiKey,
         YOURBRAND_API_BASE_URL: apiBaseUrl,
-        YOURBRAND_DEFAULT_IMAGE_MODEL: models?.defaultImage || "gpt-image-2.6",
+        YOURBRAND_DEFAULT_IMAGE_MODEL: activeImageModel,
         YOURBRAND_IMAGE_MODELS: (models?.image || []).map((m) => m.id).join(","),
+        YOURBRAND_IMAGE_CONFIG_PATH: getImageConfigPath(),
       },
       stdio: ["ignore", "pipe", "pipe"],
     }
@@ -488,7 +515,13 @@ ipcMain.handle("brand:getState", async () => {
     brandName: bootstrap.brandName || brand.brandName,
     gatewayOrigin: origin,
     bootstrap,
-    account: account ? { username: account.username, displayName: account.displayName } : null,
+    account: account
+      ? {
+          username: account.username,
+          displayName: account.displayName,
+          preferredImageModel: account.preferredImageModel || "",
+        }
+      : null,
     balance,
     dshUrl: dshReadyUrl,
   };
@@ -629,6 +662,20 @@ ipcMain.handle("brand:refreshBalance", async () => {
   } catch (err) {
     return { ok: false, error: err.message };
   }
+});
+
+ipcMain.handle("brand:setImageModel", async (_event, modelId) => {
+  const cleanId = String(modelId || "").trim();
+  if (!cleanId) return { ok: false, error: "生图模型不能为空" };
+  const account = readAccount();
+  if (account) {
+    account.preferredImageModel = cleanId;
+    saveAccount(account);
+  }
+  const brand = readBrandConfig();
+  const imgList = bootstrapCache?.models?.image || brand.fallbackModels?.image || [];
+  writeImageConfig(cleanId, imgList);
+  return { ok: true, model: cleanId };
 });
 
 ipcMain.handle("brand:logout", async () => {

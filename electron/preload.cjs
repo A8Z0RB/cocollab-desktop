@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld("brandApi", {
   sendCode: (payload) => ipcRenderer.invoke("brand:sendCode", payload),
   register: (payload) => ipcRenderer.invoke("brand:register", payload),
   refreshBalance: () => ipcRenderer.invoke("brand:refreshBalance"),
+  setImageModel: (model) => ipcRenderer.invoke("brand:setImageModel", model),
   logout: () => ipcRenderer.invoke("brand:logout"),
   openExternal: (url) => ipcRenderer.invoke("brand:openExternal", url),
   windowMinimize: () => ipcRenderer.invoke("window:minimize"),
