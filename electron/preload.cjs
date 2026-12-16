@@ -4,6 +4,8 @@ contextBridge.exposeInMainWorld("brandApi", {
   getState: () => ipcRenderer.invoke("brand:getState"),
   login: (payload) => ipcRenderer.invoke("brand:login", payload),
   loginWithKey: (payload) => ipcRenderer.invoke("brand:loginWithKey", payload),
+  sendCode: (payload) => ipcRenderer.invoke("brand:sendCode", payload),
+  register: (payload) => ipcRenderer.invoke("brand:register", payload),
   refreshBalance: () => ipcRenderer.invoke("brand:refreshBalance"),
   logout: () => ipcRenderer.invoke("brand:logout"),
   openExternal: (url) => ipcRenderer.invoke("brand:openExternal", url),

@@ -492,6 +492,46 @@ ipcMain.handle("brand:login", async (_event, { gatewayOrigin, username, password
   };
 });
 
+ipcMain.handle("brand:sendCode", async (_event, { gatewayOrigin, email }) => {
+  const brand = readBrandConfig();
+  const origin = (gatewayOrigin || brand.gatewayOrigin).replace(/\/+$/, "");
+  try {
+    const resp = await fetch(`${origin}/client-api/auth/send-code`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email }),
+      signal: AbortSignal.timeout(30000),
+    });
+    const json = await resp.json().catch(() => ({}));
+    if (!resp.ok || !json?.ok) {
+      return { ok: false, error: json?.error?.message || `验证码发送失败 (HTTP ${resp.status})` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: `网络异常：${err.message}` };
+  }
+});
+
+ipcMain.handle("brand:register", async (_event, { gatewayOrigin, username, password, email, code }) => {
+  const brand = readBrandConfig();
+  const origin = (gatewayOrigin || brand.gatewayOrigin).replace(/\/+$/, "");
+  try {
+    const resp = await fetch(`${origin}/client-api/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password, email, code }),
+      signal: AbortSignal.timeout(20000),
+    });
+    const json = await resp.json().catch(() => ({}));
+    if (!resp.ok || !json?.ok) {
+      return { ok: false, error: json?.error?.message || `注册失败 (HTTP ${resp.status})` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: `网络异常：${err.message}` };
+  }
+});
+
 ipcMain.handle("brand:loginWithKey", async (_event, { gatewayOrigin, apiKey }) => {
   const brand = readBrandConfig();
   const origin = (gatewayOrigin || brand.gatewayOrigin).replace(/\/+$/, "");

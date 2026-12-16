@@ -283,6 +283,17 @@
     }
     .tab.active { color: var(--text-primary); font-weight: 600; }
 
+    .code-row { display: flex; gap: 8px; }
+    .code-row input { flex: 1; min-width: 0; }
+    .code-btn { height: auto; min-width: 96px; white-space: nowrap; border-radius: 10px; }
+    .ok-msg {
+      color: #2f7a57; background: rgba(77, 139, 111, 0.09);
+      border: 1px solid rgba(77, 139, 111, 0.26);
+      border-radius: 10px; padding: 9px 12px;
+      font-size: 12.5px; margin-bottom: 14px; display: none;
+      animation: fadeSlideUp 200ms var(--ease-gemini);
+    }
+
     .field { margin-bottom: 14px; }
     .field label {
       display: block; font-size: 12px; font-weight: 500;
@@ -527,6 +538,7 @@
           </div>
 
           <div class="error-msg" id="errorMsg"></div>
+          <div class="ok-msg" id="okMsg"></div>
 
           <div id="paneAccount">
             <div class="field">
@@ -548,8 +560,35 @@
             <button class="btn btn-primary submit-btn" id="btnLoginKey">验证令牌并进入</button>
           </div>
 
+          <div id="paneRegister" style="display: none;">
+            <div class="field">
+              <label>用户名</label>
+              <input id="regUser" type="text" maxlength="20" placeholder="设置用户名（字母或数字）" autocomplete="username" />
+            </div>
+            <div class="field">
+              <label>邮箱</label>
+              <input id="regEmail" type="email" placeholder="支持 QQ / 163 / Gmail / Outlook 等常用邮箱" autocomplete="email" />
+            </div>
+            <div class="field">
+              <label>邮箱验证码</label>
+              <div class="code-row">
+                <input id="regCode" type="text" inputmode="numeric" maxlength="8" placeholder="输入收到的验证码" />
+                <button class="btn code-btn" id="btnSendCode" type="button">获取验证码</button>
+              </div>
+            </div>
+            <div class="field">
+              <label>密码</label>
+              <input id="regPass" type="password" placeholder="8-20 位密码" autocomplete="new-password" />
+            </div>
+            <div class="field">
+              <label>确认密码</label>
+              <input id="regPass2" type="password" placeholder="再次输入密码" autocomplete="new-password" />
+            </div>
+            <button class="btn btn-primary submit-btn" id="btnRegister">注册并登录</button>
+          </div>
+
           <div class="links">
-            <a id="linkRegister">还没有账号？前往注册</a>
+            <a id="linkRegister">还没有账号？立即注册</a>
             <a id="linkTopup">获取额度 / 充值</a>
           </div>
 
@@ -705,9 +744,98 @@
       const url = currentBootstrap?.topupUrl || `${currentGatewayOrigin}/topup`;
       window.brandApi.openExternal(url);
     };
-    el("linkRegister").onclick = () => {
-      const url = currentBootstrap?.registerUrl || `${currentGatewayOrigin}/register`;
-      window.brandApi.openExternal(url);
+    // ---- In-app registration (email verification code) ----
+    let registerMode = false;
+    let codeTimer = null;
+
+    function showOk(msg) {
+      const box = el("okMsg");
+      if (!msg) { box.style.display = "none"; return; }
+      box.textContent = msg;
+      box.style.display = "block";
+    }
+
+    function setMode(register) {
+      registerMode = register;
+      showError("");
+      showOk("");
+      el("loginTabs").style.display = register ? "none" : "grid";
+      el("paneRegister").style.display = register ? "block" : "none";
+      if (register) {
+        el("paneAccount").style.display = "none";
+        el("paneKey").style.display = "none";
+      } else if (el("loginTabs").dataset.active === "key") {
+        el("paneKey").style.display = "block";
+      } else {
+        el("paneAccount").style.display = "block";
+      }
+      el("loginTitle").textContent = register ? `注册 ${el("brandName").textContent}` : `登录 ${el("brandName").textContent}`;
+      el("linkRegister").textContent = register ? "已有账号？返回登录" : "还没有账号？立即注册";
+    }
+
+    el("linkRegister").onclick = () => setMode(!registerMode);
+
+    el("btnSendCode").onclick = async () => {
+      showError("");
+      showOk("");
+      const email = el("regEmail").value.trim();
+      if (!email) return showError("请先填写邮箱");
+      const btn = el("btnSendCode");
+      btn.disabled = true;
+      btn.textContent = "发送中...";
+      const res = await window.brandApi.sendCode({ gatewayOrigin: getSelectedGatewayOrigin(), email });
+      if (!res.ok) {
+        btn.disabled = false;
+        btn.textContent = "获取验证码";
+        return showError(res.error);
+      }
+      showOk("验证码已发送，请查收邮箱（若未收到请检查垃圾箱）");
+      let left = 60;
+      btn.textContent = `${left}s 后重发`;
+      clearInterval(codeTimer);
+      codeTimer = setInterval(() => {
+        left -= 1;
+        if (left <= 0) {
+          clearInterval(codeTimer);
+          btn.disabled = false;
+          btn.textContent = "重新获取";
+        } else {
+          btn.textContent = `${left}s 后重发`;
+        }
+      }, 1000);
+    };
+
+    el("btnRegister").onclick = async () => {
+      showError("");
+      showOk("");
+      const username = el("regUser").value.trim();
+      const email = el("regEmail").value.trim();
+      const code = el("regCode").value.trim();
+      const password = el("regPass").value;
+      const password2 = el("regPass2").value;
+      if (!username || !email || !code || !password) return showError("请完整填写用户名、邮箱、验证码和密码");
+      if (password.length < 8 || password.length > 20) return showError("密码长度需为 8-20 位");
+      if (password !== password2) return showError("两次输入的密码不一致");
+      const gatewayOrigin = getSelectedGatewayOrigin();
+      el("btnRegister").disabled = true;
+      try {
+        const reg = await window.brandApi.register({ gatewayOrigin, username, password, email, code });
+        if (!reg.ok) return showError(reg.error || "注册失败");
+        const res = await window.brandApi.login({ gatewayOrigin, username, password });
+        if (!res.ok) {
+          setMode(false);
+          el("inputUser").value = username;
+          return showOk("注册成功，请登录");
+        }
+        currentGatewayOrigin = gatewayOrigin;
+        currentBootstrap = res.bootstrap || currentBootstrap;
+        setMode(false);
+        showLoggedIn(res.account, res.balance);
+        el("loadingOverlay").style.display = "flex";
+        el("loadingText").textContent = "正在启动内置 AI 工作区...";
+      } finally {
+        el("btnRegister").disabled = false;
+      }
     };
 
     el("btnLogout").onclick = async () => {
