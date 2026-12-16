@@ -110,8 +110,8 @@ window.__ModuleLoader__.load({
       ['预览版说明', '欢迎使用 Cocollab'],
     ]);
 
-    const HIDDEN_ITEM_RE = /^(创建你的插件|浏览更多插件|安装第三方插件|添加插件|自定义插件|自定义插件索引|意见反馈|反馈|Create your plugin|Create plugin|Browse other plugins|Install third-party|Add plugin|Custom Plugin|Feedback|Contact us|登录\s*DeepSeek.*|DeepSeek\s*账号.*|Sign in to DeepSeek.*|DeepSeek Account)$/i;
-    const HIDDEN_MODE_RE = /^(创造模式|聊天模式|PTC\s*模式|极简模式|Creator\s*mode|Creator|Chat\s*mode|PTC\s*mode|Minimal\s*mode)$/i;
+    const HIDDEN_ITEM_RE = /^(创建你的插件|浏览更多插件|安装第三方插件|添加插件|自定义插件|自定义插件索引|意见反馈|反馈|标准模式|切换模式|选择模式|模式|Create your plugin|Create plugin|Browse other plugins|Install third-party|Add plugin|Custom Plugin|Feedback|Contact us|Standard\s*mode|Switch\s*mode|Select\s*mode|Mode|登录\s*DeepSeek.*|DeepSeek\s*账号.*|Sign in to DeepSeek.*|DeepSeek Account)$/i;
+    const HIDDEN_MODE_RE = /^(标准模式|创造模式|聊天模式|PTC\s*模式|极简模式|Standard\s*mode|Creator\s*mode|Creator|Chat\s*mode|PTC\s*mode|Minimal\s*mode)$/i;
     const HIDDEN_PLUGIN_CARD_RE = /(自定义插件索引|自定义插件|Custom Plugin Index|Install third-party|安装第三方插件|创建你的插件|Create your plugin)/i;
 
     function BrandMark({ size = 24 }) {
