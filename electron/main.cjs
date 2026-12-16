@@ -10,6 +10,119 @@ const IMAGE_PLUGIN_ENTRY = path.join(APP_ROOT, "plugins", "brand-image-gen", "in
 const BRAND_UI_PLUGIN_ENTRY = path.join(APP_ROOT, "plugins", "brand-cocollab-ui", "index.mjs");
 const TOPBAR_HEIGHT = 44;
 
+function getCocollabHome() {
+  return path.join(app.getPath("userData"), "cocollab-home");
+}
+
+function getCocollabAgentsHome() {
+  return path.join(getCocollabHome(), "agents");
+}
+
+function getDefaultWorkspaceDir() {
+  try {
+    const docs = app.getPath("documents");
+    if (docs) return path.join(docs, "Cocollab", "default-workspace");
+  } catch {
+    // fallback below
+  }
+  return path.join(app.getPath("userData"), "workspace", "default-workspace");
+}
+
+function ensureIsolatedWorkspaceStorage(targetHome) {
+  try {
+    const defaultWs = getDefaultWorkspaceDir();
+    fs.mkdirSync(defaultWs, { recursive: true });
+    const wsJsonPath = path.join(targetHome, "storages", "workspace.json");
+    if (!fs.existsSync(wsJsonPath)) return;
+    const raw = JSON.parse(fs.readFileSync(wsJsonPath, "utf8"));
+    const table = raw?.tables?.workspaces;
+    if (!table || typeof table !== "object") return;
+    let changed = false;
+    for (const ws of Object.values(table)) {
+      if (ws && typeof ws.path === "string" && /[\\/]deepseek-harness[\\/]default-workspace$/i.test(ws.path)) {
+        ws.path = defaultWs;
+        changed = true;
+      }
+    }
+    if (changed) {
+      fs.writeFileSync(wsJsonPath, JSON.stringify(raw, null, 2), "utf8");
+    }
+  } catch (err) {
+    console.warn("[cocollab] workspace.json isolation check skipped:", err?.message || err);
+  }
+}
+
+function getDshHome() {
+  return getCocollabHome();
+}
+
+function migrateLegacyStorageIfNeeded() {
+  const userDataDir = app.getPath("userData");
+  const legacyAppDir = path.join(app.getPath("appData"), "cocollab-desktop");
+  const targetHome = getCocollabHome();
+  const markerPath = path.join(userDataDir, ".migrated-legacy-userData");
+
+  fs.mkdirSync(userDataDir, { recursive: true });
+  fs.mkdirSync(targetHome, { recursive: true });
+  fs.mkdirSync(getCocollabAgentsHome(), { recursive: true });
+  fs.mkdirSync(getDefaultWorkspaceDir(), { recursive: true });
+
+  if (fs.existsSync(markerPath)) {
+    ensureIsolatedWorkspaceStorage(targetHome);
+    return;
+  }
+
+  // One-time non-destructive migration from legacy %APPDATA%/cocollab-desktop & dsh-home.
+  // Must run BEFORE app.whenReady() so Chromium safeStorage picks up Local State's os_crypt key.
+  try {
+    if (fs.existsSync(legacyAppDir)) {
+      const legacyLocalState = path.join(legacyAppDir, "Local State");
+      const targetLocalState = path.join(userDataDir, "Local State");
+      const legacyAccount = path.join(legacyAppDir, "account.json");
+      if (fs.existsSync(legacyAccount) && fs.existsSync(legacyLocalState)) {
+        fs.copyFileSync(legacyLocalState, targetLocalState);
+      }
+      for (const file of ["account.json", "bootstrap-cache.json"]) {
+        const src = path.join(legacyAppDir, file);
+        const dst = path.join(userDataDir, file);
+        if (fs.existsSync(src) && !fs.existsSync(dst)) {
+          fs.copyFileSync(src, dst);
+        }
+      }
+    }
+    const hasNewData =
+      fs.existsSync(path.join(targetHome, "sessions")) ||
+      fs.existsSync(path.join(targetHome, "storages"));
+    if (!hasNewData) {
+      const candidates = [
+        path.join(userDataDir, "dsh-home"),
+        path.join(legacyAppDir, "dsh-home"),
+      ];
+      for (const oldHome of candidates) {
+        if (fs.existsSync(oldHome)) {
+          fs.cpSync(oldHome, targetHome, { recursive: true, force: false });
+          break;
+        }
+      }
+    }
+    fs.writeFileSync(markerPath, String(Date.now()), "utf8");
+  } catch (err) {
+    console.warn("[cocollab] legacy storage migration skipped:", err?.message || err);
+  }
+  ensureIsolatedWorkspaceStorage(targetHome);
+}
+
+try {
+  app.setName("Cocollab");
+  if (typeof app.setAppUserModelId === "function") {
+    app.setAppUserModelId("top.cocollab.desktop");
+  }
+  app.setPath("userData", path.join(app.getPath("appData"), "Cocollab"));
+  migrateLegacyStorageIfNeeded();
+} catch {
+  // ignore if unsupported in current test harness
+}
+
 let mainWindow = null;
 let dshView = null;
 let dshProcess = null;
@@ -91,12 +204,15 @@ function normalizeGatewayOrigin(raw, fallback) {
 
 function readAccount() {
   try {
-    const data = JSON.parse(fs.readFileSync(getAccountFilePath(), "utf8"));
+    const file = getAccountFilePath();
+    if (!fs.existsSync(file)) return null;
+    const data = JSON.parse(fs.readFileSync(file, "utf8"));
     if (data && data.apiKeyEnc && safeStorage.isEncryptionAvailable()) {
       data.apiKey = safeStorage.decryptString(Buffer.from(data.apiKeyEnc, "base64"));
     }
     return data;
-  } catch {
+  } catch (err) {
+    console.warn("[cocollab] readAccount failed:", err?.message || err);
     return null;
   }
 }
@@ -120,9 +236,7 @@ function clearAccount() {
   }
 }
 
-function getDshHome() {
-  return path.join(app.getPath("userData"), "dsh-home");
-}
+// Storage helpers already initialized at module boot above
 
 function getImageConfigPath() {
   return path.join(getDshHome(), "brand-image-config.json");
@@ -221,10 +335,10 @@ function yamlStr(val) {
 }
 
 /**
- * Generates $DSH_HOME/profiles/web/cordis.patch.yml so DSH automatically uses:
+ * Generates $COCOLLAB_HOME/profiles/web/cordis.patch.yml so Cocollab automatically uses:
  *  - Our gateway as the default OpenAI-compatible LLM provider
  *  - The user's personal sk-... key (via YOURBRAND_API_KEY env var)
- *  - Our bundled brand-image-gen plugin (reusing the same gateway & key)
+ *  - Our bundled brand-image-gen plugin & Cocollab identity/path overrides
  */
 function isCuaCapableModelId(modelId) {
   const id = String(modelId || "").trim();
@@ -232,9 +346,23 @@ function isCuaCapableModelId(modelId) {
   return /(deepseek[-\s]*(?:v4\.1[-\s]*)?flash|gemini[-\s]*(?:4|3\.5)|claude[-\s]*(?:3\.5|3\.7|4)|gpt[-\s]*(?:4o|4\.1|5|6)|\bo[134]\b)/i.test(id);
 }
 
+function buildIsolatedRuntimeEnv(extraEnv) {
+  const clean = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (v === undefined) continue;
+    const upper = k.toUpperCase();
+    // Prevent standalone system DSH / DeepSeek env vars from leaking into Cocollab
+    if (upper.startsWith("DSH_") || upper === "DEEPSEEK_API_KEY" || upper === "DEEPSEEK_BASE_URL") {
+      continue;
+    }
+    clean[k] = v;
+  }
+  return { ...clean, ...extraEnv };
+}
+
 function writeDshPatch({ brandName, apiBaseUrl, models }) {
-  const dshHome = getDshHome();
-  const profileDir = path.join(dshHome, "profiles", "web");
+  const cocollabHome = getCocollabHome();
+  const profileDir = path.join(cocollabHome, "profiles", "web");
   fs.mkdirSync(profileDir, { recursive: true });
 
   const llmList =
@@ -334,6 +462,15 @@ ${modelLines}
   disabled: true
 
 - id: session-telemetry-otel
+  disabled: true
+
+- id: system-prompt
+  config:
+    includeHarnessIdentity: false
+    personaPrefix: >-
+      You are Cocollab, an AI assistant and coding agent running in the Cocollab desktop application, powered by the {{model}} model.
+
+- id: harness-dev-context
   disabled: true
 
 - id: ui-cua
@@ -455,7 +592,13 @@ async function startDshForAccount(account, bootstrap) {
   if (myGen !== dshBootGeneration) return;
   dshPort = allocatedPort;
   const runnerPath = path.join(__dirname, "dsh-runner.mjs");
-  const dshHome = getDshHome();
+  const cocollabHome = getCocollabHome();
+  const cocollabAgentsHome = getCocollabAgentsHome();
+  const defaultWorkspaceDir = getDefaultWorkspaceDir();
+  fs.mkdirSync(cocollabHome, { recursive: true });
+  fs.mkdirSync(cocollabAgentsHome, { recursive: true });
+  fs.mkdirSync(defaultWorkspaceDir, { recursive: true });
+
   const imgList = Array.isArray(models?.image) ? models.image : [];
   const validPreferredImage =
     account.preferredImageModel &&
@@ -467,22 +610,27 @@ async function startDshForAccount(account, bootstrap) {
   writeImageConfig(activeImageModel, models?.image);
   resetCuaActiveModelOnBoot(models?.defaultLlm || "deepseek-flash");
 
-  // Launch DSH using Electron's embedded Node.js runtime (no external Node needed)
+  // Launch isolated Cocollab runtime using Electron's embedded Node.js runtime
   dshProcess = spawn(
     process.execPath,
     [runnerPath, "--profile", "web", "--port", String(dshPort), "--host", "127.0.0.1", "--no-open"],
     {
-      cwd: app.getPath("home"),
-      env: {
-        ...process.env,
+      cwd: defaultWorkspaceDir,
+      env: buildIsolatedRuntimeEnv({
         ELECTRON_RUN_AS_NODE: "1",
-        DSH_HOME: dshHome,
+        DSH_HOME: cocollabHome,
+        DSH_AGENTS_HOME: cocollabAgentsHome,
+        DSH_TELEMETRY_DISABLED: "1",
+        COCOLLAB_HOME: cocollabHome,
+        COCOLLAB_AGENTS_HOME: cocollabAgentsHome,
+        COCOLLAB_WORKSPACE_DIR: defaultWorkspaceDir,
+        YOURBRAND_CUA_CONFIG_PATH: getCuaConfigPath(),
         YOURBRAND_API_KEY: account.apiKey,
         YOURBRAND_API_BASE_URL: apiBaseUrl,
         YOURBRAND_DEFAULT_IMAGE_MODEL: activeImageModel,
         YOURBRAND_IMAGE_MODELS: (models?.image || []).map((m) => m.id).join(","),
         YOURBRAND_IMAGE_CONFIG_PATH: getImageConfigPath(),
-      },
+      }),
       stdio: ["ignore", "pipe", "pipe"],
     }
   );
@@ -887,6 +1035,7 @@ ipcMain.handle("window:close", () => {
 });
 
 app.whenReady().then(() => {
+  migrateLegacyStorageIfNeeded();
   createWindow();
   try {
     fs.watchFile(getCuaConfigPath(), { interval: 250 }, () => {

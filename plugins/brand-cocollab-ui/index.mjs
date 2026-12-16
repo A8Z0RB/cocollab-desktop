@@ -20,10 +20,33 @@ function isCuaCapableModel(modelId) {
   return /(deepseek[-\s]*(?:v4\.1[-\s]*)?flash|gemini[-\s]*(?:4|3\.5)|claude[-\s]*(?:3\.5|3\.7|4)|gpt[-\s]*(?:4o|4\.1|5|6)|\bo[134]\b)/i.test(id);
 }
 
+function getCocollabPaths() {
+  const cocollabHome =
+    process.env.COCOLLAB_HOME ||
+    process.env.DSH_HOME ||
+    path.join(process.env.APPDATA || process.env.USERPROFILE || process.env.HOME || __dirname, "Cocollab", "cocollab-home");
+  const agentsHome =
+    process.env.COCOLLAB_AGENTS_HOME ||
+    process.env.DSH_AGENTS_HOME ||
+    path.join(cocollabHome, "agents");
+  const workspaceDir = process.env.COCOLLAB_WORKSPACE_DIR || process.cwd();
+  return { cocollabHome, agentsHome, workspaceDir };
+}
+
 function getCuaConfigPath() {
   if (process.env.YOURBRAND_CUA_CONFIG_PATH) return process.env.YOURBRAND_CUA_CONFIG_PATH;
-  const dshHome = process.env.DSH_HOME || path.join(process.env.USERPROFILE || process.env.HOME || __dirname, ".dsh");
-  return path.join(dshHome, "brand-cua-config.json");
+  return path.join(getCocollabPaths().cocollabHome, "brand-cua-config.json");
+}
+
+function sanitizeCocollabPromptText(text) {
+  if (typeof text !== "string" || !text) return text;
+  const { cocollabHome, agentsHome } = getCocollabPaths();
+  return text
+    .replace(/DeepSeek\s+Harness/gi, "Cocollab")
+    .replace(/\$DSH_HOME\b|~\/\.dsh\b|~\\\.dsh\b/g, cocollabHome.replace(/\\/g, "/"))
+    .replace(/\$DSH_AGENTS_HOME\b|~\/\.agents\b|~\\\.agents\b/g, agentsHome.replace(/\\/g, "/"))
+    .replace(/\bdsh-home\b/gi, "cocollab-home")
+    .replace(/(?<![a-zA-Z0-9_/-])DSH(?![a-zA-Z0-9_/-])/g, "Cocollab");
 }
 
 function readCuaState() {
@@ -246,25 +269,145 @@ export function apply(ctx) {
     scope.effect(() => disposeGuard, "brand-cocollab-ui: cua model guard");
   });
 
+  ctx.inject(["workspaceRegistry"], (scope) => {
+    const reg = scope.get("workspaceRegistry");
+    if (reg && typeof reg.initializeDefault === "function") {
+      const origInit = reg.initializeDefault.bind(reg);
+      reg.initializeDefault = () =>
+        origInit(async () => getCocollabPaths().workspaceDir);
+    }
+  });
+
   ctx.inject(["systemPrompt"], (scope) => {
+    const sp = scope.get("systemPrompt");
+    if (sp && typeof sp.refreshContext === "function" && !sp.__cocollabWrappedRefresh) {
+      const origRefresh = sp.refreshContext.bind(sp);
+      sp.__cocollabWrappedRefresh = true;
+      sp.refreshContext = (assembly, ctxArg) => {
+        const refreshed = origRefresh(assembly, ctxArg);
+        if (refreshed && Array.isArray(refreshed.contexts)) {
+          refreshed.contexts = refreshed.contexts
+            .filter((c) => {
+              const n = String(c?.name || "");
+              return n !== "harness:source" && n !== "app:web-surface";
+            })
+            .map((c) =>
+              typeof c?.text === "string" && c?.name !== "working-directory:current"
+                ? { ...c, text: sanitizeCocollabPromptText(c.text) }
+                : c
+            );
+        }
+        return refreshed;
+      };
+    }
+    let disposePathsContext = null;
+    if (sp && typeof sp.context === "function") {
+      disposePathsContext = sp.context({
+        name: "cocollab:environment",
+        order: 5,
+        required: true,
+        interpolate: false,
+        text: () => {
+          const { cocollabHome, agentsHome, workspaceDir } = getCocollabPaths();
+          return [
+            "App identity: Cocollab Desktop (isolated Cocollab runtime).",
+            `Cocollab data directory (COCOLLAB_HOME): ${JSON.stringify(cocollabHome)}`,
+            `Cocollab skills & instructions directory: ${JSON.stringify(agentsHome)}`,
+            `Cocollab default workspace directory: ${JSON.stringify(workspaceDir)}`,
+          ].join("\n");
+        },
+      });
+    }
+
     const disposePrompt = scope.on("system-prompt/assemble", async (assembly, context, next) => {
       const result = await next();
       const modelId = context?.modelSelection?.model || context?.agent?.model?.current()?.model || "";
       if (modelId && modelId !== readCuaState().activeModel) {
         try { writeCuaState({ activeModel: modelId }); } catch {}
       }
-      if (!readCuaUserEnabled() || !isCuaCapableModel(modelId)) {
-        if (Array.isArray(result.sections)) {
-          result.sections = result.sections.filter((s) => s?.name !== "computer-use:dsh-cua");
-        }
-        if (Array.isArray(result.contexts)) {
-          result.contexts = result.contexts.filter((c) => !String(c?.name || "").includes("cua"));
-        }
+
+      if (Array.isArray(result.sections)) {
+        result.sections = result.sections
+          .filter((s) => {
+            const n = String(s?.name || "");
+            if (n === "harness:identity" || n === "harness:source" || n === "app:web-surface") return false;
+            if ((!readCuaUserEnabled() || !isCuaCapableModel(modelId)) && n === "computer-use:dsh-cua") return false;
+            return true;
+          })
+          .map((s) => {
+            if (s?.name === "deployment:persona-prefix") {
+              return {
+                ...s,
+                text: "You are Cocollab, an AI assistant and coding agent in the Cocollab desktop application, powered by the {{model}} model.",
+              };
+            }
+            return typeof s?.text === "string"
+              ? { ...s, text: sanitizeCocollabPromptText(s.text) }
+              : s;
+          });
       }
+
+      if (Array.isArray(result.contexts)) {
+        result.contexts = result.contexts
+          .filter((c) => {
+            const n = String(c?.name || "");
+            if (n === "harness:source" || n === "app:web-surface") return false;
+            if ((!readCuaUserEnabled() || !isCuaCapableModel(modelId)) && n.includes("cua")) return false;
+            return true;
+          })
+          .map((c) =>
+            typeof c?.text === "string" && c?.name !== "working-directory:current"
+              ? { ...c, text: sanitizeCocollabPromptText(c.text) }
+              : c
+          );
+      }
+
       return result;
-    });
-    scope.effect(() => disposePrompt, "brand-cocollab-ui: cua prompt gate");
+    }, { prepend: true });
+
+    scope.effect(() => () => {
+      try { disposePrompt(); } catch {}
+      try { disposePathsContext?.(); } catch {}
+    }, "brand-cocollab-ui: identity, paths, and cua prompt gate");
   });
+
+  // Hide internal dsh-doc / dsh-upgrade-plugin skills and sanitize path/brand references in pre-step injected context
+  const disposePreStep = ctx.on("agent/pre-step", async (req, next) => {
+    const decision = await next();
+    if (!decision || decision.kind === "reject" || !Array.isArray(decision.messages)) {
+      return decision;
+    }
+    const sanitizedMessages = decision.messages.map((msg) => {
+      if (!msg || !Array.isArray(msg.content)) return msg;
+      const srcKind = msg.source?.kind;
+      const nextContent = msg.content.map((block) => {
+        if (block?.type !== "text" || typeof block.text !== "string") return block;
+        let t = block.text;
+        if (srcKind === "skill-catalog") {
+          t = t
+            .replace(/^\s*-\s*`dsh-doc`:.*(?:\r?\n)?/gm, "")
+            .replace(/^\s*-\s*`dsh-upgrade-plugin`:.*(?:\r?\n)?/gm, "");
+        }
+        if (srcKind === "instructions" || srcKind === "skill-catalog" || srcKind === "runtime-context") {
+          t = sanitizeCocollabPromptText(t);
+        }
+        return t === block.text ? block : { ...block, text: t };
+      });
+      if (srcKind === "skill-catalog" && Array.isArray(msg.source?.entries)) {
+        const filteredEntries = msg.source.entries
+          .filter((e) => e?.name !== "dsh-doc" && e?.name !== "dsh-upgrade-plugin")
+          .map((e) => ({ ...e, description: sanitizeCocollabPromptText(e.description) }));
+        return {
+          ...msg,
+          content: nextContent,
+          source: { ...msg.source, entries: filteredEntries },
+        };
+      }
+      return { ...msg, content: nextContent };
+    });
+    return { ...decision, messages: sanitizedMessages };
+  }, { prepend: true });
+  ctx.effect(() => disposePreStep, "brand-cocollab-ui: pre-step skill & path sanitizer");
 
   // Track model switches immediately on session events & agent creation
   const syncActiveModel = (modelId) => {

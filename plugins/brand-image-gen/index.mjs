@@ -31,6 +31,20 @@ function readLiveImageConfig() {
   return { defaultModel: envDefault, models: envModels };
 }
 
+function resolveImageOutDir(ctx, exec) {
+  let baseDir = "";
+  try {
+    const wd = ctx.get("workingDirectory");
+    if (wd && exec?.agent?.session && typeof wd.get === "function") {
+      baseDir = wd.get(exec.agent.session) || "";
+    }
+  } catch {}
+  if (!baseDir) {
+    baseDir = process.env.COCOLLAB_WORKSPACE_DIR || process.cwd();
+  }
+  return path.join(baseDir, ".cocollab", "generated-images");
+}
+
 function getGatewayConfig() {
   const baseUrl = (process.env.YOURBRAND_API_BASE_URL || "").replace(/\/+$/, "");
   const apiKey = (process.env.YOURBRAND_API_KEY || "").trim();
@@ -344,7 +358,7 @@ export function apply(ctx) {
           }
         }
 
-        const outDir = path.join(process.cwd(), ".generated-images");
+        const outDir = resolveImageOutDir(ctx, exec);
         const saved = await saveGeneratedImage(result.item, outDir);
         return {
           model,
@@ -454,7 +468,7 @@ export function apply(ctx) {
           }
         }
 
-        const outDir = path.join(process.cwd(), ".generated-images");
+        const outDir = resolveImageOutDir(ctx, exec);
         const saved = await saveGeneratedImage(resultItem, outDir);
         return {
           model,
