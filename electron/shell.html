@@ -395,15 +395,10 @@
       background: var(--accent); color: #fff; font-size: 10.5px; font-weight: 600;
     }
     .plan-name { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
-    .plan-price { margin: 6px 0 2px; font-size: 26px; font-weight: 700; letter-spacing: -0.03em; }
+    .plan-price { margin: 8px 0 3px; font-size: 28px; font-weight: 700; letter-spacing: -0.03em; }
     .plan-price small { font-size: 13px; font-weight: 600; margin-right: 1px; }
     .plan-desc { font-size: 11px; color: var(--text-muted); min-height: 15px; }
-    .plan-feats { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 5px; }
-    .plan-feats li { font-size: 11px; color: var(--text-secondary); display: flex; gap: 5px; align-items: flex-start; line-height: 1.35; }
-    .plan-feats li::before {
-      content: ""; flex: none; width: 12px; height: 12px; margin-top: 1px; border-radius: 50%;
-      background: rgba(74, 111, 165, 0.12) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3.8 7.2l2.1 2.1 4.3-4.6' fill='none' stroke='%234a6fa5' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/100% no-repeat;
-    }
+    .perks-line { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 16px; margin: 0 0 12px; font-size: 11.5px; color: var(--text-secondary); }
     .buy-cta { width: 100%; height: 40px; border-radius: 999px; font-size: 13.5px; font-weight: 600; margin-bottom: 4px; }
     .buy-cta:disabled { background: #b9c4d6; border-color: #b9c4d6; box-shadow: none; }
     @media (max-width: 760px) { .plan-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -773,14 +768,15 @@
       <div class="overlay topup-overlay" id="topupOverlay" style="display: none;">
         <div class="card topup-card">
           <div class="topup-head">
-            <h2>账户充值</h2>
+            <h2>添加额度</h2>
             <button type="button" class="topup-close" id="btnTopupClose" aria-label="关闭充值窗口">×</button>
           </div>
-          <p class="sub" style="margin-bottom: 8px;">选择档位购买卡密，粘贴到下方即可秒到账，余额自动刷新；额度永不过期。</p>
+          <p class="sub" style="margin-bottom: 8px;">选择金额购买卡密，兑换后额度即时到账。按实际用量扣费，非订阅，无自动续费。</p>
 
-          <div class="topup-step-title">第 1 步：选择充值档位</div>
+          <div class="topup-step-title">第 1 步：选择金额</div>
           <div class="plan-grid" id="topupCardsList"></div>
-          <button type="button" class="btn btn-primary buy-cta" id="btnBuyPlan">选择档位</button>
+          <div class="perks-line"><span>全部模型与生图通用</span><span>额度永不过期</span><span>按实际用量扣费</span></div>
+          <button type="button" class="btn btn-primary buy-cta" id="btnBuyPlan">选择金额</button>
 
           <div class="topup-step-title">第 2 步：输入卡密自动到账</div>
           <div class="err-msg" id="topupErrMsg"></div>
@@ -1040,7 +1036,6 @@
     }
 
     let selectedPlanId = "";
-    const PLAN_FEATURES = ["全部模型通用", "含 AI 生图额度", "额度永不过期", "卡密秒到账"];
 
     function getTopupPlans() {
       const fallbackUrl = currentBootstrap?.topupCardUrl || "https://www.16688.com.cn/goods/G12178865";
@@ -1070,7 +1065,7 @@
         }
         const name = document.createElement("div");
         name.className = "plan-name";
-        name.textContent = p.title || "充值包";
+        name.textContent = "额度";
         const price = document.createElement("div");
         price.className = "plan-price";
         const sym = document.createElement("small");
@@ -1079,15 +1074,8 @@
         price.appendChild(document.createTextNode(String(Number(p.priceCny || 0))));
         const desc = document.createElement("div");
         desc.className = "plan-desc";
-        desc.textContent = soon ? "即将上线" : (p.desc || "");
-        const feats = document.createElement("ul");
-        feats.className = "plan-feats";
-        for (const f of PLAN_FEATURES) {
-          const li = document.createElement("li");
-          li.textContent = f;
-          feats.appendChild(li);
-        }
-        card.append(name, price, desc, feats);
+        desc.textContent = soon ? "即将开放" : `到账 ¥${Number(p.priceCny || 0)} 额度`;
+        card.append(name, price, desc);
         card.onclick = () => {
           if (soon) return;
           selectedPlanId = p.id;
@@ -1098,7 +1086,7 @@
       const cur = plans.find((p) => p.id === selectedPlanId);
       const buy = el("btnBuyPlan");
       buy.disabled = !cur || !cur.url;
-      buy.textContent = cur && cur.url ? `前往购买 ¥${Number(cur.priceCny || 0)}` : "选择档位";
+      buy.textContent = cur && cur.url ? `添加 ¥${Number(cur.priceCny || 0)} 额度` : "选择金额";
     }
 
     el("btnBuyPlan").onclick = () => {
