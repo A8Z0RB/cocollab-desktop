@@ -147,6 +147,43 @@ function writeImageConfig(defaultModel, imageModels) {
   );
 }
 
+function getCuaConfigPath() {
+  return path.join(getDshHome(), "brand-cua-config.json");
+}
+
+function readCuaState(defaultLlm = "") {
+  let raw = {};
+  try {
+    raw = JSON.parse(fs.readFileSync(getCuaConfigPath(), "utf8")) || {};
+  } catch {
+    raw = {};
+  }
+  const enabled = typeof raw.enabled === "boolean" ? raw.enabled : true;
+  const activeModel = String(raw.activeModel || defaultLlm || "").trim();
+  return {
+    enabled,
+    activeModel,
+    supported: isCuaCapableModelId(activeModel),
+  };
+}
+
+function writeCuaEnabled(enabled, defaultLlm = "") {
+  const cur = readCuaState(defaultLlm);
+  const cfgPath = getCuaConfigPath();
+  fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+  const next = {
+    enabled: Boolean(enabled),
+    activeModel: cur.activeModel,
+    updatedAt: Date.now(),
+  };
+  fs.writeFileSync(cfgPath, JSON.stringify(next, null, 2), "utf8");
+  return {
+    enabled: next.enabled,
+    activeModel: next.activeModel,
+    supported: isCuaCapableModelId(next.activeModel),
+  };
+}
+
 function findFreePort() {
   return new Promise((resolve, reject) => {
     const srv = net.createServer();
@@ -171,7 +208,7 @@ function yamlStr(val) {
 function isCuaCapableModelId(modelId) {
   const id = String(modelId || "").trim();
   if (!id || /(image|nano-banana|dall-e|flux|imagen|mj_)/i.test(id)) return false;
-  return /^(gemini-(?:4|3\.5)|claude-(?:3\.5|3\.7|4)|gpt-(?:4o|4\.1|5|6)|o[134])/i.test(id);
+  return /(gemini[-\s]*(?:4|3\.5)|claude[-\s]*(?:3\.5|3\.7|4)|gpt[-\s]*(?:4o|4\.1|5|6)|\bo[134]\b)/i.test(id);
 }
 
 function writeDshPatch({ brandName, apiBaseUrl, models }) {
@@ -777,6 +814,23 @@ ipcMain.handle("brand:setImageModel", async (_event, modelId) => {
   const imgList = bootstrapCache?.models?.image || brand.fallbackModels?.image || [];
   writeImageConfig(cleanId, imgList);
   return { ok: true, model: cleanId };
+});
+
+ipcMain.handle("brand:getCuaState", async () => {
+  const brand = readBrandConfig();
+  const account = readAccount();
+  const origin = account?.gatewayOrigin || brand.gatewayOrigin;
+  const boot = readCachedBootstrap(origin);
+  return readCuaState(boot?.models?.defaultLlm || "");
+});
+
+ipcMain.handle("brand:setCuaEnabled", async (_event, enabled) => {
+  const brand = readBrandConfig();
+  const account = readAccount();
+  const origin = account?.gatewayOrigin || brand.gatewayOrigin;
+  const boot = readCachedBootstrap(origin);
+  const next = writeCuaEnabled(Boolean(enabled), boot?.models?.defaultLlm || "");
+  return { ok: true, ...next };
 });
 
 ipcMain.handle("brand:logout", async () => {

@@ -17,7 +17,44 @@ export const inject = ["webServer"];
 function isCuaCapableModel(modelId) {
   const id = String(modelId || "").trim();
   if (!id || /(image|nano-banana|dall-e|flux|imagen|mj_)/i.test(id)) return false;
-  return /^(gemini-(?:4|3\.5)|claude-(?:3\.5|3\.7|4)|gpt-(?:4o|4\.1|5|6)|o[134])/i.test(id);
+  return /(gemini[-\s]*(?:4|3\.5)|claude[-\s]*(?:3\.5|3\.7|4)|gpt[-\s]*(?:4o|4\.1|5|6)|\bo[134]\b)/i.test(id);
+}
+
+function getCuaConfigPath() {
+  if (process.env.YOURBRAND_CUA_CONFIG_PATH) return process.env.YOURBRAND_CUA_CONFIG_PATH;
+  const dshHome = process.env.DSH_HOME || path.join(process.env.USERPROFILE || process.env.HOME || __dirname, ".dsh");
+  return path.join(dshHome, "brand-cua-config.json");
+}
+
+function readCuaState() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(getCuaConfigPath(), "utf8"));
+    return {
+      enabled: typeof raw.enabled === "boolean" ? raw.enabled : true,
+      activeModel: String(raw.activeModel || "").trim(),
+    };
+  } catch {
+    return { enabled: true, activeModel: "" };
+  }
+}
+
+function writeCuaState(patch) {
+  const cur = readCuaState();
+  const next = {
+    enabled: typeof patch.enabled === "boolean" ? patch.enabled : cur.enabled,
+    activeModel: patch.activeModel !== undefined ? String(patch.activeModel || "").trim() : cur.activeModel,
+    updatedAt: Date.now(),
+  };
+  const cfgPath = getCuaConfigPath();
+  fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+  const tmpPath = `${cfgPath}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(next, null, 2), "utf8");
+  fs.renameSync(tmpPath, cfgPath);
+  return next;
+}
+
+function readCuaUserEnabled() {
+  return readCuaState().enabled;
 }
 
 export function apply(ctx) {
@@ -141,13 +178,68 @@ export function apply(ctx) {
 
   ctx.effect(() => disposeTap, "brand-cocollab-ui: index tap");
 
-  // Gate Computer Use tools and system instructions strictly to CUA-capable models
+  const disposeCuaRoute = ctx.webServer.register({
+    kind: "exact",
+    path: "/api/cocollab/cua",
+    handler: async (req, res) => {
+      const send = (status, payload) => {
+        res.writeHead(status, {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "no-store",
+        });
+        res.end(JSON.stringify(payload));
+      };
+      if (req.method === "GET") {
+        const st = readCuaState();
+        return send(200, {
+          ok: true,
+          enabled: st.enabled,
+          activeModel: st.activeModel,
+          modelSupported: isCuaCapableModel(st.activeModel),
+          supportedModelsHint: "Gemini 4 系列 / Gemini 3.5 Flash Lite",
+        });
+      }
+      if (req.method === "POST") {
+        let size = 0;
+        const chunks = [];
+        req.on("data", (c) => {
+          size += c.length;
+          if (size <= 4096) chunks.push(c);
+        });
+        req.on("end", () => {
+          try {
+            const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+            const patch = {};
+            if (typeof body.enabled === "boolean") patch.enabled = body.enabled;
+            if (typeof body.activeModel === "string") patch.activeModel = body.activeModel;
+            const next = writeCuaState(patch);
+            send(200, {
+              ok: true,
+              enabled: next.enabled,
+              activeModel: next.activeModel,
+              modelSupported: isCuaCapableModel(next.activeModel),
+            });
+          } catch (err) {
+            send(400, { ok: false, error: err.message });
+          }
+        });
+        return;
+      }
+      send(405, { ok: false, error: "Method Not Allowed" });
+    },
+  });
+  ctx.effect(() => disposeCuaRoute, "brand-cocollab-ui: cua route");
+
+  // Gate Computer Use tools and system instructions strictly to CUA-capable models & user toggle
   ctx.inject(["tools"], (scope) => {
     const disposeGuard = scope.tools.guard((execution) => {
       if (execution.name !== "cua_run_code" && execution.name !== "cua") return undefined;
+      if (!readCuaUserEnabled()) {
+        return "您已关闭 Computer Use（桌面操控）开关，可在对话框右下角开启后再试。";
+      }
       const modelId = execution.agent?.model?.current()?.model || "";
       if (!isCuaCapableModel(modelId)) {
-        return `当前模型（${modelId || "默认文本模型"}）未开启 Computer Use 能力，请切换至支持 Computer Use 的模型（如 Gemini 4 系列）后再试。`;
+        return `当前模型（${modelId || "默认文本模型"}）不支持 Computer Use 能力，请切换至支持 Computer Use 的模型（如 Gemini 4 系列）后再试。`;
       }
       return undefined;
     });
@@ -158,7 +250,10 @@ export function apply(ctx) {
     const disposePrompt = scope.on("system-prompt/assemble", async (assembly, context, next) => {
       const result = await next();
       const modelId = context?.modelSelection?.model || context?.agent?.model?.current()?.model || "";
-      if (!isCuaCapableModel(modelId)) {
+      if (modelId && modelId !== readCuaState().activeModel) {
+        try { writeCuaState({ activeModel: modelId }); } catch {}
+      }
+      if (!readCuaUserEnabled() || !isCuaCapableModel(modelId)) {
         if (Array.isArray(result.sections)) {
           result.sections = result.sections.filter((s) => s?.name !== "computer-use:dsh-cua");
         }

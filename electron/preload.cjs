@@ -8,6 +8,8 @@ contextBridge.exposeInMainWorld("brandApi", {
   register: (payload) => ipcRenderer.invoke("brand:register", payload),
   refreshBalance: () => ipcRenderer.invoke("brand:refreshBalance"),
   setImageModel: (model) => ipcRenderer.invoke("brand:setImageModel", model),
+  getCuaState: () => ipcRenderer.invoke("brand:getCuaState"),
+  setCuaEnabled: (enabled) => ipcRenderer.invoke("brand:setCuaEnabled", enabled),
   logout: () => ipcRenderer.invoke("brand:logout"),
   openExternal: (url) => ipcRenderer.invoke("brand:openExternal", url),
   windowMinimize: () => ipcRenderer.invoke("window:minimize"),

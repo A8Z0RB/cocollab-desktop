@@ -202,6 +202,41 @@
       color: var(--text-primary);
     }
 
+    .cua-pill {
+      padding: 3px 10px;
+      gap: 6px;
+      cursor: pointer;
+      font-weight: 600;
+      background: var(--bg-surface);
+      user-select: none;
+    }
+    .cua-pill.is-on {
+      background: #eaf3f0;
+      border-color: rgba(15, 138, 95, 0.35);
+      color: #0e6f4c;
+    }
+    .cua-pill.is-on:hover { background: #dff0ea; }
+    .cua-pill.is-off {
+      background: #ffffff;
+      color: var(--text-secondary);
+    }
+    .cua-pill.is-unsupported {
+      background: #f5f7fb;
+      border-color: rgba(148, 163, 184, 0.25);
+      color: var(--text-muted);
+    }
+    .cua-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #94a3b8;
+      flex-shrink: 0;
+    }
+    .cua-pill.is-on .cua-dot {
+      background: #0f8a5f;
+      box-shadow: 0 0 0 3px rgba(15, 138, 95, 0.16);
+    }
+
     .btn {
       display: inline-flex; align-items: center; justify-content: center; gap: 5px;
       background: var(--bg-surface);
@@ -518,6 +553,10 @@
           <span>生图</span>
           <select id="selectImageModel" aria-label="选择生图模型"></select>
         </label>
+        <button type="button" class="pill cua-pill is-unsupported" id="btnCuaToggle" title="Computer Use 状态与开关">
+          <span class="cua-dot" id="cuaDot"></span>
+          <span id="cuaText">CUA</span>
+        </button>
         <span class="user-chip">
           <span class="user-dot"></span>
           <span id="userName"></span>
@@ -720,12 +759,60 @@
       await window.brandApi.setImageModel(val);
     };
 
+    let currentCuaState = { enabled: true, activeModel: "", supported: false };
+    let cuaTipTimer = null;
+
+    function renderCuaPill(st, temporaryMsg) {
+      if (!st) return;
+      currentCuaState = st;
+      const btn = el("btnCuaToggle");
+      const text = el("cuaText");
+      if (!btn || !text) return;
+      const supported = Boolean(st.supported);
+      const active = supported && Boolean(st.enabled);
+      btn.classList.remove("is-on", "is-off", "is-unsupported");
+      btn.classList.add(active ? "is-on" : supported ? "is-off" : "is-unsupported");
+      if (temporaryMsg) {
+        text.textContent = temporaryMsg;
+      } else if (!supported) {
+        text.textContent = "CUA 不可用";
+      } else {
+        text.textContent = active ? "CUA 已开启" : "CUA 已关闭";
+      }
+      const modelNote = st.activeModel ? `（${st.activeModel}）` : "";
+      btn.title = !supported
+        ? `当前模型${modelNote}不支持 Computer Use，请切换至 Gemini 4 / 3.5 系列后使用`
+        : active
+          ? `当前模型${modelNote}支持 Computer Use · 点击关闭`
+          : `当前模型${modelNote}支持 Computer Use · 点击开启`;
+    }
+
+    async function refreshCuaPill() {
+      try {
+        const st = await window.brandApi.getCuaState();
+        renderCuaPill(st);
+      } catch {}
+    }
+
+    el("btnCuaToggle").onclick = async () => {
+      if (!currentCuaState.supported) {
+        clearTimeout(cuaTipTimer);
+        renderCuaPill(currentCuaState, "需切换 Gemini 4 等视觉模型");
+        cuaTipTimer = setTimeout(() => renderCuaPill(currentCuaState), 2400);
+        return;
+      }
+      const next = !currentCuaState.enabled;
+      const res = await window.brandApi.setCuaEnabled(next);
+      if (res && res.ok) renderCuaPill(res);
+    };
+
     function showLoggedIn(account, balance) {
       el("loginOverlay").style.display = "none";
       el("accountBar").style.display = "flex";
       el("userName").textContent = account?.displayName || account?.username || "";
       renderImageModels(currentBootstrap, account?.preferredImageModel);
       renderBalance(balance);
+      refreshCuaPill();
     }
 
     function showLoggedOut() {
@@ -968,6 +1055,12 @@
           if (res.ok) renderBalance(res.balance);
         }
       }, 60000);
+
+      setInterval(() => {
+        if (el("accountBar").style.display !== "none") {
+          refreshCuaPill();
+        }
+      }, 1500);
     })();
   </script>
 </body>
