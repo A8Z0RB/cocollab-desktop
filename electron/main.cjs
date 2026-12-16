@@ -360,16 +360,24 @@ function buildIsolatedRuntimeEnv(extraEnv) {
   return { ...clean, ...extraEnv };
 }
 
-function writeDshPatch({ brandName, apiBaseUrl, models }) {
+function writeDshPatch({ brandName, apiBaseUrl, models, activeGroup }) {
   const cocollabHome = getCocollabHome();
   const profileDir = path.join(cocollabHome, "profiles", "web");
   fs.mkdirSync(profileDir, { recursive: true });
 
-  const llmList =
+  const allLlm =
     Array.isArray(models?.llm) && models.llm.length > 0
       ? models.llm
-      : [{ id: models?.defaultLlm || "deepseek-chat", label: "Default Model" }];
-  const defaultLlm = models?.defaultLlm || llmList[0].id;
+      : [{ id: models?.defaultLlm || "deepseek-chat", label: "Default Model", group: "default" }];
+  const targetGroup = String(activeGroup || "").trim() || models?.defaultGroup || "default";
+  const groupFiltered = allLlm.filter((m) =>
+    Array.isArray(m.groups) ? m.groups.includes(targetGroup) : (m.group || "default") === targetGroup
+  );
+  const llmList = groupFiltered.length > 0 ? groupFiltered : allLlm;
+  const preferredDefault = models?.defaultLlm;
+  const defaultLlm =
+    (preferredDefault && llmList.some((m) => m.id === preferredDefault) && preferredDefault) ||
+    llmList[0].id;
 
   const modelLines = llmList
     .map((m) => {
@@ -586,6 +594,7 @@ async function startDshForAccount(account, bootstrap) {
     brandName: bootstrap?.brandName || brand.brandName,
     apiBaseUrl,
     models,
+    activeGroup: account.preferredModelGroup || models?.defaultGroup || "default",
   });
 
   const allocatedPort = await findFreePort();
@@ -777,13 +786,23 @@ function createWindow() {
   mainWindow.loadFile(path.join(__dirname, "shell.html"));
 }
 
+function getModelsSignature(boot) {
+  const g = (boot?.models?.groups || []).map((x) => `${x.id}:${x.label}`).join(",");
+  const l = (boot?.models?.llm || []).map((x) => `${x.id}:${x.group || ""}`).join(",");
+  const i = (boot?.models?.image || []).map((x) => x.id).join(",");
+  return `${g}|${l}|${i}`;
+}
+
 function refreshRuntimeStateInBackground(origin, account) {
+  const prevSig = getModelsSignature(bootstrapCache || readCachedBootstrap(origin));
   Promise.allSettled([
     fetchBootstrap(origin),
     account?.apiKey ? fetchBalance(origin, account.apiKey) : Promise.resolve(null),
   ]).then(([bootRes, balRes]) => {
     const latestBootstrap = bootRes.status === "fulfilled" ? bootRes.value : null;
     const latestBalance = balRes.status === "fulfilled" ? balRes.value : null;
+    const nextSig = latestBootstrap ? getModelsSignature(latestBootstrap) : prevSig;
+    const modelsUpdated = Boolean(latestBootstrap && nextSig !== prevSig);
 
     if (account?.apiKey && latestBootstrap?.models) {
       const imgList = Array.isArray(latestBootstrap.models.image) ? latestBootstrap.models.image : [];
@@ -798,6 +817,7 @@ function refreshRuntimeStateInBackground(origin, account) {
         brandName: latestBootstrap.brandName || readBrandConfig().brandName,
         apiBaseUrl: latestBootstrap.apiBaseUrl || `${origin}/v1`,
         models: latestBootstrap.models,
+        activeGroup: account.preferredModelGroup || latestBootstrap.models.defaultGroup || "default",
       });
     }
 
@@ -805,6 +825,7 @@ function refreshRuntimeStateInBackground(origin, account) {
       mainWindow.webContents.send("brand:stateUpdated", {
         bootstrap: latestBootstrap,
         balance: latestBalance,
+        modelsUpdated,
       });
     }
   }).catch(() => {});
@@ -828,6 +849,7 @@ ipcMain.handle("brand:getState", async () => {
           username: account.username,
           displayName: account.displayName,
           preferredImageModel: account.preferredImageModel || "",
+          preferredModelGroup: account.preferredModelGroup || bootstrap?.models?.defaultGroup || "default",
         }
       : null,
     balance: null,
@@ -861,6 +883,7 @@ ipcMain.handle("brand:login", async (_event, { gatewayOrigin, username, password
     displayName: data.user?.displayName || username,
     apiKey: data.apiKey,
     webAuth: data.webAuth || null,
+    preferredModelGroup: data.user?.group || "default",
   };
   saveAccount(account);
 
@@ -1049,6 +1072,46 @@ ipcMain.handle("brand:setImageModel", async (_event, modelId) => {
   const imgList = bootstrapCache?.models?.image || brand.fallbackModels?.image || [];
   writeImageConfig(cleanId, imgList);
   return { ok: true, model: cleanId };
+});
+
+ipcMain.handle("brand:setModelGroup", async (_event, groupId) => {
+  const cleanGroup = String(groupId || "").trim() || "default";
+  const brand = readBrandConfig();
+  const account = readAccount();
+  if (!account?.apiKey) return { ok: false, error: "请先登录账号" };
+  const origin = (account.gatewayOrigin || brand.gatewayOrigin).replace(/\/+$/, "");
+
+  try {
+    const resp = await fetch(`${origin}/client-api/group`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        group: cleanGroup,
+        webAuth: account.webAuth || null,
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+    const json = await resp.json().catch(() => ({}));
+    if (!resp.ok || !json?.ok) {
+      return { ok: false, error: json?.error?.message || `切换分组失败 (HTTP ${resp.status})` };
+    }
+  } catch (err) {
+    return { ok: false, error: `网络异常：${err.message}` };
+  }
+
+  account.preferredModelGroup = cleanGroup;
+  saveAccount(account);
+  const bootstrap = await fetchBootstrap(origin).catch(() => readCachedBootstrap(origin));
+  startDshForAccount(account, bootstrap);
+  return { ok: true, group: cleanGroup, bootstrap };
+});
+
+ipcMain.handle("brand:checkUpdates", async () => {
+  const brand = readBrandConfig();
+  const account = readAccount();
+  const origin = account?.gatewayOrigin || brand.gatewayOrigin;
+  refreshRuntimeStateInBackground(origin, account);
+  return { ok: true };
 });
 
 ipcMain.handle("brand:getCuaState", async () => {
