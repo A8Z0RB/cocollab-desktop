@@ -491,6 +491,39 @@ window.__ModuleLoader__.load({
             }
           }
         }
+
+        // Split "model-id · price" in model picker menu so model name stays left and price aligns right.
+        const menuItems = document.querySelectorAll('[data-model-menu] [role="menuitemradio"]');
+        for (const item of menuItems) {
+          if (item.dataset.ccPriceAligned === '1') continue;
+          const walker = document.createTreeWalker(item, NodeFilter.SHOW_TEXT);
+          let targetNode = null;
+          let tn;
+          while ((tn = walker.nextNode())) {
+            const tv = tn.nodeValue || '';
+            if (/\s·\s(?:约¥[\d./]+(?:\/M|\/张|\/次)|免费)\s*$/.test(tv)) {
+              targetNode = tn;
+              break;
+            }
+          }
+          if (!targetNode) continue;
+          const fullText = (targetNode.nodeValue || '').trim();
+          const sepIdx = fullText.lastIndexOf(' · ');
+          if (sepIdx <= 0) continue;
+          const modelName = fullText.slice(0, sepIdx).trim();
+          const priceText = fullText.slice(sepIdx + 3).trim();
+          const parent = targetNode.parentElement;
+          if (!parent) continue;
+          parent.classList.add('cc-model-row');
+          const nameSpan = document.createElement('span');
+          nameSpan.className = 'cc-model-name';
+          nameSpan.textContent = modelName;
+          const priceSpan = document.createElement('span');
+          priceSpan.className = 'cc-model-price' + (priceText === '免费' ? ' is-free' : '');
+          priceSpan.textContent = priceText;
+          targetNode.replaceWith(nameSpan, priceSpan);
+          item.dataset.ccPriceAligned = '1';
+        }
       };
 
       scrub();
@@ -677,6 +710,41 @@ window.__ModuleLoader__.load({
             pointer-events: none;
             z-index: 60;
             animation: ccGeminiPopoverIn 180ms var(--cc-ease-gemini) both;
+          }
+
+          /* ---- Model Picker: left-aligned model name, right-aligned price ---- */
+          [data-model-menu] [role="menuitemradio"] {
+            gap: 8px;
+          }
+          .cc-model-row {
+            display: flex !important;
+            align-items: center !important;
+            justify-content: space-between !important;
+            gap: 14px !important;
+            flex: 1 1 auto !important;
+            min-width: 0 !important;
+            width: 100% !important;
+          }
+          .cc-model-name {
+            flex: 1 1 auto;
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            text-align: left;
+          }
+          .cc-model-price {
+            flex: 0 0 auto;
+            margin-left: auto;
+            font-size: 11.5px;
+            font-variant-numeric: tabular-nums;
+            color: #64748b;
+            white-space: nowrap;
+            text-align: right;
+          }
+          .cc-model-price.is-free {
+            color: #2f7a57;
+            font-weight: 600;
           }
 
           /* ---- Structural Hiding Rules ---- */
