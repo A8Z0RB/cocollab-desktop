@@ -781,7 +781,7 @@
       }
       const modelNote = st.activeModel ? `（${st.activeModel}）` : "";
       btn.title = !supported
-        ? `当前模型${modelNote}不支持 Computer Use，请切换至 Gemini 4 / 3.5 系列后使用`
+        ? `当前模型${modelNote}不支持 Computer Use，请切换至 DeepSeek Flash / Gemini 4 系列后使用`
         : active
           ? `当前模型${modelNote}支持 Computer Use · 点击关闭`
           : `当前模型${modelNote}支持 Computer Use · 点击开启`;
@@ -797,7 +797,7 @@
     el("btnCuaToggle").onclick = async () => {
       if (!currentCuaState.supported) {
         clearTimeout(cuaTipTimer);
-        renderCuaPill(currentCuaState, "需切换 Gemini 4 等视觉模型");
+        renderCuaPill(currentCuaState, "需切换 DeepSeek Flash / Gemini 4");
         cuaTipTimer = setTimeout(() => renderCuaPill(currentCuaState), 2400);
         return;
       }

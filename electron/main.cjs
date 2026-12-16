@@ -208,7 +208,7 @@ function yamlStr(val) {
 function isCuaCapableModelId(modelId) {
   const id = String(modelId || "").trim();
   if (!id || /(image|nano-banana|dall-e|flux|imagen|mj_)/i.test(id)) return false;
-  return /(gemini[-\s]*(?:4|3\.5)|claude[-\s]*(?:3\.5|3\.7|4)|gpt[-\s]*(?:4o|4\.1|5|6)|\bo[134]\b)/i.test(id);
+  return /(deepseek[-\s]*(?:v4\.1[-\s]*)?flash|gemini[-\s]*(?:4|3\.5)|claude[-\s]*(?:3\.5|3\.7|4)|gpt[-\s]*(?:4o|4\.1|5|6)|\bo[134]\b)/i.test(id);
 }
 
 function writeDshPatch({ brandName, apiBaseUrl, models }) {

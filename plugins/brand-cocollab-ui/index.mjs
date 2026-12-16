@@ -17,7 +17,7 @@ export const inject = ["webServer"];
 function isCuaCapableModel(modelId) {
   const id = String(modelId || "").trim();
   if (!id || /(image|nano-banana|dall-e|flux|imagen|mj_)/i.test(id)) return false;
-  return /(gemini[-\s]*(?:4|3\.5)|claude[-\s]*(?:3\.5|3\.7|4)|gpt[-\s]*(?:4o|4\.1|5|6)|\bo[134]\b)/i.test(id);
+  return /(deepseek[-\s]*(?:v4\.1[-\s]*)?flash|gemini[-\s]*(?:4|3\.5)|claude[-\s]*(?:3\.5|3\.7|4)|gpt[-\s]*(?:4o|4\.1|5|6)|\bo[134]\b)/i.test(id);
 }
 
 function getCuaConfigPath() {
@@ -196,7 +196,7 @@ export function apply(ctx) {
           enabled: st.enabled,
           activeModel: st.activeModel,
           modelSupported: isCuaCapableModel(st.activeModel),
-          supportedModelsHint: "Gemini 4 系列 / Gemini 3.5 Flash Lite",
+          supportedModelsHint: "DeepSeek Flash / Gemini 4 系列",
         });
       }
       if (req.method === "POST") {
@@ -239,7 +239,7 @@ export function apply(ctx) {
       }
       const modelId = execution.agent?.model?.current()?.model || "";
       if (!isCuaCapableModel(modelId)) {
-        return `当前模型（${modelId || "默认文本模型"}）不支持 Computer Use 能力，请切换至支持 Computer Use 的模型（如 Gemini 4 系列）后再试。`;
+        return `当前模型（${modelId || "默认文本模型"}）不支持 Computer Use 能力，请切换至支持 Computer Use 的模型（如 DeepSeek Flash / Gemini 4 系列）后再试。`;
       }
       return undefined;
     });

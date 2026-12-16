@@ -169,7 +169,7 @@ window.__ModuleLoader__.load({
     function isCuaCapableModelLabel(label) {
       const s = String(label || '').trim();
       if (!s || /(image|nano-banana|dall-e|flux|imagen|mj_)/i.test(s)) return false;
-      return /(gemini[-\s]*(?:4|3\.5)|claude[-\s]*(?:3\.5|3\.7|4)|gpt[-\s]*(?:4o|4\.1|5|6)|\bo[134]\b)/i.test(s);
+      return /(deepseek[-\s]*(?:v4\.1[-\s]*)?flash|gemini[-\s]*(?:4|3\.5)|claude[-\s]*(?:3\.5|3\.7|4)|gpt[-\s]*(?:4o|4\.1|5|6)|\bo[134]\b)/i.test(s);
     }
 
     function detectActiveModelLabel() {
@@ -236,7 +236,7 @@ window.__ModuleLoader__.load({
       const handleClick = async () => {
         if (busy) return;
         if (!supported) {
-          setTip('需切换至 Gemini 4 / 3.5 等支持模型');
+          setTip('需切换至 DeepSeek Flash / Gemini 4 等支持模型');
           setTimeout(() => setTip(''), 2600);
           return;
         }
@@ -262,7 +262,7 @@ window.__ModuleLoader__.load({
 
       const dotColor = !supported ? '#94a3b8' : active ? '#0f8a5f' : '#9aa7bc';
       const titleText = !supported
-        ? `当前模型（${modelLabel || '未知'}）不支持 Computer Use，请切换至 Gemini 4 系列等支持模型`
+        ? `当前模型（${modelLabel || '未知'}）不支持 Computer Use，请切换至 DeepSeek Flash / Gemini 4 系列等支持模型`
         : active
           ? '当前模型支持 Computer Use（桌面操控）· 点击关闭'
           : '当前模型支持 Computer Use（桌面操控）· 点击开启';
