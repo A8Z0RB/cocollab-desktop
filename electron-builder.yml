@@ -11,6 +11,23 @@ files:
   - THIRD-PARTY-LICENSES.txt
   - package.json
   - node_modules/**/*
+  - "!node_modules/**/*.map"
+  - "!node_modules/**/*.d.ts"
+  - "!node_modules/**/*.d.mts"
+  - "!node_modules/**/*.d.cts"
+  - "!node_modules/**/*.md"
+  - "!node_modules/**/README*"
+  - "!node_modules/**/CHANGELOG*"
+  - "!node_modules/**/test/**"
+  - "!node_modules/**/tests/**"
+  - "!node_modules/**/__tests__/**"
+  - "!node_modules/**/docs/**"
+  - "!node_modules/**/example/**"
+  - "!node_modules/**/examples/**"
+  - "!node_modules/**/win32-arm64/**"
+  - "!node_modules/**/win10-arm64/**"
+  - "!node_modules/**/darwin-*/**"
+  - "!node_modules/**/linux-*/**"
   - from: node_modules/node-addon-require-builtin-win32-x64-msvc
     to: node_modules/node-addon-require-builtin-win32-x64-msvc
     filter:
