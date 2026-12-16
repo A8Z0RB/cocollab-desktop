@@ -265,4 +265,29 @@ export function apply(ctx) {
     });
     scope.effect(() => disposePrompt, "brand-cocollab-ui: cua prompt gate");
   });
+
+  // Track model switches immediately on session events & agent creation
+  const syncActiveModel = (modelId) => {
+    const clean = String(modelId || "").trim();
+    if (!clean) return;
+    if (clean !== readCuaState().activeModel) {
+      try { writeCuaState({ activeModel: clean }); } catch {}
+    }
+  };
+  const disposeSessionEvt = ctx.on("session/event", (_session, event) => {
+    if (event?.type === "model/selection" && event?.data?.model) {
+      syncActiveModel(event.data.model);
+    } else if (event?.type === "request/header" && event?.data?.header?.config?.model) {
+      syncActiveModel(event.data.header.config.model);
+    }
+  });
+  ctx.effect(() => disposeSessionEvt, "brand-cocollab-ui: cua session model sync");
+
+  ctx.inject(["agents"], (scope) => {
+    const disposeAgentEvt = scope.on("agent/created", ({ agent }) => {
+      const m = agent?.model?.current()?.model;
+      if (m) syncActiveModel(m);
+    });
+    scope.effect(() => disposeAgentEvt, "brand-cocollab-ui: cua agent model sync");
+  });
 }

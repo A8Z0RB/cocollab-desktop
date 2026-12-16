@@ -175,18 +175,23 @@ window.__ModuleLoader__.load({
     function detectActiveModelLabel() {
       if (typeof document === 'undefined') return '';
       const composer = document.querySelector('[data-composer-card]') || document;
-      const triggers = composer.querySelectorAll('button[aria-haspopup="menu"]');
-      for (const btn of triggers) {
-        if (btn.closest('[data-cc-cua-pill]')) continue;
-        const labelEl = btn.querySelector('[class*="triggerLabel"]');
-        const txt = ((labelEl ? labelEl.textContent : btn.textContent) || '').trim();
+      const triggerLabels = composer.querySelectorAll('button[aria-haspopup="menu"] [class*="triggerLabel"]');
+      for (const el of triggerLabels) {
+        if (el.closest('[data-cc-cua-pill]')) continue;
+        const txt = (el.textContent || '').trim();
         if (txt) return txt;
+      }
+      const checkedModel = document.querySelector('[data-model-menu] [role="menuitemradio"][aria-checked="true"]');
+      if (checkedModel) {
+        const title = (checkedModel.getAttribute('title') || checkedModel.textContent || '').trim();
+        if (title) return title;
       }
       return '';
     }
 
     function CuaControlPill() {
       const [userEnabled, setUserEnabled] = React.useState(true);
+      const [serverModel, setServerModel] = React.useState('');
       const [busy, setBusy] = React.useState(false);
       const [modelLabel, setModelLabel] = React.useState(() => detectActiveModelLabel());
       const [tip, setTip] = React.useState('');
@@ -198,9 +203,9 @@ window.__ModuleLoader__.load({
           fetch('/api/cocollab/cua', { credentials: 'same-origin' })
             .then((r) => r.json())
             .then((d) => {
-              if (alive && d && typeof d.enabled === 'boolean') {
-                setUserEnabled(d.enabled);
-              }
+              if (!alive || !d) return;
+              if (typeof d.enabled === 'boolean') setUserEnabled(d.enabled);
+              if (typeof d.activeModel === 'string') setServerModel(d.activeModel);
             })
             .catch(() => {});
         };
@@ -208,21 +213,33 @@ window.__ModuleLoader__.load({
 
         const syncLabel = () => {
           const next = detectActiveModelLabel();
-          setModelLabel((prev) => (prev === next ? prev : next));
-          if (next && next !== lastReported) {
-            lastReported = next;
-            fetch('/api/cocollab/cua', {
-              method: 'POST',
-              credentials: 'same-origin',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ activeModel: next }),
-            }).catch(() => {});
+          if (next) {
+            setModelLabel((prev) => (prev === next ? prev : next));
+            if (next !== lastReported) {
+              lastReported = next;
+              fetch('/api/cocollab/cua', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ activeModel: next }),
+              })
+                .then((r) => r.json())
+                .then((d) => {
+                  if (alive && d && typeof d.activeModel === 'string') {
+                    setServerModel(d.activeModel);
+                  }
+                })
+                .catch(() => {});
+            }
           }
         };
         syncLabel();
         const obs = new MutationObserver(syncLabel);
-        obs.observe(document.body, { childList: true, subtree: true, characterData: true });
-        const pollTimer = setInterval(pull, 2000);
+        obs.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['aria-checked'] });
+        const pollTimer = setInterval(() => {
+          syncLabel();
+          pull();
+        }, 1200);
         return () => {
           alive = false;
           clearInterval(pollTimer);
@@ -230,13 +247,14 @@ window.__ModuleLoader__.load({
         };
       }, []);
 
-      const supported = isCuaCapableModelLabel(modelLabel);
+      const effectiveLabel = modelLabel || serverModel;
+      const supported = isCuaCapableModelLabel(effectiveLabel);
       const active = supported && userEnabled;
 
       const handleClick = async () => {
         if (busy) return;
         if (!supported) {
-          setTip('需切换至 DeepSeek Flash / Gemini 4 等支持模型');
+          setTip('当前模型不支持，请切换至 DeepSeek Flash / Gemini 4');
           setTimeout(() => setTip(''), 2600);
           return;
         }
@@ -252,7 +270,7 @@ window.__ModuleLoader__.load({
           const data = await resp.json().catch(() => ({}));
           if (resp.ok && data.ok) {
             setUserEnabled(Boolean(data.enabled));
-            setTip(data.enabled ? 'Computer Use 已开启' : 'Computer Use 已关闭');
+            setTip(data.enabled ? '电脑操控已开启' : '电脑操控已关闭');
             setTimeout(() => setTip(''), 1800);
           }
         } finally {
@@ -260,12 +278,12 @@ window.__ModuleLoader__.load({
         }
       };
 
-      const dotColor = !supported ? '#94a3b8' : active ? '#0f8a5f' : '#9aa7bc';
+      const dotColor = !supported ? '#cbd5e1' : active ? '#4a6fa5' : '#94a3b8';
       const titleText = !supported
-        ? `当前模型（${modelLabel || '未知'}）不支持 Computer Use，请切换至 DeepSeek Flash / Gemini 4 系列等支持模型`
+        ? `当前模型（${effectiveLabel || '未知'}）不支持电脑操控，请切换至 DeepSeek Flash / Gemini 4 系列`
         : active
-          ? '当前模型支持 Computer Use（桌面操控）· 点击关闭'
-          : '当前模型支持 Computer Use（桌面操控）· 点击开启';
+          ? `当前模型（${effectiveLabel}）支持电脑操控 · 点击关闭`
+          : `当前模型（${effectiveLabel}）支持电脑操控 · 点击开启`;
 
       return jsxs('span', {
         'data-cc-cua-pill': '',
@@ -285,7 +303,7 @@ window.__ModuleLoader__.load({
                 'aria-hidden': 'true',
               }),
               jsx('span', {
-                children: !supported ? 'CUA 不可用' : active ? 'CUA 已开启' : 'CUA 已关闭',
+                children: !supported ? '电脑操控 · 不可用' : active ? '电脑操控 · 已开启' : '电脑操控 · 已关闭',
               }),
             ],
           }),
@@ -476,21 +494,55 @@ window.__ModuleLoader__.load({
       };
 
       scrub();
-      const obs = new MutationObserver(scrub);
+      let lastSyncedModel = '';
+      const reportActiveModel = (name) => {
+        const clean = String(name || '').trim();
+        if (!clean || clean === lastSyncedModel) return;
+        lastSyncedModel = clean;
+        fetch('/api/cocollab/cua', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ activeModel: clean }),
+        }).catch(() => {});
+      };
+      const onModelMenuClick = (ev) => {
+        const opt = ev.target && ev.target.closest ? ev.target.closest('[data-model-menu] [role="menuitemradio"]') : null;
+        if (!opt) return;
+        const m = (opt.getAttribute('title') || opt.textContent || '').trim();
+        if (m) reportActiveModel(m);
+      };
+      document.addEventListener('click', onModelMenuClick, true);
+
+      const syncModelFromDom = () => {
+        const cur = detectActiveModelLabel();
+        if (cur) reportActiveModel(cur);
+      };
+      const obs = new MutationObserver(() => {
+        scrub();
+        syncModelFromDom();
+      });
       obs.observe(document.body, {
         childList: true,
         subtree: true,
         characterData: true,
         attributes: true,
-        attributeFilter: ['data-shimmer-text'],
+        attributeFilter: ['data-shimmer-text', 'aria-checked'],
       });
       const titleEl = document.querySelector('title');
       let titleObs = null;
       if (titleEl) {
-        titleObs = new MutationObserver(scrub);
+        titleObs = new MutationObserver(() => {
+          scrub();
+          syncModelFromDom();
+        });
         titleObs.observe(titleEl, { childList: true, characterData: true, subtree: true });
       }
+      const domPoll = setInterval(syncModelFromDom, 1000);
+      syncModelFromDom();
       return () => {
+        clearInterval(domPoll);
+        document.removeEventListener('click', onModelMenuClick, true);
         obs.disconnect();
         titleObs?.disconnect();
       };
@@ -564,43 +616,43 @@ window.__ModuleLoader__.load({
             color: #1a2433 !important;
           }
 
-          /* ---- CUA Capability Indicator & User Toggle Pill ---- */
+          /* ---- CUA Capability Indicator & User Toggle Pill (Low-saturation slate blue = on, gray = unavailable) ---- */
           .cc-cua-pill {
             display: inline-flex;
             align-items: center;
-            gap: 5px;
+            gap: 6px;
             height: 26px;
-            padding: 0 9px;
+            padding: 0 10px;
             border-radius: 999px;
             font-size: 11.5px;
             font-weight: 550;
             line-height: 1;
             cursor: pointer;
-            border: 1px solid rgba(74, 111, 165, 0.2);
+            border: 1px solid rgba(74, 111, 165, 0.22);
             background: #ffffff;
             color: #52637a;
             white-space: nowrap;
             margin-right: 4px;
           }
           .cc-cua-pill.is-on {
-            background: #eaf3f0;
-            border-color: rgba(15, 138, 95, 0.34);
-            color: #0e6f4c;
+            background: #e9f0f8;
+            border-color: rgba(74, 111, 165, 0.36);
+            color: #2c4a75;
           }
           .cc-cua-pill.is-on:hover {
-            background: #dff0ea;
+            background: #dce7f5;
           }
           .cc-cua-pill.is-off:hover {
-            background: #f1f5fb;
-            border-color: rgba(74, 111, 165, 0.35);
+            background: #f4f7fb;
+            border-color: rgba(74, 111, 165, 0.36);
           }
           .cc-cua-pill.is-unsupported {
-            background: #f5f7fb;
-            border-color: rgba(148, 163, 184, 0.25);
+            background: #f3f5f8;
+            border-color: rgba(148, 163, 184, 0.24);
             color: #8a97ad;
           }
           .cc-cua-pill.is-unsupported:hover {
-            background: #eef2f8;
+            background: #eceff4;
           }
           .cc-cua-dot {
             width: 6.5px;
@@ -609,7 +661,7 @@ window.__ModuleLoader__.load({
             flex-shrink: 0;
           }
           .cc-cua-pill.is-on .cc-cua-dot {
-            box-shadow: 0 0 0 3px rgba(15, 138, 95, 0.16);
+            box-shadow: 0 0 0 3px rgba(74, 111, 165, 0.18);
           }
           .cc-cua-tip {
             position: absolute;

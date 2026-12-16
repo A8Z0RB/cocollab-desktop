@@ -184,6 +184,27 @@ function writeCuaEnabled(enabled, defaultLlm = "") {
   };
 }
 
+function resetCuaActiveModelOnBoot(defaultLlm = "") {
+  const cur = readCuaState(defaultLlm);
+  const cfgPath = getCuaConfigPath();
+  fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+  const next = {
+    enabled: cur.enabled,
+    activeModel: String(defaultLlm || "").trim(),
+    updatedAt: Date.now(),
+  };
+  fs.writeFileSync(cfgPath, JSON.stringify(next, null, 2), "utf8");
+}
+
+function emitCuaStateToWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const brand = readBrandConfig();
+  const account = readAccount();
+  const origin = account?.gatewayOrigin || brand.gatewayOrigin;
+  const boot = readCachedBootstrap(origin);
+  mainWindow.webContents.send("brand:cuaUpdated", readCuaState(boot?.models?.defaultLlm || ""));
+}
+
 function findFreePort() {
   return new Promise((resolve, reject) => {
     const srv = net.createServer();
@@ -444,6 +465,7 @@ async function startDshForAccount(account, bootstrap) {
   const activeImageModel =
     validPreferredImage || models?.defaultImage || imgList[0]?.id || "gemini-nano-banana-3";
   writeImageConfig(activeImageModel, models?.image);
+  resetCuaActiveModelOnBoot(models?.defaultLlm || "deepseek-flash");
 
   // Launch DSH using Electron's embedded Node.js runtime (no external Node needed)
   dshProcess = spawn(
@@ -866,6 +888,11 @@ ipcMain.handle("window:close", () => {
 
 app.whenReady().then(() => {
   createWindow();
+  try {
+    fs.watchFile(getCuaConfigPath(), { interval: 250 }, () => {
+      emitCuaStateToWindow();
+    });
+  } catch {}
   const saved = readAccount();
   if (saved?.apiKey) {
     const brand = readBrandConfig();
@@ -877,7 +904,10 @@ app.whenReady().then(() => {
   });
 });
 
-app.on("before-quit", () => stopDsh());
+app.on("before-quit", () => {
+  try { fs.unwatchFile(getCuaConfigPath()); } catch {}
+  stopDsh();
+});
 app.on("window-all-closed", () => {
   stopDsh();
   if (process.platform !== "darwin") app.quit();

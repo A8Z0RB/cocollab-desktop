@@ -30,4 +30,9 @@ contextBridge.exposeInMainWorld("brandApi", {
     ipcRenderer.on("brand:stateUpdated", listener);
     return () => ipcRenderer.removeListener("brand:stateUpdated", listener);
   },
+  onCuaUpdated: (cb) => {
+    const listener = (_event, state) => cb(state);
+    ipcRenderer.on("brand:cuaUpdated", listener);
+    return () => ipcRenderer.removeListener("brand:cuaUpdated", listener);
+  },
 });
