@@ -86,7 +86,7 @@ function writeImageConfig(defaultModel, imageModels) {
     cfgPath,
     JSON.stringify(
       {
-        defaultModel: defaultModel || list[0]?.id || "gpt-image-2.6",
+        defaultModel: defaultModel || list[0]?.id || "gemini-nano-banana-3",
         models: list.map((m) => (typeof m === "string" ? m : m.id)).filter(Boolean),
         updatedAt: Date.now(),
       },
@@ -327,8 +327,14 @@ async function startDshForAccount(account, bootstrap) {
   dshPort = await findFreePort();
   const runnerPath = path.join(__dirname, "dsh-runner.mjs");
   const dshHome = getDshHome();
+  const imgList = Array.isArray(models?.image) ? models.image : [];
+  const validPreferredImage =
+    account.preferredImageModel &&
+    imgList.some((m) => (typeof m === "string" ? m : m?.id) === account.preferredImageModel)
+      ? account.preferredImageModel
+      : "";
   const activeImageModel =
-    account.preferredImageModel || models?.defaultImage || models?.image?.[0]?.id || "gpt-image-2.6";
+    validPreferredImage || models?.defaultImage || imgList[0]?.id || "gemini-nano-banana-3";
   writeImageConfig(activeImageModel, models?.image);
 
   // Launch DSH using Electron's embedded Node.js runtime (no external Node needed)

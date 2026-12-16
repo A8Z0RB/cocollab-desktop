@@ -685,8 +685,12 @@
       if (!sel) return;
       const list = Array.isArray(bootstrap?.models?.image) && bootstrap.models.image.length > 0
         ? bootstrap.models.image
-        : [{ id: "gpt-image-2.6", label: "gpt-image-2.6" }];
-      const active = preferred || bootstrap?.models?.defaultImage || list[0]?.id || "gpt-image-2.6";
+        : [{ id: "gemini-nano-banana-3", label: "gemini-nano-banana-3" }];
+      const validPreferred =
+        preferred && list.some((m) => (typeof m === "string" ? m : m.id) === preferred)
+          ? preferred
+          : "";
+      const active = validPreferred || bootstrap?.models?.defaultImage || list[0]?.id || "gemini-nano-banana-3";
       sel.innerHTML = "";
       let found = false;
       for (const m of list) {
