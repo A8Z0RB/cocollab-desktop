@@ -8,3 +8,9 @@
   Pop $1
   Sleep 500
 !macroend
+
+!macro customRemoveFiles
+  ; Bypass electron-builder's un.atomicRMDir which calls Rename across volumes
+  ; (e.g. F:\cocollabdesktop -> C:\Users\...\Temp) and fails with misleading "cannot be closed".
+  RMDir /r "$INSTDIR"
+!macroend
