@@ -1,5 +1,6 @@
 appId: top.cocollab.desktop
 productName: Cocollab
+npmRebuild: false
 directories:
   output: release
   buildResources: build
