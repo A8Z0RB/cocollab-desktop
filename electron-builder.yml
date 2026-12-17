@@ -3,7 +3,16 @@ productName: Cocollab
 directories:
   output: release
   buildResources: build
-asar: false
+asar: true
+asarUnpack:
+  - "**/*.node"
+  - "**/*.exe"
+  - "**/*.dll"
+  - node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-cua-windows/native/**
+  - node_modules/@vscode/ripgrep/**
+  - node_modules/node-pty/**
+  - node_modules/node-addon-require-builtin-win32-x64-msvc/**
+  - plugins/**
 files:
   - electron/**/*
   - plugins/**/*
@@ -49,6 +58,8 @@ nsis:
   allowToChangeInstallationDirectory: true
   allowElevation: true
   perMachine: false
+  deleteAppDataOnUninstall: false
+  include: build/installer.nsh
   installerIcon: build/icon.ico
   uninstallerIcon: build/icon.ico
   installerHeaderIcon: build/icon.ico

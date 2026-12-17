@@ -2,12 +2,18 @@ const { app, BrowserWindow, WebContentsView, ipcMain, shell, safeStorage } = req
 const path = require("node:path");
 const fs = require("node:fs");
 const net = require("node:net");
-const { spawn } = require("node:child_process");
+const { spawn, execFileSync } = require("node:child_process");
+
+function resolveUnpackedPath(p) {
+  const unpacked = p.replace(/app\.asar([\\/])/i, "app.asar.unpacked$1");
+  if (unpacked !== p && fs.existsSync(unpacked)) return unpacked;
+  return p;
+}
 
 const APP_ROOT = path.resolve(__dirname, "..");
 const BRAND_CONFIG_PATH = path.join(APP_ROOT, "brand.config.json");
-const IMAGE_PLUGIN_ENTRY = path.join(APP_ROOT, "plugins", "brand-image-gen", "index.mjs");
-const BRAND_UI_PLUGIN_ENTRY = path.join(APP_ROOT, "plugins", "brand-cocollab-ui", "index.mjs");
+const IMAGE_PLUGIN_ENTRY = resolveUnpackedPath(path.join(APP_ROOT, "plugins", "brand-image-gen", "index.mjs"));
+const BRAND_UI_PLUGIN_ENTRY = resolveUnpackedPath(path.join(APP_ROOT, "plugins", "brand-cocollab-ui", "index.mjs"));
 const TOPBAR_HEIGHT = 44;
 
 function getCocollabHome() {
@@ -601,10 +607,23 @@ function stopDsh() {
   dshStarting = false;
   hideDshView();
   if (dshProcess) {
+    const pid = dshProcess.pid;
     try {
-      dshProcess.kill();
+      if (process.platform === "win32" && pid) {
+        execFileSync("taskkill", ["/F", "/T", "/PID", String(pid)], {
+          windowsHide: true,
+          stdio: "ignore",
+          timeout: 3000,
+        });
+      } else {
+        dshProcess.kill();
+      }
     } catch {
-      // ignore
+      try {
+        dshProcess.kill();
+      } catch {
+        // ignore
+      }
     }
     dshProcess = null;
   }
@@ -1247,6 +1266,9 @@ app.whenReady().then(() => {
 
 app.on("before-quit", () => {
   try { fs.unwatchFile(getCuaConfigPath()); } catch {}
+  stopDsh();
+});
+app.on("will-quit", () => {
   stopDsh();
 });
 app.on("window-all-closed", () => {
