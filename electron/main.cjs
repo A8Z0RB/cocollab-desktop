@@ -4,16 +4,10 @@ const fs = require("node:fs");
 const net = require("node:net");
 const { spawn, execFileSync } = require("node:child_process");
 
-function resolveUnpackedPath(p) {
-  const unpacked = p.replace(/app\.asar([\\/])/i, "app.asar.unpacked$1");
-  if (unpacked !== p && fs.existsSync(unpacked)) return unpacked;
-  return p;
-}
-
 const APP_ROOT = path.resolve(__dirname, "..");
 const BRAND_CONFIG_PATH = path.join(APP_ROOT, "brand.config.json");
-const IMAGE_PLUGIN_ENTRY = resolveUnpackedPath(path.join(APP_ROOT, "plugins", "brand-image-gen", "index.mjs"));
-const BRAND_UI_PLUGIN_ENTRY = resolveUnpackedPath(path.join(APP_ROOT, "plugins", "brand-cocollab-ui", "index.mjs"));
+const IMAGE_PLUGIN_ENTRY = path.join(APP_ROOT, "plugins", "brand-image-gen", "index.mjs");
+const BRAND_UI_PLUGIN_ENTRY = path.join(APP_ROOT, "plugins", "brand-cocollab-ui", "index.mjs");
 const TOPBAR_HEIGHT = 44;
 
 function getCocollabHome() {
