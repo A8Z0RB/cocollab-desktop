@@ -469,4 +469,17 @@ export function apply(ctx) {
     });
     scope.effect(() => disposeAgentEvt, "brand-cocollab-ui: cua agent model sync");
   });
+
+  ctx.inject(["systemPrompt"], (scope) => {
+    const disposePrompt = scope.systemPrompt.section({
+      name: "cocollab-output-efficiency",
+      order: 950,
+      text: [
+        "Output & Reasoning Efficiency:",
+        "- When creating files, HTML, SVG, or long code, keep thinking brief and focused on high-level structure. Never draft or rehearse full code/markup inside your thinking chain; write it directly via tool calls.",
+        "- When the user explicitly asks to skip testing or verification, do not run exploratory environment or test commands; create the requested deliverable directly.",
+      ].join("\n"),
+    });
+    scope.effect(() => disposePrompt, "brand-cocollab-ui: output efficiency prompt");
+  });
 }

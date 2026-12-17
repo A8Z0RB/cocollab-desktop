@@ -985,6 +985,7 @@
       try {
         const res = await window.brandApi.login({ gatewayOrigin, username, password });
         if (!res.ok) return showError(res.error || "登录失败");
+        el("inputPass").value = "";
         currentGatewayOrigin = gatewayOrigin;
         currentBootstrap = res.bootstrap || currentBootstrap;
         showLoggedIn(res.account, res.balance);
@@ -1004,6 +1005,7 @@
       try {
         const res = await window.brandApi.loginWithKey({ gatewayOrigin, apiKey });
         if (!res.ok) return showError(res.error || "验证失败");
+        el("inputKey").value = "";
         currentGatewayOrigin = gatewayOrigin;
         currentBootstrap = res.bootstrap || currentBootstrap;
         showLoggedIn(res.account, res.balance);
@@ -1249,6 +1251,7 @@
           el("inputUser").value = username;
           return showOk("注册成功，请登录");
         }
+        el("inputPass").value = "";
         currentGatewayOrigin = gatewayOrigin;
         currentBootstrap = res.bootstrap || currentBootstrap;
         setMode(false);
@@ -1261,8 +1264,19 @@
     };
 
     el("btnLogout").onclick = async () => {
+      const button = el("btnLogout");
+      const username = button.dataset.reauth;
       await window.brandApi.logout();
       showLoggedOut();
+      if (username !== undefined) {
+        delete button.dataset.reauth;
+        button.textContent = "切换账号";
+        button.title = "";
+        el("tabAccount").click();
+        el("inputUser").value = username;
+        el("inputPass").value = "";
+        showError("请重新登录以同步免费自动等模型分组");
+      }
     };
 
     window.brandApi.onDshStatus((status) => {
@@ -1277,7 +1291,14 @@
       }
     });
 
-    window.brandApi.onStateUpdated(({ bootstrap, balance }) => {
+    window.brandApi.onStateUpdated(({ bootstrap, balance, reauthRequired, username }) => {
+      if (reauthRequired && el("accountBar").style.display !== "none") {
+        const button = el("btnLogout");
+        button.textContent = "重新登录同步模型";
+        button.title = "登录已过期，点击重新登录以同步免费自动等分组";
+        button.dataset.reauth = username || "";
+        return;
+      }
       if (bootstrap) {
         currentBootstrap = bootstrap;
         document.title = bootstrap.brandName || document.title;

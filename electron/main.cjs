@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const net = require("node:net");
 const { spawn, execFileSync } = require("node:child_process");
 
+const { agentProfile } = require("./agent-profile.cjs");
 const APP_ROOT = path.resolve(__dirname, "..");
 const BRAND_CONFIG_PATH = path.join(APP_ROOT, "brand.config.json");
 const IMAGE_PLUGIN_ENTRY = path.join(APP_ROOT, "plugins", "brand-image-gen", "index.mjs");
@@ -202,30 +203,18 @@ function normalizeGatewayOrigin(raw, fallback) {
   return parsed.origin;
 }
 
+const { accountStore } = require("./account-store.cjs");
 function readAccount() {
   try {
-    const file = getAccountFilePath();
-    if (!fs.existsSync(file)) return null;
-    const data = JSON.parse(fs.readFileSync(file, "utf8"));
-    if (data && data.apiKeyEnc && safeStorage.isEncryptionAvailable()) {
-      data.apiKey = safeStorage.decryptString(Buffer.from(data.apiKeyEnc, "base64"));
-    }
-    return data;
-  } catch (err) {
-    console.warn("[cocollab] readAccount failed:", err?.message || err);
+    return accountStore(getAccountFilePath(), safeStorage).read();
+  } catch {
+    console.warn("[cocollab] Account storage unavailable");
     return null;
   }
 }
 
 function saveAccount(account) {
-  const file = getAccountFilePath();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const toSave = { ...account };
-  if (toSave.apiKey && safeStorage.isEncryptionAvailable()) {
-    toSave.apiKeyEnc = safeStorage.encryptString(String(toSave.apiKey)).toString("base64");
-    delete toSave.apiKey;
-  }
-  fs.writeFileSync(file, JSON.stringify(toSave, null, 2), "utf8");
+  accountStore(getAccountFilePath(), safeStorage).save(account);
 }
 
 function clearAccount() {
@@ -377,7 +366,10 @@ function buildProviderPlan(models, account, brandName) {
   const keys = account?.groupKeys || {};
   const plan = [];
   let idx = 0;
+  const autoOnly = groups.some(g => g.id === "free-auto");
   for (const g of groups) {
+    // Cached catalogs may predate the automatic-only free tier.
+    if (autoOnly && g.id !== "free-auto" && (g.id === "web-proxy" || g.id.startsWith("free-"))) continue;
     const isDefault = g.id === "default";
     const key = isDefault ? account?.apiKey : keys[g.id];
     if (!key) continue;
@@ -394,6 +386,7 @@ function buildProviderPlan(models, account, brandName) {
       models: list,
     });
   }
+  if (autoOnly && plan.length && !plan.some(p => p.group === "default")) return plan;
   if (plan.length === 0 || plan[0].group !== "default") {
     // Always keep a default provider so the agent has a valid default model.
     const fallback = allLlm.filter((m) => (m.group || "default") === "default");
@@ -403,7 +396,7 @@ function buildProviderPlan(models, account, brandName) {
       envName: "YOURBRAND_API_KEY",
       key: account?.apiKey || "",
       displayName: brandName,
-      models: fallback.length > 0 ? fallback : allLlm,
+      models: fallback.length > 0 || autoOnly ? fallback : allLlm,
     });
   }
   return plan;
@@ -419,7 +412,7 @@ function writeDshPatch({ brandName, apiBaseUrl, models, account }) {
   const preferredDefault = models?.defaultLlm;
   const defaultLlm =
     (preferredDefault && defaultProvider.models.some((m) => m.id === preferredDefault) && preferredDefault) ||
-    defaultProvider.models[0].id;
+    defaultProvider.models[0]?.id || "";
 
   const providerBlocks = plan
     .map((pv) => {
@@ -427,7 +420,9 @@ function writeDshPatch({ brandName, apiBaseUrl, models, account }) {
         .map((m) => {
           const base =
             `          - id: ${yamlStr(m.id)}\n` +
-            `            name: ${yamlStr(m.label || m.id)}`;
+            `            name: ${yamlStr(m.label || m.id)}` +
+            Object.entries(agentProfile(m.id)).map(([key,value]) =>
+              `\n            ${key}: ${JSON.stringify(value)}`).join("");
           return isCuaCapableModelId(m.id)
             ? `${base}\n            input: ["text", "image"]`
             : base;
@@ -437,6 +432,7 @@ function writeDshPatch({ brandName, apiBaseUrl, models, account }) {
         `      ${pv.providerId}:\n` +
         `        displayName: ${yamlStr(pv.displayName)}\n` +
         `        api: "openai-completions"\n` +
+        `        retryPolicy: ${JSON.stringify({ mode:"normal", maxRetries:pv.group==="free-auto" ? 0 : 1, retryableCodes:["SERVER","TRANSPORT"] })}\n` +
         `        baseURL: ${yamlStr(apiBaseUrl)}\n` +
         `        apiKeyEnv: ${yamlStr(pv.envName)}\n` +
         `        models:\n${modelLines}`
@@ -452,7 +448,7 @@ ${providerBlocks}
 
 - id: agent-default-model
   config:
-    provider: "yourbrand"
+    provider: ${yamlStr(defaultProvider.providerId)}
     model: ${yamlStr(defaultLlm)}
 
 - id: ui-settings-general
@@ -647,7 +643,17 @@ async function syncGroupKeys(account, origin, bootstrap) {
   if (!account?.webAuth || !Array.isArray(groups)) return false;
   const missing = groups.some((g) => g.id !== "default" && !account.groupKeys?.[g.id]);
   if (!missing) return false;
-  if (syncGroupKeysInFlight) return syncGroupKeysInFlight;
+  if (syncGroupKeysInFlight) {
+    // Startup and background refresh may hold separate copies of the same account.
+    const changed = await syncGroupKeysInFlight;
+    const saved = readAccount();
+    if (changed && saved?.apiKey === account.apiKey && saved.gatewayOrigin === account.gatewayOrigin) {
+      account.groupKeys = saved.groupKeys;
+      account.webAuth = saved.webAuth;
+      return true;
+    }
+    return false;
+  }
   syncGroupKeysInFlight = (async () => {
     try {
       const resp = await fetch(`${origin}/client-api/group-keys`, {
@@ -657,6 +663,19 @@ async function syncGroupKeys(account, origin, bootstrap) {
         signal: AbortSignal.timeout(20000),
       });
       const json = await resp.json().catch(() => ({}));
+      const saved = readAccount();
+      if (!saved || saved.apiKey !== account.apiKey || saved.gatewayOrigin !== account.gatewayOrigin ||
+          JSON.stringify(saved.webAuth) !== JSON.stringify(account.webAuth)) return false;
+      if (resp.status === 401 || json?.error?.code === "NEED_WEB_AUTH") {
+        // Stored web credential was rotated/expired: ask the user to sign in once more.
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send("brand:stateUpdated", {
+            reauthRequired: true,
+            username: account.username || "",
+          });
+        }
+        return false;
+      }
       if (!resp.ok || !json?.ok) return false;
       const next = json.data?.groupKeys || {};
       let dirty = false;
@@ -770,7 +789,7 @@ async function startDshForAccount(account, bootstrap) {
   dshProcess.stderr.on("data", (d) => console.error("[dsh:err]", d.toString().trim()));
   dshProcess.on("exit", (code) => {
     console.log("[dsh] exited with code", code);
-    if (dshProcess) {
+    if (myGen === dshBootGeneration && dshProcess) {
       dshProcess = null;
       emitDshStatus({ state: "stopped", message: `内核已退出 (code=${code})` });
     }
@@ -994,7 +1013,8 @@ ipcMain.handle("brand:login", async (_event, { gatewayOrigin, username, password
     webAuth: data.webAuth || null,
     groupKeys: data.groupKeys || {},
   };
-  saveAccount(account);
+  try { saveAccount(account); }
+  catch { return { ok:false, error:"无法安全保存登录信息，请检查系统安全存储及目录权限" }; }
 
   const bootstrap = await fetchBootstrap(origin);
   startDshForAccount(account, bootstrap);
@@ -1082,7 +1102,8 @@ ipcMain.handle("brand:loginWithKey", async (_event, { gatewayOrigin, apiKey }) =
     displayName: `Key (${cleanKey.slice(0, 7)}...)`,
     apiKey: cleanKey,
   };
-  saveAccount(account);
+  try { saveAccount(account); }
+  catch { return { ok:false, error:"无法安全保存登录信息，请检查系统安全存储及目录权限" }; }
 
   const bootstrap = await fetchBootstrap(origin);
   startDshForAccount(account, bootstrap);
