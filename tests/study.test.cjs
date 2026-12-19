@@ -1,80 +1,108 @@
 const test = require("node:test");
-test("review tool isolates a turn, rejects reuse, cancellation and expired jobs",async t=>{
-  const {reviewTool}=await import("../plugins/brand-cocollab-ui/review.mjs");
-  const fs=require("node:fs"),path=require("node:path");
-  const root=fs.mkdtempSync(path.join(require("node:os").tmpdir(),"review-case-"));
-  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
-  let clock=0;
-  const {arm,tool,guard,begin}=reviewTool(root,()=>clock);
-  const ticket=require("node:crypto").randomUUID();
-  const job={type:"review",sessionId:"a",ticket,original:"初稿"};
-  const args={ticket,revised:"修改后的内容",checklist:"缺一段总结"};
-  const agent={session:{id:"a"}},exec={agent,signal:new AbortController().signal};
-  arm(job);
-  await assert.rejects(tool.execute(args,exec),/失效/);
-  const messages=["检查草稿，任务编号 "+ticket];
-  begin({agent,turn:1,messages});
-  assert.ok(guard({agent,name:"write"}));
-  assert.equal(guard({agent,name:"save_review"}),undefined);
-  const other={session:{id:"b"}};
-  begin({agent:other,turn:1,messages});
-  await assert.rejects(tool.execute(args,{...exec,agent:other}),/失效/);
-  await assert.rejects(tool.execute(args,{agent,signal:AbortSignal.abort()}));
-  await assert.rejects(tool.execute({...args,revised:"初稿"},exec),/修改/);
-  assert.deepEqual(fs.readdirSync(root),[]);
-  await tool.execute(args,exec);
-  await assert.rejects(tool.execute(args,exec),/失效/);
-  arm(job);clock=1800001;
-  await assert.rejects(tool.execute(args,exec),/失效/);
-  assert.equal(fs.readdirSync(root).length,1);
-  begin({agent,turn:2,messages:["新问题"]});
-  assert.equal(guard({agent,name:"write"}),undefined);
-});
 const assert = require("node:assert/strict");
-const {generate,owner,registerStudy} = require("../electron/study.cjs");
-const account={gatewayOrigin:"https://example.invalid",username:"test",apiKey:"paid",groupKeys:{"free-auto":"free"}};
-const sources=[{name:"课件",text:"匀速直线运动速度保持不变"}];
-const payload={mode:"exam",count:3,topic:"",sources};
-const items=[1,2,3].map(i=>({question:"问题"+i,options:["1","2","3","4"],answer:"A",explanation:"解析",source:1,quote:"速度保持不变"}));
-const reply=items=>Response.json({choices:[{message:{content:"\x60\x60\x60json\n"+JSON.stringify({items})+"\n\x60\x60\x60"}}]});
-test("desktop runtime files available",()=>{
-  for(const name of ["account-store.cjs","agent-profile.cjs","study.js","study.css","preload.cjs","shell.html"])
-    require.resolve("../electron/"+name);
-  require.resolve("../patches/pi-ai-1.10.0.patch");
-  require.resolve("../node_modules/fflate/umd/index.js");
-  require.resolve("../node_modules/pdfjs-dist/build/pdf.worker.mjs");
-});
-test("free channel only, verifies source and answer",async()=>{
-  let opts;
-  const result=await generate(account,payload,async(url,o)=>{opts=o;return reply(items)});
-  assert.equal(opts.headers.Authorization,"Bearer free");
-  assert.equal(JSON.parse(opts.body).model,"free-auto");
-  assert.equal(result.items[0].source,"课件");
-  for(const change of [{quote:"没有这句"},{answer:"X"},{source:2},{options:[]}]){
-    assert.ok((await generate(account,payload,async()=>reply([{...items[0],...change},...items.slice(1)]))).error);
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const {
+  syncManagedAssets,
+  readWorkspaceManifest,
+  upsertPersonalAsset,
+  deletePersonalAsset,
+  MANAGED_START,
+  MANAGED_END,
+} = require("../electron/workspace-sync.cjs");
+const { owner } = require("../electron/study.cjs");
+
+test("desktop runtime files available", () => {
+  for (const rel of [
+    "electron/main.cjs",
+    "electron/study.cjs",
+    "electron/study.js",
+    "electron/study.css",
+    "electron/workspace-sync.cjs",
+    "plugins/brand-cocollab-ui/index.mjs",
+    "plugins/brand-cocollab-ui/client.js",
+  ]) {
+    assert.ok(fs.existsSync(path.resolve(__dirname, "..", rel)), `missing ${rel}`);
   }
-  const cards=await generate(account,{...payload,mode:"cards"},async()=>reply(items));
-  assert.equal(cards.items.length,3);
-  let calls=0;
-  const fail=async()=>{calls++;return new Response(null,{status:429})};
-  assert.match((await generate(account,payload,fail)).error,/繁忙/);
-  assert.ok((await generate({...account,groupKeys:{}},payload,fail)).error);
-  assert.equal(calls,1);
 });
-test("course persistence limited to active account and shell",async t=>{
-  const fs=require("node:fs");
-  const directory=fs.mkdtempSync(require("node:path").join(require("node:os").tmpdir(),"study-"));
-  t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
-  let current=account,handler;
-  const sender={};
-  registerStudy({directory,ipcMain:{on(){},handle:(name,fn)=>handler=fn},readAccount:()=>current,windowOf:()=>({webContents:sender}),chatOf:()=>sender});
-  const {id}=await handler({sender},"open");
-  await handler({sender},"save",{id,data:{sources}});
-  assert.deepEqual((await handler({sender},"open")).data,{sources});
-  current={...account,username:"second"};
-  assert.equal((await handler({sender},"open")).data,null);
-  await assert.rejects(handler({sender},"save",{id,data:{}}));
-  await assert.rejects(handler({sender:{}},"open"));
-  const keyUser={...account,username:"API 用户"};
-  assert.notEqual(owner(keyUser),owner({...keyUser,apiKey:"other"}));
+
+test("workspace sync writes DSH-native skills, workflows, rules, docs, preserves user AGENTS.md and cleans orphans", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ws-sync-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  // User already has a custom file and custom AGENTS.md notes
+  fs.writeFileSync(path.join(dir, "my-thesis.md"), "# 我的论文\n绝不能被删掉");
+  fs.writeFileSync(path.join(dir, "AGENTS.md"), "# 个人自定义说明\n请保持简明回答。\n");
+
+  const assetsV1 = [
+    { id: "a1", kind: "skill", slug: "latex-check", title: "LaTeX 检查", description: "检查公式编号", content: "逐行核对公式与引用。" },
+    { id: "a2", kind: "workflow", slug: "model-flow", title: "建模三步流", description: "清洗-建模-灵敏度", content: "1. 清洗\n2. 建模\n3. 灵敏度" },
+    { id: "a3", kind: "rule", slug: "format-rule", title: "排版规范", description: "三线表", content: "所有表格必须使用三线表。" },
+    { id: "a4", kind: "doc", slug: "api-spec", title: "接口文档", description: "团队后端说明", content: "接口统一返回 { ok, data }。" },
+  ];
+
+  const r1 = syncManagedAssets(dir, assetsV1, {
+    scope: "team",
+    workspaceName: "国赛工作区",
+    teamId: "team-1",
+    teamName: "数学建模队",
+    school: "青岛理工大学",
+    revision: 2,
+  });
+  assert.equal(r1.count, 4);
+
+  // Verify DSH-native files exist with YAML frontmatter for skills & workflows
+  const skillFile = fs.readFileSync(path.join(dir, ".agents", "skills", "latex-check", "SKILL.md"), "utf8");
+  assert.match(skillFile, /^---\nname: "latex-check"/);
+  assert.match(skillFile, /逐行核对公式与引用/);
+
+  const wfSkill = fs.readFileSync(path.join(dir, ".agents", "skills", "workflow-model-flow", "SKILL.md"), "utf8");
+  assert.match(wfSkill, /name: "workflow-model-flow"/);
+  assert.ok(fs.existsSync(path.join(dir, ".cocollab", "workflows", "model-flow.md")));
+  assert.ok(fs.existsSync(path.join(dir, ".cocollab", "rules", "format-rule.md")));
+  assert.ok(fs.existsSync(path.join(dir, ".cocollab", "docs", "api-spec.md")));
+
+  // Verify AGENTS.md preserved user notes AND injected managed rules & doc/workflow index
+  const agents = fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8");
+  assert.ok(agents.includes(MANAGED_START) && agents.includes(MANAGED_END));
+  assert.ok(agents.includes("个人自定义说明"));
+  assert.ok(agents.includes("所有表格必须使用三线表"));
+  assert.ok(agents.includes(".cocollab/docs/api-spec.md"));
+  assert.ok(agents.includes(".cocollab/workflows/model-flow.md"));
+
+  // Sync v2 removing latex-check skill: orphan cleaned, user file untouched!
+  syncManagedAssets(dir, assetsV1.slice(1), {
+    scope: "team",
+    workspaceName: "国赛工作区",
+    teamId: "team-1",
+    teamName: "数学建模队",
+    revision: 3,
+  });
+  assert.equal(fs.existsSync(path.join(dir, ".agents", "skills", "latex-check", "SKILL.md")), false);
+  assert.equal(fs.readFileSync(path.join(dir, "my-thesis.md"), "utf8"), "# 我的论文\n绝不能被删掉");
+  assert.equal(readWorkspaceManifest(dir).revision, 3);
+});
+
+test("personal workspace asset CRUD syncs to disk cleanly", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ws-personal-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const { asset } = upsertPersonalAsset(
+    dir,
+    { kind: "skill", title: "周报整理", content: "把 commit 总结成三条要点" },
+    { workspaceName: "默认个人工作区" }
+  );
+  assert.ok(fs.existsSync(path.join(dir, ".agents", "skills", asset.slug, "SKILL.md")));
+
+  deletePersonalAsset(dir, asset.id, { workspaceName: "默认个人工作区" });
+  assert.equal(fs.existsSync(path.join(dir, ".agents", "skills", asset.slug, "SKILL.md")), false);
+});
+
+test("owner isolates accounts by gateway origin and identity", () => {
+  const a = owner({ gatewayOrigin: "https://a.example", username: "alice", apiKey: "k1" });
+  const b = owner({ gatewayOrigin: "https://a.example", username: "bob", apiKey: "k2" });
+  assert.ok(a && b && a !== b);
+  assert.equal(owner({ gatewayOrigin: "https://a.example" }), null);
 });

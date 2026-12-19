@@ -97,8 +97,8 @@ window.__ModuleLoader__.load({
     );
 
     const HERO_COPY_REPLACEMENTS = new Map([
-      ['描述你想要构建的内容, / 调用指令, @ 文件或对话', '直接告诉我，或拖入老师发的文件、截图…'],
-      ['探索未至之境', '今天需要帮你做什么？'],
+      ['描述你想要构建的内容, / 调用指令, @ 文件或对话', '直接告诉我你想在当前工作区做什么，或拖入文件…'],
+      ['探索未至之境', '今天在哪个工作区开始？'],
       ['Into the Unknown', 'What would you like to learn?'],
       ['未知への探求', '今日は何を一緒に作りましょうか？'],
       ['选择 Agent 的工具和工作方式。日常任务用「标准模式」，扩展 DSH 的能力用「创造模式」。', '当前已锁定「标准模式」，专注高效编程、文件协作与智能对话。'],
@@ -161,7 +161,7 @@ window.__ModuleLoader__.load({
               border: '1px solid rgba(74, 111, 165, 0.18)',
               lineHeight: '14px',
             },
-            children: '学习版',
+            children: '协作版',
           }),
         ],
       });
@@ -500,14 +500,14 @@ window.__ModuleLoader__.load({
               if (el.textContent !== next) {
                 el.textContent = next;
               }
-              if (next === '今天需要帮你做什么？' || next === 'What would you like to learn?') {
+              if (next === '今天在哪个工作区开始？' || next === 'What would you like to learn?') {
                 el.classList.add('cc-hero-headline');
               }
             }
             continue;
           }
 
-          if (txt === '今天需要帮你做什么？' || txt === 'What would you like to learn?') {
+          if (txt === '今天在哪个工作区开始？' || txt === 'What would you like to learn?') {
             el.classList.add('cc-hero-headline');
           }
 
@@ -643,7 +643,6 @@ window.__ModuleLoader__.load({
           kind==='sidebar'?{flex:1,minWidth:0}:{display:'inline-flex',alignItems:'center'}});
     }
     function installDesktop(ctx) {
-      const kind='cocollab-study', key='brand-cocollab-ui.study';
       const registrations=[];
       function mount(name,component,props={}) {
         registrations.push(ctx.slots.inject(name,()=>ctx.slots.register({name,...props},component)));
@@ -656,69 +655,84 @@ window.__ModuleLoader__.load({
         return jsx('span',{title:model.id,children:label});
       });
       mount('conversation.input.left',()=>jsx(DesktopSeat,{kind:'tools'}),{id:'cocollab.tools',order:-50});
-      registrations.push(ctx.sidebarRightTabs.register({id:key,kind,title:()=>'学习工坊'}));
-      mount('sidebar.right.pane.tab',()=>jsx(DesktopSeat,{kind:'study'}),{key});
-      mount('sidebar.right.pane.tab.title',()=>jsx('span',{children:'学习工坊'}),{key});
 
       const current=ctx.uiSession.adapter.current;
-      const emit=(name,value)=>document.dispatchEvent(new CustomEvent('project:'+name,{detail:JSON.stringify(value)}));
-      let previous="";
+      const emit=(name,value)=>document.dispatchEvent(new CustomEvent('collab:'+name,{detail:JSON.stringify(value)}));
+      const normPath=p=>String(p||'').replace(/[\\/]+$/,'').replace(/\\/g,'/').toLowerCase();
+      let prevState='';
       const publish=()=>{
         const sessions=ctx.sessions.list.getSnapshot(), work=ctx.workspaces.list.getSnapshot();
-        const ids=new Set(work.items.flatMap(x=>x.sessionIds));
-        const rows=sessions.ids.filter(id=>ids.has(id)&&!work.archivedSessionIds.includes(id))
-          .map(id=>({id,title:sessions.byId[id]?.displayTitle||"新对话",blank:!!sessions.byId[id]?.blank}));
-        if(JSON.stringify(rows)!==previous){previous=JSON.stringify(rows);emit('list',rows);}
+        const activeSessionId=current.getSnapshot().key||'';
+        const workspaces=work.items.map(w=>({
+          workspaceId:w.workspaceId,
+          path:w.path,
+          title:w.title,
+          sessionIds:(w.sessionIds||[]).filter(sid=>!work.archivedSessionIds.includes(sid)),
+        }));
+        const activeWs=workspaces.find(w=>w.sessionIds.includes(activeSessionId))||workspaces[0]||null;
+        const rows=[];
+        for(const w of workspaces){
+          for(const sid of w.sessionIds){
+            const s=sessions.byId[sid];
+            if(!s)continue;
+            rows.push({
+              id:sid,
+              workspaceId:w.workspaceId,
+              workspacePath:w.path,
+              title:s.displayTitle||'新对话',
+              blank:!!s.blank,
+            });
+          }
+        }
+        document.documentElement.dataset.courseSession=activeSessionId;
+        document.documentElement.dataset.activeWorkspacePath=activeWs?.path||'';
+        const payload={activeSessionId,activeWorkspacePath:activeWs?.path||'',workspaces,rows};
+        const serialized=JSON.stringify(payload);
+        if(serialized!==prevState){prevState=serialized;emit('state',payload);}
       };
-      const navigate=async e=>{
-        const {id,create}=JSON.parse(e.detail);
-        if(!create){if(ctx.sessions.list.getSnapshot().byId[id])ctx.uiWorkspace.openSession(id);return;}
+
+      const openWorkspace=async e=>{
+        const {dir,title,forceNewSession}=JSON.parse(e.detail||'{}');
+        if(!dir)return;
         try{
-          const list=ctx.workspaces.list.getSnapshot().items;
-          const workspace=list.find(x=>x.sessionIds.includes(current.getSnapshot().key))||list[0];
-          if(!workspace)throw Error();
-          const next=await ctx.sessions.create({workspaceId:workspace.workspaceId});
-          emit('created',next);
-          ctx.uiWorkspace.openSession(next);
-        }catch{emit('created',null);}
+          const targetNorm=normPath(dir);
+          let ws=ctx.workspaces.list.getSnapshot().items.find(w=>normPath(w.path)===targetNorm);
+          if(!ws){
+            ws=await ctx.workspaces.create({path:dir});
+            if(title && ws?.workspaceId){
+              try{await ctx.workspaces.rename(ws.workspaceId,title);}catch{}
+            }
+          }
+          if(!ws)throw Error('workspace create failed');
+          const archived=new Set(ctx.workspaces.list.getSnapshot().archivedSessionIds||[]);
+          const liveSessions=(ws.sessionIds||[]).filter(sid=>!archived.has(sid)&&ctx.sessions.list.getSnapshot().byId[sid]);
+          let sid=!forceNewSession && liveSessions.length ? liveSessions[0] : null;
+          if(!sid){
+            sid=await ctx.sessions.create({workspaceId:ws.workspaceId});
+          }
+          ctx.uiWorkspace.openSession(sid);
+          emit('opened',{ok:true,dir,workspaceId:ws.workspaceId,sessionId:sid});
+        }catch(err){
+          emit('opened',{ok:false,dir,error:err?.message||'切换工作区失败'});
+        }
       };
-      document.addEventListener('project:navigate',navigate);
-      registrations.push(()=>document.removeEventListener('project:navigate',navigate),ctx.sessions.list.subscribe(publish),ctx.workspaces.list.subscribe(publish));
+
+      const openSession=e=>{
+        const {id}=JSON.parse(e.detail||'{}');
+        if(id && ctx.sessions.list.getSnapshot().byId[id]) ctx.uiWorkspace.openSession(id);
+      };
+
+      document.addEventListener('collab:openWorkspace',openWorkspace);
+      document.addEventListener('collab:openSession',openSession);
+      registrations.push(
+        ()=>document.removeEventListener('collab:openWorkspace',openWorkspace),
+        ()=>document.removeEventListener('collab:openSession',openSession),
+        ctx.sessions.list.subscribe(publish),
+        ctx.workspaces.list.subscribe(publish),
+        current.subscribe(publish)
+      );
       publish();
-      const sync=()=> {
-        document.documentElement.dataset.courseSession=current.getSnapshot().key || '';
-        document.dispatchEvent(new Event('cocollab:session'));
-      };
-      registrations.push(current.subscribe(sync));
-      sync();
-      const focus=()=>{
-        const target=ctx.sidebarRight.commandTarget(null);
-        if(target)ctx.sidebarRight.toggleFullscreen(target);
-      };
-      document.addEventListener('cocollab:focus',focus);
-      let folded=false;
-      const adjust=()=>{
-        const frame=document.querySelector('[style*="grid-template-columns"]:has([data-cocollab-seat="sidebar"])');
-        if(!frame||frame.hasAttribute('data-sidebar-drawer'))return;
-        const collapsed=frame.hasAttribute('data-sidebar-collapsed');
-        const narrow=innerWidth<1120 && !frame.hasAttribute("data-rightbar-collapsed") &&
-          [...frame.querySelectorAll('[data-cocollab-seat="study"]')].some(n=>n.clientWidth);
-        if(narrow&&!collapsed){folded=true;ctx.layout.toggleSidebar();}
-        else if(!narrow&&folded){folded=false;if(collapsed)ctx.layout.toggleSidebar();}
-      };
-      window.addEventListener('resize',adjust);
-      document.addEventListener('cocollab:adjust',adjust);
-      const open=()=>{
-        const target=ctx.sidebarRight.commandTarget(null);
-        if(target) ctx.sidebarRight.openTabFromTarget(kind,target);
-        else document.dispatchEvent(new Event('cocollab:standalone'));
-      };
-      document.addEventListener('cocollab:open',open);
       return ()=>{
-        window.removeEventListener('resize',adjust);
-        document.removeEventListener('cocollab:adjust',adjust);
-        document.removeEventListener('cocollab:focus',focus);
-        document.removeEventListener('cocollab:open',open);
         registrations.reverse().forEach(dispose=>dispose?.());
       };
     }

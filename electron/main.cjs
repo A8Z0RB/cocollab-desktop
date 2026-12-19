@@ -1,4 +1,4 @@
-const { app, BrowserWindow, WebContentsView, ipcMain, shell, safeStorage } = require("electron");
+const { app, BrowserWindow, WebContentsView, ipcMain, shell, safeStorage, dialog } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const net = require("node:net");
@@ -558,13 +558,27 @@ function emitDshStatus(status) {
   }
 }
 
+function getWorkspacesRootDir() {
+  try {
+    const docs = app.getPath("documents");
+    if (docs) return path.join(docs, "Cocollab", "workspaces");
+  } catch {}
+  return path.join(app.getPath("userData"), "workspaces");
+}
+
 require("./study.cjs").registerStudy({
-  workspace:getDefaultWorkspaceDir, reveal:file=>shell.showItemInFolder(file),
-  runtime:()=>dshProcess,
-  ipcMain, directory:path.join(app.getPath("userData"),"study"), readAccount,
-  windowOf:()=>mainWindow,
-  chatOf:()=>dshView && dshReadyUrl && dshView.webContents.getURL().startsWith(new URL(dshReadyUrl).origin+"/")
-    ? dshView.webContents : null,
+  workspace: getDefaultWorkspaceDir,
+  workspacesRoot: getWorkspacesRootDir,
+  openPath: (dir) => shell.openPath(dir),
+  dialog,
+  ipcMain,
+  directory: path.join(app.getPath("userData"), "collab"),
+  readAccount,
+  windowOf: () => mainWindow,
+  chatOf: () =>
+    dshView && dshReadyUrl && dshView.webContents.getURL().startsWith(new URL(dshReadyUrl).origin + "/")
+      ? dshView.webContents
+      : null,
 });
 function updateDshViewBounds() {
   if (!mainWindow || mainWindow.isDestroyed() || !dshView) return;
