@@ -6,11 +6,14 @@ const path = require("node:path");
 
 const {
   syncManagedAssets,
+  listLocalBackups,
+  restoreLocalBackup,
   readWorkspaceManifest,
   upsertPersonalAsset,
   deletePersonalAsset,
   MANAGED_START,
   MANAGED_END,
+  MAX_LOCAL_BACKUPS,
 } = require("../electron/workspace-sync.cjs");
 const { owner } = require("../electron/study.cjs");
 
@@ -98,6 +101,27 @@ test("personal workspace asset CRUD syncs to disk cleanly", (t) => {
 
   deletePersonalAsset(dir, asset.id, { workspaceName: "默认个人工作区" });
   assert.equal(fs.existsSync(path.join(dir, ".agents", "skills", asset.slug, "SKILL.md")), false);
+});
+
+test("rolling local backups cap at 5 lightweight snapshots and restore cleanly without touching user files", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ws-backup-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, "experiment.csv"), "x,y\n1,2\n");
+
+  for (let rev = 1; rev <= 8; rev++) {
+    syncManagedAssets(
+      dir,
+      [{ id: "r1", kind: "rule", slug: "norm", title: "实验规范", content: `第 ${rev} 版规范正文` }],
+      { scope: "team", workspaceName: "实验工作区", teamId: "t1", teamName: "课题组", revision: rev }
+    );
+  }
+  const backups = listLocalBackups(dir);
+  assert.equal(backups.length, MAX_LOCAL_BACKUPS);
+  const oldest = backups[backups.length - 1];
+  restoreLocalBackup(dir, oldest.name, { scope: "team", workspaceName: "实验工作区", teamId: "t1", teamName: "课题组" });
+  const agents = fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8");
+  assert.match(agents, new RegExp(`第 ${oldest.revision} 版规范正文`));
+  assert.equal(fs.readFileSync(path.join(dir, "experiment.csv"), "utf8"), "x,y\n1,2\n");
 });
 
 test("owner isolates accounts by gateway origin and identity", () => {

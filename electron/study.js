@@ -25,8 +25,65 @@
     const d = new Date(ts);
     return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
   };
-  const KIND_LABELS = { skill: "Skill", workflow: "工作流", rule: "规范", doc: "文档" };
-  const KIND_BADGE = { skill: "badge", workflow: "badge ok", rule: "badge warn", doc: "badge muted" };
+  const fmtSize = (n) => {
+    if (!n) return "";
+    if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + " MB";
+    if (n >= 1024) return Math.round(n / 1024) + " KB";
+    return n + " B";
+  };
+
+  const KIND_LABELS = { skill: "方法 Skill", workflow: "工作流", rule: "规范", doc: "文档", file: "专业文件" };
+  const KIND_BADGE = { skill: "badge", workflow: "badge ok", rule: "badge warn", doc: "badge muted", file: "badge" };
+  const ROLE_LABELS = { owner: "负责人 / 导师", admin: "管理员", member: "成员" };
+
+  // Compact zero-dependency LCS line diff with context collapsing
+  function renderDiffHtml(oldText, newText) {
+    const a = String(oldText || "").replace(/\r\n/g, "\n").split("\n");
+    const b = String(newText || "").replace(/\r\n/g, "\n").split("\n");
+    if (a.length * b.length > 160000) {
+      return `<div class="diff-box"><div class="diff-del">旧版（${a.length} 行）</div><div class="diff-add">新版（${b.length} 行）</div></div>`;
+    }
+    const m = a.length, n = b.length;
+    const dp = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
+    for (let i = m - 1; i >= 0; i--) {
+      for (let j = n - 1; j >= 0; j--) {
+        dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+      }
+    }
+    const raw = [];
+    let i = 0, j = 0;
+    while (i < m && j < n) {
+      if (a[i] === b[j]) { raw.push({ t: "same", s: a[i] }); i++; j++; }
+      else if (dp[i + 1][j] >= dp[i][j + 1]) { raw.push({ t: "del", s: a[i] }); i++; }
+      else { raw.push({ t: "add", s: b[j] }); j++; }
+    }
+    while (i < m) { raw.push({ t: "del", s: a[i++] }); }
+    while (j < n) { raw.push({ t: "add", s: b[j++] }); }
+    if (!raw.some((x) => x.t !== "same")) {
+      return '<div class="note">两版正文内容完全一致。</div>';
+    }
+    // Keep 2 context lines around every change
+    const keep = new Array(raw.length).fill(false);
+    for (let k = 0; k < raw.length; k++) {
+      if (raw[k].t !== "same") {
+        for (let d = -2; d <= 2; d++) if (k + d >= 0 && k + d < raw.length) keep[k + d] = true;
+      }
+    }
+    const parts = [];
+    let skipping = false;
+    for (let k = 0; k < raw.length; k++) {
+      if (!keep[k]) {
+        if (!skipping) { parts.push('<div class="diff-sep">⋯ 未改动段落已折叠 ⋯</div>'); skipping = true; }
+        continue;
+      }
+      skipping = false;
+      const r = raw[k];
+      if (r.t === "del") parts.push(`<div class="diff-line diff-del">- ${esc(r.s || " ")}</div>`);
+      else if (r.t === "add") parts.push(`<div class="diff-line diff-add">+ ${esc(r.s || " ")}</div>`);
+      else parts.push(`<div class="diff-line diff-same">  ${esc(r.s || " ")}</div>`);
+    }
+    return `<div class="diff-box">${parts.join("")}</div>`;
+  }
 
   let id = "";
   let styleCss = "";
@@ -34,23 +91,24 @@
   let noticeTimer = null;
 
   const state = {
-    sidebarMode: "personal", // "personal" | "team"
+    sidebarMode: "personal",
+    showArchivedSidebar: false,
     workspaces: [],
     activeWorkspaceId: "",
     dshState: { activeSessionId: "", activeWorkspacePath: "", workspaces: [], rows: [] },
-    me: null, // { user, teams, pendingApprovalsCount }
+    me: null,
     meError: "",
-    page: "", // "" | "wsAssets" | "teamDetail" | "teamsJoin" | "hub" | "createWs" | "assetEditor" | "profile"
-    // Page-specific state
+    page: "",
     wsAssetsWsId: "",
     wsAssetsList: [],
+    wsAssetsBackups: [],
     wsAssetsKind: "",
-    wsAssetsMeta: null,
     selectedTeamId: "",
     teamDetail: null,
-    teamTab: "assets", // "assets" | "workspaces" | "submissions" | "members"
+    teamTab: "assets", // "assets" | "workspaces" | "submissions" | "history" | "members"
     teamAssetKind: "",
-    joinTab: "code", // "code" | "search" | "create"
+    assetHistoryData: null, // { teamId, asset, versions, compareVersion }
+    joinTab: "code",
     discoverQ: "",
     discoverList: [],
     discoverLoading: false,
@@ -67,7 +125,7 @@
     createWsTeamId: "",
     createWsTeamName: "",
     createWsCustomDir: "",
-    editor: null, // { mode: "personal"|"team_direct"|"team_submit"|"hub_publish", workspaceId?, teamId?, teamName?, asset? }
+    editor: null,
   };
 
   const call = (action, args) => ipcRenderer.invoke("study", action, { id, ...args });
@@ -79,12 +137,12 @@
       n.dataset.collabNotice = "";
       n.setAttribute("role", "status");
       n.style.cssText =
-        "position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#1f3756;color:#fff;max-width:72vw;border-radius:12px;padding:11px 18px;box-shadow:0 6px 26px #1829382a;z-index:2147483647;font:13.5px/1.55 system-ui";
+        "position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#1f3756;color:#fff;max-width:74vw;border-radius:12px;padding:11px 18px;box-shadow:0 6px 26px #1829382a;z-index:2147483647;font:13.5px/1.55 system-ui";
       document.body.append(n);
     }
     n.textContent = text;
     clearTimeout(noticeTimer);
-    if (!sticky) noticeTimer = setTimeout(() => n.remove(), 4200);
+    if (!sticky) noticeTimer = setTimeout(() => n.remove(), 4500);
   }
 
   const icons = {
@@ -93,7 +151,6 @@
     team: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 7a4 4 0 1 0 0 8 4 4 0 0 0 0-8M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75",
     globe: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20ZM2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z",
     tools: "M4 4H10V10H4ZM14 4H20V10H14ZM4 14H10V20H4ZM17 14V20M14 17H20",
-    sync: "M21 12a9 9 0 0 1-15.3 6.3L3 16M3 12a9 9 0 0 1 15.3-6.3L21 8M21 3v5h-5M3 21v-5h5",
   };
   const icon = (k, size = 16) =>
     `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${icons[k] || icons.folder}"/></svg>`;
@@ -108,7 +165,7 @@
     .compact{width:32px;height:32px;padding:0;justify-content:center}
     .nav{padding:3px 0;display:grid;justify-items:center;gap:2px}
     .nav button{font-weight:500;height:35px}
-    .menu{position:fixed;inset:auto;margin:0;width:236px;background:#fff;color:#243954;padding:6px;border-radius:13px;border:1px solid #dfe6ef;box-shadow:0 6px 28px #1d395522;max-height:85vh;overflow:auto}
+    .menu{position:fixed;inset:auto;margin:0;width:240px;background:#fff;color:#243954;padding:6px;border-radius:13px;border:1px solid #dfe6ef;box-shadow:0 6px 28px #1d395522;max-height:85vh;overflow:auto}
     .menu button{padding:7px 10px}
     .menu small{display:block;font-size:12px;color:#647791;padding:6px 10px 3px;overflow-wrap:anywhere}
     .menu strong{display:block;padding:4px 10px;font-size:16px}
@@ -146,8 +203,9 @@
 
   function activeWorkspace() {
     return (
-      state.workspaces.find((w) => w.id === state.activeWorkspaceId) ||
+      state.workspaces.find((w) => w.id === state.activeWorkspaceId && !w.archived) ||
       state.workspaces.find((w) => normPath(w.dir) === normPath(state.dshState.activeWorkspacePath)) ||
+      state.workspaces.find((w) => !w.archived) ||
       state.workspaces[0] ||
       null
     );
@@ -164,15 +222,11 @@
           state.activeWorkspaceId = res.activeWorkspaceId || state.workspaces[0]?.id || "";
           state.me = res.me || null;
           state.meError = res.meError || "";
-          if (state.me?.user?.school && !state.hubSchool) {
-            state.hubSchool = state.me.user.school;
-          }
+          if (state.me?.user?.school && !state.hubSchool) state.hubSchool = state.me.user.school;
           renderNav();
           if (state.page) renderPage();
         })
-        .finally(() => {
-          loading = null;
-        });
+        .finally(() => { loading = null; });
     }
     await loading;
   }
@@ -206,13 +260,13 @@
     await call("setActiveWorkspace", { workspaceId: ws.id });
     closePage();
     openDshWorkspace(ws, forceNewSession);
-    if (ws.scope === "team" && ws.teamId) {
+    if (ws.scope === "team" && ws.teamId && !ws.pinned && !ws.archived) {
       const syncRes = await call("syncTeamWorkspace", { workspaceId: ws.id, force: false });
       if (syncRes?.data?.workspace) {
         const idx = state.workspaces.findIndex((x) => x.id === ws.id);
         if (idx >= 0) state.workspaces[idx] = syncRes.data.workspace;
         if (!syncRes.data.unchanged) {
-          notice(`已自动同步团队「${ws.teamName}」最新资产（rev ${syncRes.data.revision}，共 ${syncRes.data.assetCount} 项）`);
+          notice(`已自动同步团队「${ws.teamName}」最新资料（共 ${syncRes.data.assetCount} 份）`);
         }
         renderNav();
       }
@@ -223,22 +277,16 @@
   async function loadWorkspaceAssets(workspaceId) {
     state.wsAssetsWsId = workspaceId;
     const res = await call("getWorkspaceAssets", { workspaceId });
-    if (res?.error) {
-      notice(res.error);
-      return;
-    }
+    if (res?.error) return notice(res.error);
     state.wsAssetsList = res.data.assets || [];
-    state.wsAssetsMeta = res.data;
+    state.wsAssetsBackups = res.data.backups || [];
     if (state.page === "wsAssets") renderPage();
   }
 
   async function loadTeamDetail(teamId) {
     state.selectedTeamId = teamId;
     const res = await call("collabTeamDetail", { teamId });
-    if (res?.error) {
-      notice(res.error);
-      return;
-    }
+    if (res?.error) return notice(res.error);
     state.teamDetail = res.data.team;
     if (state.page === "teamDetail") renderPage();
   }
@@ -276,18 +324,13 @@
   document.addEventListener("collab:state", (e) => {
     try {
       state.dshState = JSON.parse(e.detail || "{}");
-      const matched = state.workspaces.find(
-        (w) => normPath(w.dir) === normPath(state.dshState.activeWorkspacePath)
-      );
-      if (matched && matched.id !== state.activeWorkspaceId) {
-        state.activeWorkspaceId = matched.id;
-      }
+      const matched = state.workspaces.find((w) => normPath(w.dir) === normPath(state.dshState.activeWorkspacePath));
+      if (matched && matched.id !== state.activeWorkspaceId) state.activeWorkspaceId = matched.id;
       renderNav();
       updateHeroBadge();
     } catch {}
   });
 
-  // Intercept DSH "New Session" click so it opens a new session inside the active Cocollab workspace
   document.addEventListener(
     "click",
     (e) => {
@@ -302,13 +345,7 @@
     true
   );
 
-  document.addEventListener(
-    "keydown",
-    (e) => {
-      if (e.key === "Escape" && state.page) closePage();
-    },
-    true
-  );
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && state.page) closePage(); }, true);
 
   let heroBtn = null;
   function updateHeroBadge() {
@@ -318,23 +355,25 @@
     if (span) {
       span.textContent = ws
         ? ws.scope === "team"
-          ? `团队 · ${ws.teamName} / ${ws.name}`
+          ? `团队 · ${ws.teamName} / ${ws.name}${ws.pinned ? "（已锁定）" : ""}`
           : `个人 · ${ws.name}`
-        : "工作区资产";
+        : "工作区资料";
     }
   }
 
   // ---- Sidebar Render ----
   function renderNav() {
     const aw = activeWorkspace();
-    const teams = state.me?.teams || [];
+    const allTeams = state.me?.teams || [];
+    const activeTeams = allTeams.filter((t) => !t.archived);
+    const archivedTeams = allTeams.filter((t) => t.archived);
     const totalPending = state.me?.pendingApprovalsCount || 0;
-    const personalWs = state.workspaces.filter((w) => w.scope === "personal");
-    const teamWsList = state.workspaces.filter((w) => w.scope === "team");
+    const personalWs = state.workspaces.filter((w) => w.scope === "personal" && !w.archived);
+    const archivedWs = state.workspaces.filter((w) => w.archived);
+    const teamWsList = state.workspaces.filter((w) => w.scope === "team" && !w.archived);
     const activeRows = (state.dshState.rows || []).filter(
       (r) => !r.blank && (!aw || normPath(r.workspacePath) === normPath(aw.dir))
     );
-
     const schoolLabel = state.me?.user?.school ? `学校公共区 · ${state.me.user.school}` : "全校公共资源区";
 
     let bodyHtml = "";
@@ -342,7 +381,7 @@
       bodyHtml = `
         <div class="sec-head">
           <small>个人工作区</small>
-          <button class="plain sm" data-do="openCreatePersonalWs" title="新建个人工作区">＋ 新建</button>
+          <button class="plain sm" data-do="openCreatePersonalWs">＋ 新建</button>
         </div>
         ${personalWs
           .map((w) => {
@@ -351,54 +390,80 @@
               <button class="entry ${isSel ? "selected" : ""}" data-do="switchWs" data-wid="${esc(w.id)}" title="${esc(w.dir)}">
                 ${icon("folder", 15)}<span class="clip">${esc(w.name)}</span>
               </button>
-              <button class="gear" data-do="openWsAssets" data-wid="${esc(w.id)}" title="管理工作区 Skills / 工作流 / 规范 / 文档">资产</button>
+              <button class="gear" data-do="openWsAssets" data-wid="${esc(w.id)}">资料</button>
             </div>`;
           })
           .join("")}
+        ${
+          archivedWs.length
+            ? `<div style="margin-top:6px"><button class="plain sm" data-do="toggleArchSide">${state.showArchivedSidebar ? "收起已归档工作区 ▴" : `已归档工作区 (${archivedWs.length}) ▾`}</button>
+               ${
+                 state.showArchivedSidebar
+                   ? archivedWs
+                       .map(
+                         (w) => `<div class="ws-row">
+                           <button class="entry" style="opacity:.75" data-do="openWsAssets" data-wid="${esc(w.id)}">${icon("folder", 14)}<span class="clip">${esc(w.name)}</span></button>
+                         </div>`
+                       )
+                       .join("")
+                   : ""
+               }</div>`
+            : ""
+        }
       `;
     } else {
       bodyHtml = `
         <div class="sec-head">
-          <small>我的团队（${teams.length}）</small>
+          <small>我的团队（${activeTeams.length}）</small>
           <div class="row" style="gap:2px">
             <button class="plain sm" data-do="openTeamsJoin" data-jtab="code">加入</button>
             <button class="plain sm" data-do="openTeamsJoin" data-jtab="create">＋ 创建</button>
           </div>
         </div>
         ${
-          teams.length === 0
-            ? `<small style="padding:6px 8px">还没有加入团队。可点击右上角创建团队，或输入邀请码 / 搜索申请加入。</small>`
-            : teams
+          activeTeams.length === 0
+            ? '<small style="padding:6px 8px">还没有活跃团队。可点击右上角创建团队，或输入邀请码 / 搜索申请加入。</small>'
+            : activeTeams
                 .map((t) => {
                   const childWs = teamWsList.filter((w) => w.teamId === t.id);
                   return `<div class="team-block">
                     <div class="team-head">
                       ${icon("team", 15)}
-                      <button class="team-name" data-do="openTeamDetail" data-tid="${esc(t.id)}" title="打开团队资产与管理">${esc(t.name)}</button>
-                      ${t.pendingApprovals ? `<span class="dot-count" title="待审批">${t.pendingApprovals}</span>` : ""}
-                      <span class="badge ${t.isAdmin ? "" : "muted"}">${t.isAdmin ? "管理" : "成员"}</span>
+                      <button class="team-name" data-do="openTeamDetail" data-tid="${esc(t.id)}">${esc(t.name)}</button>
+                      ${t.pendingApprovals ? `<span class="dot-count">${t.pendingApprovals}</span>` : ""}
+                      <span class="badge ${t.isAdmin ? "" : "muted"}">${t.role === "owner" ? "负责" : t.isAdmin ? "管理" : "成员"}</span>
                     </div>
-                    ${
-                      childWs.length
-                        ? childWs
-                            .map((w) => {
-                              const isSel = aw?.id === w.id && !state.page;
-                              const outdated = (w.syncedRevision || 0) < (t.revision || 1);
-                              return `<div class="ws-row">
-                                <button class="entry ${isSel ? "selected" : ""}" data-do="switchWs" data-wid="${esc(w.id)}" title="${esc(w.dir)}">
-                                  ${icon("folder", 14)}<span class="clip">${esc(w.name)}</span>
-                                  ${outdated ? '<span class="badge warn">待同步</span>' : ""}
-                                </button>
-                                <button class="gear" data-do="openWsAssets" data-wid="${esc(w.id)}" title="查看同步资产">资产</button>
-                              </div>`;
-                            })
-                            .join("")
-                        : ""
-                    }
+                    ${childWs
+                      .map((w) => {
+                        const isSel = aw?.id === w.id && !state.page;
+                        const outdated = !w.pinned && (w.syncedRevision || 0) < (t.revision || 1);
+                        return `<div class="ws-row">
+                          <button class="entry ${isSel ? "selected" : ""}" data-do="switchWs" data-wid="${esc(w.id)}" title="${esc(w.dir)}">
+                            ${icon("folder", 14)}<span class="clip">${esc(w.name)}</span>
+                            ${w.pinned ? '<span class="badge muted">锁定</span>' : outdated ? '<span class="badge warn">待同步</span>' : ""}
+                          </button>
+                          <button class="gear" data-do="openWsAssets" data-wid="${esc(w.id)}">资料</button>
+                        </div>`;
+                      })
+                      .join("")}
                     <button class="plain sm wide" style="text-align:left;margin-top:2px" data-do="openCreateTeamWs" data-tid="${esc(t.id)}" data-tname="${esc(t.name)}">＋ 在此团队下新建工作区</button>
                   </div>`;
                 })
                 .join("")
+        }
+        ${
+          archivedTeams.length
+            ? `<div style="margin-top:6px"><button class="plain sm" data-do="toggleArchSide">${state.showArchivedSidebar ? "收起往届/已归档团队 ▴" : `往届 / 已归档团队 (${archivedTeams.length}) ▾`}</button>
+               ${
+                 state.showArchivedSidebar
+                   ? archivedTeams
+                       .map(
+                         (t) => `<button class="entry" style="opacity:.78" data-do="openTeamDetail" data-tid="${esc(t.id)}">${icon("team", 14)}<span class="clip">${esc(t.name)}</span><span class="badge muted">已归档</span></button>`
+                       )
+                       .join("")
+                   : ""
+               }</div>`
+            : ""
         }
       `;
     }
@@ -414,17 +479,12 @@
         ${icon("globe", 16)}<span class="clip">${esc(schoolLabel)}</span>
       </button>
       ${bodyHtml}
-      <div class="sec-head">
-        <small>当前工作区对话</small>
-      </div>
+      <div class="sec-head"><small>当前工作区对话</small></div>
       ${
         activeRows.length
           ? activeRows
               .slice(0, 14)
-              .map(
-                (r) =>
-                  `<button class="entry ${state.dshState.activeSessionId === r.id && !state.page ? "selected" : ""}" data-do="openChat" data-sid="${esc(r.id)}"><span class="clip">${esc(r.title)}</span></button>`
-              )
+              .map((r) => `<button class="entry ${state.dshState.activeSessionId === r.id && !state.page ? "selected" : ""}" data-do="openChat" data-sid="${esc(r.id)}"><span class="clip">${esc(r.title)}</span></button>`)
               .join("")
           : '<small style="padding:2px 8px">发送消息后，当前工作区对话会显示在这里。</small>'
       }
@@ -434,37 +494,41 @@
     `;
   }
 
-  // ---- Main Full-Page Surface Render ----
-  function renderAssetCards(assets, { editable, canShareHub, canSubmitTeam, canDeleteTeam, teamId = "", workspaceId = "" }) {
+  // ---- Reusable Asset Cards ----
+  function renderAssetCards(assets, { editable, canShareHub, canSubmitTeam, isTeamAdmin, teamId = "", teamArchived = false, workspaceId = "" }) {
     if (!assets.length) {
-      return '<div class="note">当前分类下还没有资产。你可以新建一条，或去「全校公共资源区」一键下载。</div>';
+      return '<div class="note">当前分类下还没有资料。你可以新建一条，或去「全校公共资源区」一键下载。</div>';
     }
     return assets
-      .map(
-        (a) => `<div class="card white">
+      .map((a) => {
+        const isFile = a.kind === "file";
+        return `<div class="card white">
           <div class="row wrap">
             <span class="${KIND_BADGE[a.kind] || "badge"}">${KIND_LABELS[a.kind] || a.kind}</span>
             <strong class="grow">${esc(a.title)}</strong>
-            <span class="badge muted">v${a.version || 1}</span>
+            <span class="badge muted">第 ${a.version || 1} 版</span>
           </div>
-          <small>标识：<code>${esc(a.slug)}</code>${a.authorName ? ` · 贡献者：${esc(a.authorName)}` : ""}${a.updatedAt ? ` · ${fmtTime(a.updatedAt)}` : ""}</small>
+          <small>${[a.authorName ? `贡献者：${a.authorName}` : "", isFile && a.fileMeta ? `${a.fileMeta.fileName} (${fmtSize(a.fileMeta.sizeBytes)})` : "", a.updatedAt ? fmtTime(a.updatedAt) : ""].filter(Boolean).join(" · ")}</small>
           ${a.description ? `<p style="font-size:13px;margin:6px 0">${esc(a.description)}</p>` : ""}
           ${a.tags?.length ? `<div class="chip-bar" style="margin:6px 0">${a.tags.map((t) => `<span class="tag"># ${esc(t)}</span>`).join("")}</div>` : ""}
-          <details>
-            <summary style="cursor:pointer;color:#3d6094;font-size:12.5px">查看完整 Markdown 内容</summary>
-            <div class="code-box">${esc(a.content)}</div>
-          </details>
+          ${
+            isFile
+              ? `<div class="row wrap" style="margin-top:6px"><button class="sm" data-do="downloadTeamFile" data-tid="${esc(teamId)}" data-key="${esc(a.fileMeta?.objectKey || "")}" data-fname="${esc(a.fileMeta?.fileName || a.title)}">获取下载链接</button></div>`
+              : `<details><summary style="cursor:pointer;color:#3d6094;font-size:12.5px">查看完整内容</summary><div class="code-box">${esc(a.content)}</div></details>`
+          }
           <div class="row wrap" style="margin-top:10px">
             ${editable ? `<button class="sm" data-do="editPersonalAsset" data-wid="${esc(workspaceId)}" data-aid="${esc(a.id)}">编辑</button>` : ""}
             ${editable ? `<button class="sm danger" data-do="delPersonalAsset" data-wid="${esc(workspaceId)}" data-aid="${esc(a.id)}">删除</button>` : ""}
-            ${canDeleteTeam ? `<button class="sm" data-do="editTeamAsset" data-tid="${esc(teamId)}" data-aid="${esc(a.id)}">更新版本</button>` : ""}
-            ${canDeleteTeam ? `<button class="sm danger" data-do="delTeamAsset" data-tid="${esc(teamId)}" data-aid="${esc(a.id)}">从团队移除</button>` : ""}
-            ${canSubmitTeam ? `<button class="sm" data-do="submitFromPersonal" data-wid="${esc(workspaceId)}" data-aid="${esc(a.id)}">申请上传到团队</button>` : ""}
-            ${!canDeleteTeam && teamId ? `<button class="sm" data-do="submitUpdateTeamAsset" data-tid="${esc(teamId)}" data-aid="${esc(a.id)}">申请修改此资产</button>` : ""}
-            ${canShareHub ? `<button class="sm primary" data-do="shareToHub" data-kind="${esc(a.kind)}" data-title="${esc(a.title)}" data-slug="${esc(a.slug)}" data-desc="${esc(a.description || "")}" data-tags="${esc((a.tags || []).join(" "))}" data-aid="${esc(a.id)}" data-src="${teamId ? "team" : "personal"}" data-wid="${esc(workspaceId)}" data-tid="${esc(teamId)}">分享到学校公共区</button>` : ""}
+            ${teamId ? `<button class="sm" data-do="openAssetHistory" data-tid="${esc(teamId)}" data-aid="${esc(a.id)}">历史版本</button>` : ""}
+            ${isTeamAdmin && !teamArchived && !isFile ? `<button class="sm" data-do="editTeamAsset" data-tid="${esc(teamId)}" data-aid="${esc(a.id)}">更新内容</button>` : ""}
+            ${isTeamAdmin && !teamArchived ? `<button class="sm danger" data-do="archiveTeamAsset" data-tid="${esc(teamId)}" data-aid="${esc(a.id)}" data-arch="1">归档下架</button>` : ""}
+            ${canSubmitTeam && !isFile ? `<button class="sm" data-do="submitFromPersonal" data-wid="${esc(workspaceId)}" data-aid="${esc(a.id)}">投稿给团队</button>` : ""}
+            ${!isTeamAdmin && teamId && !teamArchived && !isFile ? `<button class="sm" data-do="submitUpdateTeamAsset" data-tid="${esc(teamId)}" data-aid="${esc(a.id)}">提修订建议</button>` : ""}
+            ${!isTeamAdmin && teamId && !teamArchived ? `<button class="sm plain" data-do="submitArchiveAsset" data-tid="${esc(teamId)}" data-aid="${esc(a.id)}">建议归档</button>` : ""}
+            ${canShareHub && !isFile ? `<button class="sm primary" data-do="shareToHub" data-kind="${esc(a.kind)}" data-title="${esc(a.title)}" data-desc="${esc(a.description || "")}" data-tags="${esc((a.tags || []).join(" "))}" data-aid="${esc(a.id)}" data-src="${teamId ? "team" : "personal"}" data-wid="${esc(workspaceId)}" data-tid="${esc(teamId)}">分享到学校公共区</button>` : ""}
           </div>
-        </div>`
-      )
+        </div>`;
+      })
       .join("");
   }
 
@@ -484,40 +548,50 @@
     if (state.page === "wsAssets") {
       const ws = state.workspaces.find((w) => w.id === state.wsAssetsWsId) || activeWorkspace();
       if (!ws) {
-        area.innerHTML = `${topBar}<h1>工作区资产</h1><div class="note">未找到工作区。</div>`;
+        area.innerHTML = `${topBar}<h1>工作区资料</h1><div class="note">未找到工作区。</div>`;
       } else {
         const isTeam = ws.scope === "team";
         const filtered = state.wsAssetsList.filter((a) => !state.wsAssetsKind || a.kind === state.wsAssetsKind);
-        const teams = state.me?.teams || [];
+        const teams = (state.me?.teams || []).filter((t) => !t.archived);
         area.innerHTML = `
           ${topBar}
           <div class="row wrap">
             <h1 class="grow" style="margin-bottom:4px">${esc(ws.name)}</h1>
             <span class="badge ${isTeam ? "ok" : ""}">${isTeam ? `团队工作区 · ${esc(ws.teamName)}` : "个人工作区"}</span>
+            ${ws.pinned ? '<span class="badge warn">已锁定当前版本（暂停自动同步）</span>' : ""}
+            ${ws.archived ? '<span class="badge muted">已归档</span>' : ""}
           </div>
-          <small>本地目录：<code>${esc(ws.dir)}</code>${isTeam ? ` · 已同步版本 rev ${ws.syncedRevision || 0}${ws.syncedAt ? `（${fmtTime(ws.syncedAt)}）` : ""}` : ""}</small>
+          <small>本地目录：<code>${esc(ws.dir)}</code>${isTeam ? ` · 已同步至第 ${ws.syncedRevision || 0} 次变更${ws.syncedAt ? `（${fmtTime(ws.syncedAt)}）` : ""}` : ""}</small>
           <div class="row wrap" style="margin:12px 0">
-            <button class="primary" data-do="switchWs" data-wid="${esc(ws.id)}">进入此工作区对话</button>
+            ${!ws.archived ? `<button class="primary" data-do="switchWs" data-wid="${esc(ws.id)}">进入此工作区对话</button>` : ""}
             <button data-do="openFolder" data-dir="${esc(ws.dir)}">打开本地文件夹</button>
             ${
               isTeam
-                ? `<button data-do="forceSyncWs" data-wid="${esc(ws.id)}">立即同步团队最新资产</button>
-                   <button data-do="openTeamDetail" data-tid="${esc(ws.teamId)}">管理所属团队</button>
-                   <button data-do="openSubmitTeamAsset" data-tid="${esc(ws.teamId)}">向管理员申请上传</button>`
-                : `<button class="primary" data-do="openNewPersonalAsset" data-wid="${esc(ws.id)}">＋ 新建 Skill / 工作流 / 规范 / 文档</button>
+                ? `<button data-do="forceSyncWs" data-wid="${esc(ws.id)}">立即同步团队最新资料</button>
+                   <button data-do="toggleWsPin" data-wid="${esc(ws.id)}">${ws.pinned ? "解除版本锁定" : "锁定当前版本（暂停同步）"}</button>
+                   <button data-do="openTeamDetail" data-tid="${esc(ws.teamId)}">打开所属团队</button>`
+                : `<button class="primary" data-do="openNewPersonalAsset" data-wid="${esc(ws.id)}">＋ 新建方法 / 流程 / 规范 / 文档</button>
                    <button data-do="openHub">从学校公共区下载</button>`
             }
-            ${state.workspaces.length > 1 ? `<button class="plain danger" data-do="removeWs" data-wid="${esc(ws.id)}">移出列表</button>` : ""}
+            <button class="plain" data-do="archiveWs" data-wid="${esc(ws.id)}" data-arch="${ws.archived ? "0" : "1"}">${ws.archived ? "恢复此工作区" : "归档工作区（保留本地文件）"}</button>
           </div>
-          <div class="note">
-            ${
-              isTeam
-                ? "团队资产会自动同步到本目录的 <code>.agents/skills/</code>、<code>.cocollab/</code> 与 <code>AGENTS.md</code> 受管区块中，模型开箱生效，绝不覆盖你自己的本地业务文件。"
-                : "你在此处创建或从学校公共区下载的资产会自动写入本工作区的 <code>.agents/skills/</code>、<code>.cocollab/</code> 与 <code>AGENTS.md</code>，对话时自动生效。"
-            }
-          </div>
+          ${
+            isTeam && state.wsAssetsBackups.length
+              ? `<div class="card">
+                  <div class="row wrap"><strong style="font-size:13.5px">本机防误伤备份（最多自动保留最近 5 次，不占空间）</strong></div>
+                  <small>若团队刚推送的更新影响了你手头的进度，可一键恢复本机之前的受管资料并自动锁定版本，绝不改动你的论文和代码。</small>
+                  <div class="row wrap" style="margin-top:8px">
+                    ${state.wsAssetsBackups
+                      .map(
+                        (bk) => `<button class="sm" data-do="restoreWsBackup" data-wid="${esc(ws.id)}" data-bname="${esc(bk.name)}">恢复至第 ${bk.revision} 次变更前（${fmtTime(bk.savedAt)} · ${bk.assetCount} 份）</button>`
+                      )
+                      .join("")}
+                  </div>
+                </div>`
+              : ""
+          }
           <div class="chip-bar">
-            ${["", "skill", "workflow", "rule", "doc"]
+            ${["", "skill", "workflow", "rule", "doc", "file"]
               .map(
                 (k) =>
                   `<button class="chip ${state.wsAssetsKind === k ? "active" : ""}" data-do="wsKind" data-kind="${k}">${k ? KIND_LABELS[k] : "全部"} (${k ? state.wsAssetsList.filter((a) => a.kind === k).length : state.wsAssetsList.length})</button>`
@@ -528,11 +602,56 @@
             editable: !isTeam,
             canShareHub: !isTeam,
             canSubmitTeam: !isTeam && teams.length > 0,
-            canDeleteTeam: false,
+            isTeamAdmin: false,
             workspaceId: ws.id,
           })}
         `;
       }
+    } else if (state.page === "assetHistory" && state.assetHistoryData) {
+      const { teamId, asset, versions, compareVersion } = state.assetHistoryData;
+      const isTeamAdmin = Boolean(state.teamDetail?.isAdmin);
+      const isTeamArchived = Boolean(state.teamDetail?.archived);
+      const cmp = compareVersion ? versions.find((v) => v.version === compareVersion) : null;
+      area.innerHTML = `
+        ${topBar}
+        <div class="row wrap" style="margin-top:6px">
+          <button class="plain" data-do="openTeamDetail" data-tid="${esc(teamId)}">← 返回团队资料库</button>
+          <span class="${KIND_BADGE[asset.kind] || "badge"}">${KIND_LABELS[asset.kind] || asset.kind}</span>
+        </div>
+        <h1>历史版本 · ${esc(asset.title)}</h1>
+        <small>当前为第 ${asset.version || 1} 版。每次修改和恢复都会保留完整记录，永远不会覆盖丢失旧版。</small>
+        ${
+          cmp && asset.kind !== "file"
+            ? `<div class="card">
+                <div class="row wrap"><strong>修改对比：第 ${cmp.version} 版 → 当前第 ${asset.version} 版</strong><button class="sm" data-do="clearHistCompare">关闭对比</button></div>
+                ${renderDiffHtml(cmp.content, asset.content)}
+              </div>`
+            : ""
+        }
+        ${versions
+          .map(
+            (v) => `<div class="card white">
+              <div class="row wrap">
+                <strong>第 ${v.version} 版</strong>
+                ${v.version === asset.version ? '<span class="badge ok">当前启用</span>' : ""}
+                ${v.action === "revert" ? `<span class="badge warn">恢复自第 ${v.revertedFrom || "?"} 版</span>` : ""}
+                <span class="grow"></span>
+                <small style="margin:0">${esc(v.authorName)} · ${fmtTime(v.createdAt)}</small>
+              </div>
+              ${v.changeNote ? `<p style="font-size:13px;margin:6px 0">变更说明：${esc(v.changeNote)}</p>` : ""}
+              ${
+                v.kind === "file" && v.fileMeta
+                  ? `<small>附件：${esc(v.fileMeta.fileName)}（${fmtSize(v.fileMeta.sizeBytes)}）</small>`
+                  : `<details><summary style="cursor:pointer;color:#3d6094;font-size:12.5px">查看此版正文</summary><div class="code-box">${esc(v.content)}</div></details>`
+              }
+              <div class="row wrap" style="margin-top:8px">
+                ${v.version !== asset.version && asset.kind !== "file" ? `<button class="sm" data-do="compareHistVer" data-ver="${v.version}">与当前版对比</button>` : ""}
+                ${isTeamAdmin && !isTeamArchived && v.version !== asset.version ? `<button class="primary sm" data-do="revertAssetVer" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-ver="${v.version}">恢复为此版本</button>` : ""}
+              </div>
+            </div>`
+          )
+          .join("")}
+      `;
     } else if (state.page === "teamDetail") {
       const t = state.teamDetail;
       if (!t) {
@@ -540,14 +659,15 @@
       } else {
         const pendingSubs = (t.submissions || []).filter((s) => s.status === "pending");
         const pendingJoins = t.joinRequests || [];
-        const myTeamWs = state.workspaces.filter((w) => w.scope === "team" && w.teamId === t.id);
+        const myTeamWs = state.workspaces.filter((w) => w.scope === "team" && w.teamId === t.id && !w.archived);
         let tabBody = "";
+
         if (state.teamTab === "assets") {
           const list = (t.assets || []).filter((a) => !state.teamAssetKind || a.kind === state.teamAssetKind);
           tabBody = `
             <div class="row wrap" style="margin-bottom:8px">
               <div class="chip-bar grow" style="margin:0">
-                ${["", "skill", "workflow", "rule", "doc"]
+                ${["", "skill", "workflow", "rule", "doc", "file"]
                   .map(
                     (k) =>
                       `<button class="chip ${state.teamAssetKind === k ? "active" : ""}" data-do="teamAssetKind" data-kind="${k}">${k ? KIND_LABELS[k] : "全部"} (${k ? (t.assets || []).filter((a) => a.kind === k).length : (t.assets || []).length})</button>`
@@ -555,40 +675,50 @@
                   .join("")}
               </div>
               ${
-                t.isAdmin
-                  ? `<button class="primary" data-do="openNewTeamAsset" data-tid="${esc(t.id)}">＋ 直接发布团队资产</button>`
-                  : `<button class="primary" data-do="openSubmitTeamAsset" data-tid="${esc(t.id)}">＋ 向管理员申请上传</button>`
+                !t.archived
+                  ? t.isAdmin
+                    ? `<button class="primary" data-do="openNewTeamAsset" data-tid="${esc(t.id)}">＋ 发布文本资料</button>
+                       <button data-do="uploadTeamFile" data-tid="${esc(t.id)}" data-sub="0">＋ 上传专业文件</button>`
+                    : `<button class="primary" data-do="openSubmitTeamAsset" data-tid="${esc(t.id)}">＋ 投稿文本资料</button>
+                       <button data-do="uploadTeamFile" data-tid="${esc(t.id)}" data-sub="1">＋ 投稿专业文件</button>`
+                  : ""
               }
             </div>
+            ${
+              !t.storage?.configured
+                ? `<div class="note">纯文本方法/规范/文档开箱即用。如需同步 PDF、表格、PPT、图纸等各专业大文件，可由管理员在「成员与设置 → 团队自有存储」中接入免费对象存储（Cloudflare R2 / Backblaze B2 / COS / OSS / MinIO）。</div>`
+                : ""
+            }
             ${renderAssetCards(list, {
               editable: false,
               canShareHub: t.isAdmin,
               canSubmitTeam: false,
-              canDeleteTeam: t.isAdmin,
+              isTeamAdmin: t.isAdmin,
               teamId: t.id,
+              teamArchived: t.archived,
             })}
           `;
         } else if (state.teamTab === "workspaces") {
           tabBody = `
             <div class="row wrap" style="margin-bottom:10px">
-              <p class="grow" style="margin:0">在该团队下创建的本地工作区会自动同步全队最新的 Skills、工作流、规范与文档。</p>
-              <button class="primary" data-do="openCreateTeamWs" data-tid="${esc(t.id)}" data-tname="${esc(t.name)}">＋ 新建团队工作区</button>
+              <p class="grow" style="margin:0">在该团队下创建的本地工作区会自动同步全组最新的方法、流程、规范与文档；支持一键锁定版本防误更新。</p>
+              ${!t.archived ? `<button class="primary" data-do="openCreateTeamWs" data-tid="${esc(t.id)}" data-tname="${esc(t.name)}">＋ 新建团队工作区</button>` : ""}
             </div>
             ${
               myTeamWs.length === 0
-                ? '<div class="note">你还没有在这个团队下创建本地工作区，点击右上角即可新建并自动同步。</div>'
+                ? '<div class="note">你还没有在这个团队下创建本地工作区。</div>'
                 : myTeamWs
                     .map(
                       (w) => `<div class="card white">
                         <div class="row wrap">
                           <strong class="grow">${esc(w.name)}</strong>
-                          <span class="badge ${(w.syncedRevision || 0) >= (t.revision || 1) ? "ok" : "warn"}">${(w.syncedRevision || 0) >= (t.revision || 1) ? `已同步 rev ${w.syncedRevision}` : `待同步（本地 rev ${w.syncedRevision || 0} → 最新 rev ${t.revision}）`}</span>
+                          ${w.pinned ? '<span class="badge muted">已锁定版本</span>' : (w.syncedRevision || 0) >= (t.revision || 1) ? '<span class="badge ok">已同步最新</span>' : '<span class="badge warn">团队有新更新</span>'}
                         </div>
                         <small>本地目录：<code>${esc(w.dir)}</code></small>
                         <div class="row wrap" style="margin-top:8px">
                           <button class="primary sm" data-do="switchWs" data-wid="${esc(w.id)}">进入工作</button>
                           <button class="sm" data-do="forceSyncWs" data-wid="${esc(w.id)}">立即同步</button>
-                          <button class="sm" data-do="openWsAssets" data-wid="${esc(w.id)}">查看已同步资产</button>
+                          <button class="sm" data-do="openWsAssets" data-wid="${esc(w.id)}">资料与本地备份</button>
                           <button class="sm" data-do="openFolder" data-dir="${esc(w.dir)}">打开文件夹</button>
                         </div>
                       </div>`
@@ -600,51 +730,105 @@
           const subs = t.submissions || [];
           tabBody = `
             <div class="row wrap" style="margin-bottom:10px">
-              <p class="grow" style="margin:0">${t.isAdmin ? "审批团队成员提交的 Skill / 工作流 / 规范 / 文档，通过后将自动入库并推送给所有团队工作区。" : "查看你向团队管理员提交的上传与修改申请进度。"}</p>
-              <button class="primary" data-do="openSubmitTeamAsset" data-tid="${esc(t.id)}">＋ 申请上传资产</button>
+              <p class="grow" style="margin:0">${t.isAdmin ? "审阅成员提交的新资料投稿、修订建议或过期归档建议。修改类建议已自动标出红删绿增差异。" : "查看你向导师/管理员提交的投稿与修订建议进度；退回的建议可直接修改重提。"}</p>
+              ${!t.archived ? `<button class="primary" data-do="openSubmitTeamAsset" data-tid="${esc(t.id)}">＋ 提交新投稿</button>` : ""}
             </div>
             ${
               subs.length === 0
-                ? '<div class="note">暂无上传申请记录。</div>'
+                ? '<div class="note">暂无投稿与修订建议。</div>'
                 : subs
                     .map((s) => {
+                      const actLabel = s.action === "archive" ? "建议归档" : s.action === "update" ? "修订建议" : "新资料投稿";
                       const stBadge =
                         s.status === "approved"
-                          ? '<span class="badge ok">已通过并入库</span>'
+                          ? '<span class="badge ok">已采纳并全组同步</span>'
                           : s.status === "rejected"
-                            ? '<span class="badge err">已驳回</span>'
-                            : '<span class="badge warn">待管理员审核</span>';
+                            ? '<span class="badge err">已退回修改</span>'
+                            : '<span class="badge warn">待审阅</span>';
+                      const isMine = state.me?.user?.uid && String(s.submitterUid) === String(state.me.user.uid);
                       return `<div class="card white">
                         <div class="row wrap">
                           <span class="${KIND_BADGE[s.kind] || "badge"}">${KIND_LABELS[s.kind] || s.kind}</span>
+                          <span class="badge muted">${actLabel}</span>
                           <strong class="grow">${esc(s.title)}</strong>
                           ${stBadge}
                         </div>
                         <small>提交人：${esc(s.submitterName)} · ${fmtTime(s.createdAt)}${s.note ? ` · 说明：${esc(s.note)}` : ""}</small>
-                        ${s.reviewNote ? `<small>审核意见（${esc(s.reviewedBy || "管理员")}）：${esc(s.reviewNote)}</small>` : ""}
-                        <details>
-                          <summary style="cursor:pointer;color:#3d6094;font-size:12.5px">查看申请的完整内容</summary>
-                          <div class="code-box">${esc(s.content)}</div>
-                        </details>
+                        ${s.hasConflict ? `<div class="note err">版本提醒：此期间该资料已更新至第 ${s.currentVersion} 版（本建议基于第 ${s.baseVersion} 版），请核对下方对比后再决定是否覆盖采纳。</div>` : ""}
                         ${
-                          t.isAdmin && s.status === "pending"
-                            ? `<div class="row wrap" style="margin-top:10px">
-                                <button class="primary sm" data-do="reviewSub" data-tid="${esc(t.id)}" data-sid="${esc(s.id)}" data-dec="approve">通过并同步全队</button>
-                                <button class="danger sm" data-do="reviewSub" data-tid="${esc(t.id)}" data-sid="${esc(s.id)}" data-dec="reject">驳回</button>
-                              </div>`
+                          s.action === "archive"
+                            ? `<div class="note">该成员建议归档下架此资料（归档后不再同步到成员工作区，历史版本仍保留）。</div>`
+                            : s.kind === "file" && s.fileMeta
+                              ? `<div class="note">专业附件：${esc(s.fileMeta.fileName)}（${fmtSize(s.fileMeta.sizeBytes)}） <button class="sm" style="margin-left:8px" data-do="downloadTeamFile" data-tid="${esc(t.id)}" data-key="${esc(s.fileMeta.objectKey)}" data-fname="${esc(s.fileMeta.fileName)}">预览下载</button></div>`
+                              : s.action === "update" && s.currentContent
+                                ? `<div><small><strong>修改对比（红删 / 绿增）：</strong></small>${renderDiffHtml(s.currentContent, s.content)}</div>`
+                                : `<details open><summary style="cursor:pointer;color:#3d6094;font-size:12.5px">查看投稿正文</summary><div class="code-box">${esc(s.content)}</div></details>`
+                        }
+                        ${
+                          s.comments?.length
+                            ? `<div class="cmt-list">${s.comments.map((c) => `<div class="cmt-item"><strong>${esc(c.authorName)}${c.isAdmin ? "（管理）" : ""}：</strong>${esc(c.text)} <span style="color:#8aa0bd;font-size:11px">${fmtTime(c.createdAt)}</span></div>`).join("")}</div>`
                             : ""
                         }
+                        <div class="row wrap" style="margin-top:10px">
+                          ${
+                            t.isAdmin && !t.archived && s.status === "pending"
+                              ? `<button class="primary sm" data-do="reviewSub" data-tid="${esc(t.id)}" data-sid="${esc(s.id)}" data-dec="approve" data-conflict="${s.hasConflict ? "1" : "0"}">${s.hasConflict ? "确认覆盖采纳" : "采纳并全组同步"}</button>
+                                 <button class="danger sm" data-do="reviewSub" data-tid="${esc(t.id)}" data-sid="${esc(s.id)}" data-dec="reject">退回并写评语</button>`
+                              : ""
+                          }
+                          ${!t.archived && isMine && s.status !== "approved" && s.action !== "archive" && s.kind !== "file" ? `<button class="sm" data-do="editResubmit" data-tid="${esc(t.id)}" data-sid="${esc(s.id)}">修改后重新提交</button>` : ""}
+                          ${!t.archived ? `<button class="sm plain" data-do="commentSub" data-tid="${esc(t.id)}" data-sid="${esc(s.id)}">添加留言</button>` : ""}
+                        </div>
                       </div>`;
                     })
                     .join("")
             }
           `;
+        } else if (state.teamTab === "history") {
+          const tl = t.timeline || [];
+          const archivedAssets = t.archivedAssets || [];
+          tabBody = `
+            <h3>团队变更记录与整组回档</h3>
+            <small>记录每一次资料更新、采纳、归档与恢复；如批量调整出错，管理员可将整组资料无损恢复到任意历史时间点。</small>
+            ${
+              tl.length === 0
+                ? '<div class="note">暂无变更记录。</div>'
+                : tl
+                    .map(
+                      (e) => `<div class="tl-item">
+                        <div class="grow">
+                          <div class="row wrap"><strong>#${e.revision} · ${esc(e.summary)}</strong></div>
+                          <small>${esc(e.actorName)} · ${fmtTime(e.createdAt)} · 当时生效资料 ${e.assetCount} 份</small>
+                        </div>
+                        ${t.isAdmin && !t.archived && e.revision !== t.revision ? `<button class="sm" data-do="rollbackTeam" data-tid="${esc(t.id)}" data-rev="${e.revision}">整组恢复至此</button>` : e.revision === t.revision ? '<span class="badge ok">当前状态</span>' : ""}
+                      </div>`
+                    )
+                    .join("")
+            }
+            <h3 style="margin-top:22px">已归档资料（${archivedAssets.length}）</h3>
+            <small>已归档资料不会同步到成员工作区，但历史版本完整保留，随时可重新启用。</small>
+            ${
+              archivedAssets.length === 0
+                ? '<small>暂无已归档资料。</small>'
+                : archivedAssets
+                    .map(
+                      (a) => `<div class="card white row wrap">
+                        <span class="${KIND_BADGE[a.kind] || "badge"}">${KIND_LABELS[a.kind] || a.kind}</span>
+                        <div class="grow"><strong>${esc(a.title)}</strong><small>第 ${a.version || 1} 版 · ${fmtTime(a.archivedAt || a.updatedAt)}</small></div>
+                        <button class="sm" data-do="openAssetHistory" data-tid="${esc(t.id)}" data-aid="${esc(a.id)}">历史版本</button>
+                        ${t.isAdmin && !t.archived ? `<button class="primary sm" data-do="archiveTeamAsset" data-tid="${esc(t.id)}" data-aid="${esc(a.id)}" data-arch="0">恢复启用</button>` : ""}
+                      </div>`
+                    )
+                    .join("")
+            }
+          `;
         } else if (state.teamTab === "members") {
+          const st = t.storage || { configured: false };
           tabBody = `
             ${
-              t.isAdmin
+              t.isAdmin && !t.archived
                 ? `<div class="card">
-                    <h3 style="margin-top:0">团队邀请码（成员输入即可直接加入）</h3>
+                    <h3 style="margin-top:0">团队 8 位邀请码（成员输入即可直接加入）</h3>
                     <div class="invite-box">
                       <span class="invite-code grow">${esc(t.inviteCode || "")}</span>
                       <button class="sm primary" data-do="copyInvite" data-code="${esc(t.inviteCode || "")}">复制邀请码</button>
@@ -658,10 +842,7 @@
                       : pendingJoins
                           .map(
                             (r) => `<div class="card white row wrap">
-                              <div class="grow">
-                                <strong>${esc(r.displayName)}</strong>
-                                <small>${fmtTime(r.createdAt)}${r.message ? ` · 留言：${esc(r.message)}` : ""}</small>
-                              </div>
+                              <div class="grow"><strong>${esc(r.displayName)}</strong><small>${fmtTime(r.createdAt)}${r.message ? ` · 留言：${esc(r.message)}` : ""}</small></div>
                               <button class="primary sm" data-do="reviewJoin" data-tid="${esc(t.id)}" data-rid="${esc(r.id)}" data-dec="approve">同意加入</button>
                               <button class="danger sm" data-do="reviewJoin" data-tid="${esc(t.id)}" data-rid="${esc(r.id)}" data-dec="reject">拒绝</button>
                             </div>`
@@ -674,21 +855,72 @@
             ${(t.members || [])
               .map(
                 (m) => `<div class="card white row wrap">
-                  <div class="grow">
-                    <strong>${esc(m.displayName)}</strong>
-                    <small>加入于 ${fmtTime(m.joinedAt)}</small>
-                  </div>
-                  <span class="badge ${m.role === "owner" ? "ok" : m.role === "admin" ? "" : "muted"}">${m.role === "owner" ? "创建者" : m.role === "admin" ? "管理员" : "成员"}</span>
+                  <div class="grow"><strong>${esc(m.displayName)}</strong><small>加入于 ${fmtTime(m.joinedAt)}</small></div>
+                  <span class="badge ${m.role === "owner" ? "ok" : m.role === "admin" ? "" : "muted"}">${ROLE_LABELS[m.role] || "成员"}</span>
                   ${
-                    t.role === "owner" && m.role !== "owner"
-                      ? `<button class="sm" data-do="setRole" data-tid="${esc(t.id)}" data-uid="${esc(m.uid)}" data-role="${m.role === "admin" ? "member" : "admin"}">${m.role === "admin" ? "撤销管理员" : "设为管理员"}</button>
+                    t.role === "owner" && !t.archived && m.role !== "owner"
+                      ? `<button class="sm" data-do="setRole" data-tid="${esc(t.id)}" data-uid="${esc(m.uid)}" data-role="${m.role === "admin" ? "member" : "admin"}">${m.role === "admin" ? "撤回管理员" : "设为管理员"}</button>
                          <button class="sm danger" data-do="setRole" data-tid="${esc(t.id)}" data-uid="${esc(m.uid)}" data-role="remove">移出</button>`
                       : ""
                   }
                 </div>`
               )
               .join("")}
-            ${t.role !== "owner" ? `<button class="danger sm" style="margin-top:12px" data-do="leaveTeam" data-tid="${esc(t.id)}">退出此团队</button>` : ""}
+
+            ${
+              t.isAdmin
+                ? `<div class="card" style="margin-top:18px">
+                    <div class="row wrap">
+                      <h3 style="margin:0" class="grow">团队自有文件存储（BYOS · 各专业大文件直传）</h3>
+                      <span class="badge ${st.configured ? "ok" : "muted"}">${st.configured ? `已接入 (${st.provider.toUpperCase()})` : "未接入"}</span>
+                    </div>
+                    <small>由团队自行申请并接入 S3 兼容对象存储（如免费的 Cloudflare R2 / Backblaze B2 / Supabase，或腾讯云 COS / 阿里云 OSS / 实验室 MinIO）。文件直接存放在你们自己的存储桶，密钥经服务端加密保存，绝不暴露给普通成员。</small>
+                    ${
+                      !t.archived
+                        ? `<div class="grid2" style="margin-top:8px">
+                            <label class="field" style="margin:0">服务商预设
+                              <select id="stProvider">
+                                ${[
+                                  ["r2", "Cloudflare R2（10GB 免费·0流量费）"],
+                                  ["b2", "Backblaze B2（10GB 免费·免绑卡）"],
+                                  ["cos", "腾讯云 COS（国内极速）"],
+                                  ["oss", "阿里云 OSS（国内极速）"],
+                                  ["supabase", "Supabase Storage（1GB 免费）"],
+                                  ["minio", "实验室自建 MinIO / 自定义 S3"],
+                                ]
+                                  .map(([v, l]) => `<option value="${v}" ${st.provider === v ? "selected" : ""}>${l}</option>`)
+                                  .join("")}
+                              </select>
+                            </label>
+                            <label class="field" style="margin:0">存储桶名（Bucket）<input id="stBucket" value="${esc(st.bucket || "")}" placeholder="例如：lab-docs"></label>
+                            <label class="field" style="margin:0">Endpoint（https:// 开头）<input id="stEndpoint" value="${esc(st.endpoint || "")}" placeholder="https://<account>.r2.cloudflarestorage.com"></label>
+                            <label class="field" style="margin:0">Region（默认 auto）<input id="stRegion" value="${esc(st.region || "auto")}" placeholder="auto / ap-shanghai"></label>
+                            <label class="field" style="margin:0">Access Key ID<input id="stAk" value="" placeholder="${st.configured ? `当前：${st.accessKeyMasked}（重填可更换）` : "填入 Access Key"}"></label>
+                            <label class="field" style="margin:0">Secret Access Key<input id="stSk" type="password" value="" placeholder="${st.configured ? "留空保持原密钥不变" : "填入 Secret Key（加密保存）"}"></label>
+                          </div>
+                          <label class="field">自定义公网下载域名（选填，例如 R2/B2 绑定的 https://files.xxx.top）<input id="stPublicUrl" value="${esc(st.publicBaseUrl || "")}" placeholder="留空则自动使用 5 分钟临时预签名下载链接"></label>
+                          <div class="row wrap" style="margin-top:10px">
+                            <button class="primary sm" data-do="saveTeamStorage" data-tid="${esc(t.id)}">保存存储配置</button>
+                            ${st.configured ? `<button class="danger sm" data-do="delTeamStorage" data-tid="${esc(t.id)}">解绑存储</button>` : ""}
+                          </div>`
+                        : ""
+                    }
+                  </div>`
+                : ""
+            }
+
+            <div class="card white" style="margin-top:16px">
+              <h3 style="margin-top:0">跨届传承与结题归档</h3>
+              <small>课程结课、竞赛结束或课题结题时，可先将团队结题归档（转为只读封存）；下学期或新一届组队时一键复用本组所有成熟方法、规范与文档开新组。</small>
+              <div class="row wrap" style="margin-top:10px">
+                ${t.isAdmin ? `<button class="primary sm" data-do="cloneTeam" data-tid="${esc(t.id)}" data-tname="${esc(t.name)}">复用本组资料新建下一届团队</button>` : ""}
+                ${
+                  t.role === "owner"
+                    ? `<button class="${t.archived ? "primary" : "danger"} sm" data-do="archiveTeam" data-tid="${esc(t.id)}" data-arch="${t.archived ? "0" : "1"}">${t.archived ? "解除归档（恢复协作）" : "结题归档（转为只读封存）"}</button>`
+                    : `<button class="danger sm" data-do="leaveTeam" data-tid="${esc(t.id)}">退出此团队</button>`
+                }
+              </div>
+            </div>
           `;
         }
 
@@ -696,19 +928,21 @@
           ${topBar}
           <div class="row wrap">
             <h1 class="grow" style="margin-bottom:4px">${esc(t.name)}</h1>
-            <span class="badge ${t.isAdmin ? "ok" : "muted"}">${t.role === "owner" ? "团队创建者" : t.isAdmin ? "团队管理员" : "团队成员"}</span>
-            <span class="badge">版本 rev ${t.revision || 1}</span>
+            <span class="badge ${t.isAdmin ? "ok" : "muted"}">${ROLE_LABELS[t.role] || "成员"}</span>
+            ${t.archived ? '<span class="badge warn">已结题归档（只读）</span>' : `<span class="badge">第 ${t.revision || 1} 次变更</span>`}
           </div>
-          <small>${[t.school, t.description].filter(Boolean).join(" · ") || "共用 Skills、工作流、规范与文档"}</small>
+          <small>${[t.school, t.description].filter(Boolean).join(" · ") || "共用方法（Skills）、工作流、规范与资料"}</small>
+          ${t.archived ? '<div class="banner-arch">此团队已结题归档，当前处于只读封存状态。所有历史资料与变更记录仍可查阅；负责人可在「成员与设置」中解除归档或一键复用资料新建下一届团队。</div>' : ""}
           <div class="row wrap" style="margin-top:10px">
-            <button class="primary" data-do="openCreateTeamWs" data-tid="${esc(t.id)}" data-tname="${esc(t.name)}">＋ 在此团队下新建工作区</button>
+            ${!t.archived ? `<button class="primary" data-do="openCreateTeamWs" data-tid="${esc(t.id)}" data-tname="${esc(t.name)}">＋ 在此团队下新建工作区</button>` : ""}
             <button data-do="refreshTeam" data-tid="${esc(t.id)}">刷新团队</button>
           </div>
           <div class="tabs">
-            <button class="${state.teamTab === "assets" ? "active" : ""}" data-do="teamTab" data-tab="assets">团队资产库 (${(t.assets || []).length})</button>
+            <button class="${state.teamTab === "assets" ? "active" : ""}" data-do="teamTab" data-tab="assets">团队资料库 (${(t.assets || []).length})</button>
             <button class="${state.teamTab === "workspaces" ? "active" : ""}" data-do="teamTab" data-tab="workspaces">团队工作区 (${myTeamWs.length})</button>
-            <button class="${state.teamTab === "submissions" ? "active" : ""}" data-do="teamTab" data-tab="submissions">上传审核 ${pendingSubs.length ? `<span class="dot-count">${pendingSubs.length}</span>` : ""}</button>
-            <button class="${state.teamTab === "members" ? "active" : ""}" data-do="teamTab" data-tab="members">成员与加入 ${pendingJoins.length ? `<span class="dot-count">${pendingJoins.length}</span>` : ""}</button>
+            <button class="${state.teamTab === "submissions" ? "active" : ""}" data-do="teamTab" data-tab="submissions">投稿与修订 ${pendingSubs.length ? `<span class="dot-count">${pendingSubs.length}</span>` : ""}</button>
+            <button class="${state.teamTab === "history" ? "active" : ""}" data-do="teamTab" data-tab="history">变更与归档 (${(t.archivedAssets || []).length})</button>
+            <button class="${state.teamTab === "members" ? "active" : ""}" data-do="teamTab" data-tab="members">成员与设置 ${pendingJoins.length ? `<span class="dot-count">${pendingJoins.length}</span>` : ""}</button>
           </div>
           ${tabBody}
         `;
@@ -717,7 +951,7 @@
       area.innerHTML = `
         ${topBar}
         <h1>创建或加入团队</h1>
-        <small>在团队里统一维护 Skills、工作流、规范与文档；成员创建团队工作区即可自动同步。</small>
+        <small>在课题组、课程小组或竞赛队中共用方法、流程、规范与专业资料；成员建工作区即自动同步。</small>
         <div class="tabs">
           <button class="${state.joinTab === "code" ? "active" : ""}" data-do="joinTab" data-tab="code">邀请码直进</button>
           <button class="${state.joinTab === "search" ? "active" : ""}" data-do="joinTab" data-tab="search">搜索团队申请加入</button>
@@ -726,41 +960,32 @@
         ${
           state.joinTab === "code"
             ? `<div class="card white">
-                <label class="field">团队 8 位邀请码<input id="inpInviteCode" maxlength="16" placeholder="例如：A7K9P2QX" style="text-transform:uppercase;font-family:Consolas,monospace"></label>
+                <label class="field">团队 8 位邀请码<input id="inpInviteCode" maxlength="16" placeholder="例如：QUT2026A" style="text-transform:uppercase;font-family:Consolas,monospace"></label>
                 <button class="primary" data-do="doJoinCode">立即加入团队</button>
               </div>`
             : state.joinTab === "search"
               ? `<div class="row">
-                  <input class="grow" id="inpDiscoverQ" type="search" value="${esc(state.discoverQ)}" placeholder="搜索团队名称、学校或简介…">
+                  <input class="grow" id="inpDiscoverQ" type="search" value="${esc(state.discoverQ)}" placeholder="搜索团队名称、课题组或学校…">
                   <button class="primary" data-do="doDiscover">搜索</button>
                 </div>
                 ${state.discoverLoading ? '<div class="note">搜索中…</div>' : ""}
                 ${
                   !state.discoverLoading && state.discoverList.length === 0
-                    ? '<div class="note">未找到可搜索加入的团队。你可以向管理员索要邀请码，或自己创建一个团队。</div>'
+                    ? '<div class="note">未找到可搜索加入的团队。可向导师/管理员索要邀请码，或自己创建一个团队。</div>'
                     : state.discoverList
                         .map(
                           (t) => `<div class="card white row wrap">
-                            <div class="grow">
-                              <strong>${esc(t.name)}</strong> ${t.school ? `<span class="badge muted">${esc(t.school)}</span>` : ""}
-                              <small>${esc(t.description || "暂无简介")} · ${t.memberCount} 人 · ${t.assetCount} 份共享资产</small>
-                            </div>
-                            ${
-                              t.joined
-                                ? `<button class="sm" data-do="openTeamDetail" data-tid="${esc(t.id)}">已加入 · 进入</button>`
-                                : t.joinPending
-                                  ? '<span class="badge warn">已申请，待审批</span>'
-                                  : `<button class="primary sm" data-do="doJoinReq" data-tid="${esc(t.id)}">申请加入</button>`
-                            }
+                            <div class="grow"><strong>${esc(t.name)}</strong> ${t.school ? `<span class="badge muted">${esc(t.school)}</span>` : ""}<small>${esc(t.description || "暂无简介")} · ${t.memberCount} 人 · ${t.assetCount} 份共享资料</small></div>
+                            ${t.joined ? `<button class="sm" data-do="openTeamDetail" data-tid="${esc(t.id)}">已加入 · 进入</button>` : t.joinPending ? '<span class="badge warn">已申请，待审批</span>' : `<button class="primary sm" data-do="doJoinReq" data-tid="${esc(t.id)}">申请加入</button>`}
                           </div>`
                         )
                         .join("")
                 }`
               : `<div class="card white">
-                  <label class="field">团队名称<input id="inpTeamName" maxlength="60" placeholder="例如：数学建模竞赛队 / 软件工程第三组"></label>
+                  <label class="field">团队名称<input id="inpTeamName" maxlength="60" placeholder="例如：智能制造课题组 / 2026国赛建模一队"></label>
                   <label class="field">所属学校（选填）<input id="inpTeamSchool" maxlength="40" value="${esc(state.me?.user?.school || "")}" placeholder="例如：青岛理工大学"></label>
-                  <label class="field">团队简介（选填）<textarea id="inpTeamDesc" rows="3" maxlength="300" placeholder="说明团队方向以及计划共用的 Skills / 规范…"></textarea></label>
-                  <label class="row" style="margin:10px 0"><input type="checkbox" id="chkDiscoverable" checked><span>允许同学通过团队名称搜索并提交加入申请（同时支持邀请码直进）</span></label>
+                  <label class="field">团队简介（选填）<textarea id="inpTeamDesc" rows="3" maxlength="300" placeholder="说明研究方向、课程或计划共用的方法与规范…"></textarea></label>
+                  <label class="row" style="margin:10px 0"><input type="checkbox" id="chkDiscoverable" checked><span>允许同学搜索团队名提交加入申请（同时支持邀请码直进）</span></label>
                   <button class="primary" data-do="doCreateTeam">创建团队</button>
                 </div>`
         }
@@ -770,8 +995,8 @@
     } else if (state.page === "hub") {
       if (state.hubDetail) {
         const a = state.hubDetail;
-        const personalWs = state.workspaces.filter((w) => w.scope === "personal");
-        const myTeams = state.me?.teams || [];
+        const personalWs = state.workspaces.filter((w) => w.scope === "personal" && !w.archived);
+        const myTeams = (state.me?.teams || []).filter((t) => !t.archived);
         const isAuthor = state.me?.user?.uid && String(a.authorUid) === String(state.me.user.uid);
         area.innerHTML = `
           ${topBar}
@@ -782,37 +1007,31 @@
             <span class="badge ok">已下载 ${a.downloadCount || 0} 次</span>
           </div>
           <h1>${esc(a.title)}</h1>
-          <small>分享者：${esc(a.authorName)}${a.sourceTeamName ? ` · 来自团队「${esc(a.sourceTeamName)}」` : ""} · 标识：<code>${esc(a.slug)}</code> · ${fmtTime(a.createdAt)}</small>
+          <small>分享者：${esc(a.authorName)}${a.sourceTeamName ? ` · 来自团队「${esc(a.sourceTeamName)}」` : ""} · ${fmtTime(a.createdAt)}</small>
           ${a.description ? `<p>${esc(a.description)}</p>` : ""}
           ${a.tags?.length ? `<div class="chip-bar">${a.tags.map((t) => `<span class="tag"># ${esc(t)}</span>`).join("")}</div>` : ""}
-
           <div class="dl-box">
             <h3 style="margin-top:0">一键下载并安装到工作区</h3>
             <div class="grid2">
               <div class="card white" style="margin:0">
                 <strong style="font-size:13.5px">下载到我的个人工作区</strong>
-                <small>自动写入该工作区的 <code>.agents/skills/</code> / <code>AGENTS.md</code> / <code>.cocollab/</code>，立即生效</small>
-                <select id="selDlPersonal" class="wide">
-                  ${personalWs.map((w) => `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join("")}
-                </select>
+                <small>自动写入该工作区目录，对话中立即生效</small>
+                <select id="selDlPersonal" class="wide">${personalWs.map((w) => `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join("")}</select>
                 <button class="primary wide" data-do="hubDlPersonal" data-hid="${esc(a.id)}" ${personalWs.length ? "" : "disabled"}>下载到该个人工作区</button>
               </div>
               <div class="card white" style="margin:0">
                 <strong style="font-size:13.5px">下载到我管理的团队</strong>
-                <small>管理员直接入库并自动同步全队工作区；普通成员将自动提交申请给团队管理员审批</small>
+                <small>管理员直接入库并自动同步全组工作区；成员将自动提交引入建议给管理员</small>
                 ${
                   myTeams.length
-                    ? `<select id="selDlTeam" class="wide">
-                        ${myTeams.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}（${t.isAdmin ? "管理员·直装" : "成员·申请引入"}）</option>`).join("")}
-                      </select>
-                      <button class="primary wide" data-do="hubDlTeam" data-hid="${esc(a.id)}">下载 / 申请引入到团队</button>`
-                    : '<small style="margin-top:10px">你还没有加入团队，可在左侧「团队」中创建或加入。</small>'
+                    ? `<select id="selDlTeam" class="wide">${myTeams.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}（${t.isAdmin ? "管理·直装" : "成员·提交建议"}）</option>`).join("")}</select>
+                       <button class="primary wide" data-do="hubDlTeam" data-hid="${esc(a.id)}">引入到选定团队</button>`
+                    : '<small style="margin-top:10px">你还没有加入活跃团队，可在左侧「团队」中创建或加入。</small>'
                 }
               </div>
             </div>
           </div>
-
-          <h3>完整 Markdown 内容</h3>
+          <h3>完整内容</h3>
           <div class="code-box" style="max-height:none">${esc(a.content)}</div>
           <div class="row wrap" style="margin-top:10px">
             ${isAuthor ? `<button class="danger sm" data-do="hubRevoke" data-hid="${esc(a.id)}">撤回我的分享</button>` : ""}
@@ -828,54 +1047,37 @@
           <div class="row wrap">
             <div class="grow">
               <h1 style="margin-bottom:4px">全校公共资源区</h1>
-              <small>浏览全校同学与团队公开分享的 Skills、工作流、规范与文档，一键下载到你的个人工作区或管理的团队。</small>
+              <small>浏览全校师生与课题组分享的方法（Skills）、工作流、规范与文档，一键下载到个人工作区或团队。</small>
             </div>
             <button data-do="refreshHub" ${state.hubLoading ? "disabled" : ""}>${state.hubLoading ? "加载中…" : "刷新"}</button>
             <button class="primary" data-do="openPublishHub">＋ 发布到公共区</button>
           </div>
-
           <div class="row" style="margin-top:10px">
-            <input class="grow" id="inpHubQ" type="search" value="${esc(state.hubQ)}" placeholder="搜索 Skill、工作流、规范、文档或标签…">
+            <input class="grow" id="inpHubQ" type="search" value="${esc(state.hubQ)}" placeholder="搜索方法、工作流、规范、文档或标签…">
             <button class="primary" data-do="hubSearch">搜索</button>
           </div>
-
           <div class="chip-bar">
             <button class="chip ${!state.hubSchool ? "active" : ""}" data-do="hubSchool" data-school="">全站</button>
-            ${allSchools
-              .map((sc) => {
-                const cnt = schools.find((x) => x.name === sc)?.count;
-                return `<button class="chip ${state.hubSchool === sc ? "active" : ""}" data-do="hubSchool" data-school="${esc(sc)}">${esc(sc)}${cnt != null ? ` (${cnt})` : ""}</button>`;
-              })
-              .join("")}
+            ${allSchools.map((sc) => { const cnt = schools.find((x) => x.name === sc)?.count; return `<button class="chip ${state.hubSchool === sc ? "active" : ""}" data-do="hubSchool" data-school="${esc(sc)}">${esc(sc)}${cnt != null ? ` (${cnt})` : ""}</button>`; }).join("")}
           </div>
-
           <div class="chip-bar">
-            ${["", "skill", "workflow", "rule", "doc"]
-              .map((k) => `<button class="chip ${state.hubKind === k ? "active" : ""}" data-do="hubKind" data-kind="${k}">${k ? KIND_LABELS[k] : "全部类型"}</button>`)
-              .join("")}
+            ${["", "skill", "workflow", "rule", "doc"].map((k) => `<button class="chip ${state.hubKind === k ? "active" : ""}" data-do="hubKind" data-kind="${k}">${k ? KIND_LABELS[k] : "全部类型"}</button>`).join("")}
             <span style="width:12px"></span>
             <button class="chip ${state.hubSort === "latest" ? "active" : ""}" data-do="hubSort" data-sort="latest">最新发布</button>
             <button class="chip ${state.hubSort === "popular" ? "active" : ""}" data-do="hubSort" data-sort="popular">最多下载</button>
           </div>
-
           ${state.hubError ? `<div class="note err">${esc(state.hubError)}</div>` : ""}
           ${
             !state.hubLoading && !state.hubError && state.hubItems.length === 0
-              ? `<div class="note">${state.hubSchool || state.hubQ || state.hubKind ? "当前筛选条件下还没有公开资源，可切换到「全站」或发布第一份！" : "全校公共资源区目前还没有内容。所有资产均由真实同学与团队自愿分享，欢迎点击右上角发布第一份 Skill / 工作流 / 规范 / 文档。"}</div>`
+              ? `<div class="note">${state.hubSchool || state.hubQ || state.hubKind ? "当前筛选条件下暂无公开资源。" : "全校公共资源区暂时还是空的，所有内容均由真实师生自愿分享。"}</div>`
               : `<div class="grid2">${state.hubItems
                   .map(
                     (it) => `<div class="card white" style="margin:0;display:flex;flex-direction:column;gap:6px">
-                      <div class="row wrap">
-                        <span class="${KIND_BADGE[it.kind] || "badge"}">${KIND_LABELS[it.kind] || it.kind}</span>
-                        <strong class="grow clip">${esc(it.title)}</strong>
-                        ${it.downloadCount ? `<span class="badge ok">↓ ${it.downloadCount}</span>` : ""}
-                      </div>
+                      <div class="row wrap"><span class="${KIND_BADGE[it.kind] || "badge"}">${KIND_LABELS[it.kind] || it.kind}</span><strong class="grow clip">${esc(it.title)}</strong>${it.downloadCount ? `<span class="badge ok">↓ ${it.downloadCount}</span>` : ""}</div>
                       <small>${[it.school, it.authorName, it.sourceTeamName ? `团队:${it.sourceTeamName}` : ""].filter(Boolean).join(" · ")}</small>
                       <p style="font-size:13px;margin:2px 0;flex:1">${esc(it.description || it.excerpt)}</p>
                       ${it.tags?.length ? `<div class="chip-bar" style="margin:0">${it.tags.map((t) => `<span class="tag"># ${esc(t)}</span>`).join("")}</div>` : ""}
-                      <div class="row" style="margin-top:6px">
-                        <button class="primary sm grow" data-do="hubOpen" data-hid="${esc(it.id)}">查看详情并下载</button>
-                      </div>
+                      <div class="row" style="margin-top:6px"><button class="primary sm grow" data-do="hubOpen" data-hid="${esc(it.id)}">查看详情并下载</button></div>
                     </div>`
                   )
                   .join("")}</div>`
@@ -889,17 +1091,17 @@
       area.innerHTML = `
         ${topBar}
         <h1>${isTeam ? `在「${esc(state.createWsTeamName)}」下新建团队工作区` : "新建个人工作区"}</h1>
-        <small>${isTeam ? "创建后会自动拉取并同步该团队的全部 Skills、工作流、规范与文档到此目录。" : "每个个人工作区对应一个独立本地文件夹，可自由安装自己的 Skills 与文档。"}</small>
+        <small>${isTeam ? "创建后会自动拉取并同步该团队的全部方法、流程、规范与文档到此目录。" : "每个个人工作区对应一个独立本地文件夹，可自由管理自己的方法与资料。"}</small>
         <div class="card white">
-          <label class="field">工作区名称<input id="inpWsName" maxlength="60" placeholder="${isTeam ? "例如：国赛建模-正式工作区" : "例如：毕业设计 / 算法练习"}"></label>
-          <label class="field">本地目录（留空则自动在 Documents/Cocollab/workspaces 下创建）
+          <label class="field">工作区名称<input id="inpWsName" maxlength="60" placeholder="${isTeam ? "例如：开题实验工作区" : "例如：毕业论文 / 课程实验"}"></label>
+          <label class="field">本地目录（留空自动创建独立目录）
             <div class="row" style="margin-top:5px">
-              <input class="grow" id="inpWsDir" style="margin-top:0" value="${esc(state.createWsCustomDir)}" placeholder="默认自动创建独立目录，或点右侧选择已有文件夹">
+              <input class="grow" id="inpWsDir" style="margin-top:0" value="${esc(state.createWsCustomDir)}" placeholder="默认自动创建，或点右侧选择电脑上已有文件夹">
               <button type="button" data-do="pickWsDir">选择文件夹…</button>
             </div>
           </label>
           <div class="row" style="margin-top:14px">
-            <button class="primary" data-do="doCreateWs">${isTeam ? "创建并自动同步团队资产" : "创建个人工作区"}</button>
+            <button class="primary" data-do="doCreateWs">${isTeam ? "创建并自动同步团队资料" : "创建个人工作区"}</button>
             <button data-do="closePage">取消</button>
           </div>
         </div>
@@ -907,72 +1109,59 @@
     } else if (state.page === "assetEditor" && state.editor) {
       const ed = state.editor;
       const a = ed.asset || {};
-      const teams = state.me?.teams || [];
+      const teams = (state.me?.teams || []).filter((t) => !t.archived);
       const heading =
         ed.mode === "personal"
-          ? a.id ? "编辑个人工作区资产" : "新建个人工作区资产"
+          ? a.id ? "编辑个人工作区资料" : "新建个人工作区资料"
           : ed.mode === "team_direct"
-            ? a.id ? `更新团队资产 · ${ed.teamName}` : `发布团队共享资产 · ${ed.teamName}`
-            : ed.mode === "team_submit"
-              ? `向团队管理员申请上传`
-              : "发布到全校公共资源区";
+            ? a.id ? `更新团队资料 · ${ed.teamName}` : `发布团队资料 · ${ed.teamName}`
+            : ed.mode === "resubmit"
+              ? "修改并重新提交建议"
+              : ed.mode === "team_submit"
+                ? a.targetAssetId ? `提交修订建议 · ${a.title}` : "向团队投稿新资料"
+                : "发布到全校公共资源区";
       area.innerHTML = `
         ${topBar}
         <h1>${esc(heading)}</h1>
         <small>${
-          ed.mode === "team_submit"
-            ? "提交后由团队管理员审核，通过后将自动入库并同步到该团队下的所有本地工作区。"
+          ed.mode === "team_submit" || ed.mode === "resubmit"
+            ? "提交后由导师或管理员审阅（自动显示红删绿增修订对比），采纳后自动同步全组工作区。"
             : ed.mode === "hub_publish"
-              ? "公开发布后，本校及全站同学均可浏览并一键下载到个人工作区或团队。请确保不含个人隐私或敏感密钥。"
-              : "支持标准 Markdown。Skill 自动写入 .agents/skills/，规范自动注入 AGENTS.md，工作流与文档写入 .cocollab/。"
+              ? "请确认内容不含学号、实验保密数据或个人隐私。"
+              : "支持纯文本、Markdown、LaTeX 或代码片段；保存后自动保留历史版本。"
         }</small>
         <div class="card white">
+          ${ed.mode === "team_submit" && !ed.teamId ? `<label class="field">目标团队<select id="edTeamId">${teams.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("")}</select></label>` : ""}
+          <label class="field">资料类型
+            <select id="edKind" ${a.id || ed.mode === "resubmit" ? "disabled" : ""}>
+              <option value="skill" ${a.kind === "skill" ? "selected" : ""}>方法 Skill（AI 可自动调用）</option>
+              <option value="workflow" ${a.kind === "workflow" ? "selected" : ""}>工作流（标准步骤流程）</option>
+              <option value="rule" ${a.kind === "rule" ? "selected" : ""}>规范（自动约束工作区对话）</option>
+              <option value="doc" ${a.kind === "doc" ? "selected" : ""}>文档（参考指南 / 文本资料）</option>
+            </select>
+          </label>
+          <label class="field">标题<input id="edTitle" maxlength="80" value="${esc(a.title || "")}" placeholder="例如：实验数据误差分析方法 / 课题组论文格式规范"></label>
+          ${ed.mode === "hub_publish" ? `<label class="field">所属学校<input id="edSchool" maxlength="40" value="${esc(ed.school || state.me?.user?.school || "")}" placeholder="例如：青岛理工大学"></label>` : ""}
+          <label class="field">一句话说明（选填）<input id="edDesc" maxlength="240" value="${esc(a.description || "")}" placeholder="简述适用场景与作用"></label>
+          <label class="field">标签（选填，空格分隔）<input id="edTags" maxlength="80" value="${esc(Array.isArray(a.tags) ? a.tags.join(" ") : a.tags || "")}" placeholder="例如：实验报告 论文 规范"></label>
+          <label class="field">正文内容<textarea id="edContent" rows="12" placeholder="编写方法指令、流程步骤、规范细则或文档正文…">${esc(a.content || "")}</textarea></label>
           ${
-            ed.mode === "team_submit" && !ed.teamId
-              ? `<label class="field">目标团队<select id="edTeamId">${teams.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("")}</select></label>`
+            ed.mode === "team_direct" || ed.mode === "team_submit" || ed.mode === "resubmit"
+              ? `<label class="field">${ed.mode === "team_direct" ? "本次变更说明（记入历史版本，选填）" : "给导师/管理员的修改说明（选填）"}<input id="edNote" maxlength="240" value="${esc(ed.note || "")}" placeholder="例如：补充了新款仪器的校准要求"></label>`
               : ""
           }
-          <div class="grid2">
-            <label class="field" style="margin:0">资产类型
-              <select id="edKind" ${a.id ? "disabled" : ""}>
-                <option value="skill" ${a.kind === "skill" ? "selected" : ""}>Skill（技能 · SKILL.md）</option>
-                <option value="workflow" ${a.kind === "workflow" ? "selected" : ""}>工作流（Workflow）</option>
-                <option value="rule" ${a.kind === "rule" ? "selected" : ""}>规范（Rule · 注入 AGENTS.md）</option>
-                <option value="doc" ${a.kind === "doc" ? "selected" : ""}>文档（Doc · 团队参考资料）</option>
-              </select>
-            </label>
-            <label class="field" style="margin:0">英文/短标识 slug（选填，用于文件名）
-              <input id="edSlug" maxlength="48" value="${esc(a.slug || "")}" placeholder="例如：latex-check">
-            </label>
-          </div>
-          <label class="field">标题<input id="edTitle" maxlength="80" value="${esc(a.title || "")}" placeholder="例如：实验报告 LaTeX 排版检查 Skill"></label>
-          ${
-            ed.mode === "hub_publish"
-              ? `<label class="field">所属学校（用于全校公共区分区）<input id="edSchool" maxlength="40" value="${esc(ed.school || state.me?.user?.school || "")}" placeholder="例如：青岛理工大学"></label>`
-              : ""
-          }
-          <label class="field">一句话说明（选填）<input id="edDesc" maxlength="240" value="${esc(a.description || "")}" placeholder="说明适用场景与核心能力"></label>
-          <label class="field">标签（选填，空格分隔，最多 5 个）<input id="edTags" maxlength="80" value="${esc(Array.isArray(a.tags) ? a.tags.join(" ") : a.tags || "")}" placeholder="例如：论文 LaTeX 检查"></label>
-          <label class="field">Markdown 正文内容<textarea id="edContent" rows="12" placeholder="编写 Skill 指令、工作流步骤、团队规范或文档正文…">${esc(a.content || "")}</textarea></label>
-          ${
-            ed.mode === "team_submit"
-              ? `<label class="field">给团队管理员的申请说明（选填）<input id="edNote" maxlength="240" placeholder="说明这份资产解决了什么问题，便于管理员审核"></label>`
-              : ""
-          }
-          ${
-            ed.mode === "hub_publish"
-              ? `<label class="row" style="margin:10px 0"><input type="checkbox" id="edPrivacy"><span>我已确认内容不含学号、密钥、隐私信息，并同意公开发布到全校公共资源区</span></label>`
-              : ""
-          }
+          ${ed.mode === "hub_publish" ? `<label class="row" style="margin:10px 0"><input type="checkbox" id="edPrivacy"><span>我已确认不含学号、保密数据与个人隐私，同意公开发布到全校公共区</span></label>` : ""}
           <div class="row wrap" style="margin-top:12px">
             <button class="primary" data-do="doSaveEditor">${
-              ed.mode === "team_submit"
-                ? "提交给管理员审核"
-                : ed.mode === "hub_publish"
-                  ? "公开发布到公共区"
-                  : ed.mode === "team_direct"
-                    ? "保存并同步给全团队"
-                    : "保存到个人工作区"
+              ed.mode === "resubmit"
+                ? "保存并重新提交审阅"
+                : ed.mode === "team_submit"
+                  ? "提交给导师/管理员审阅"
+                  : ed.mode === "hub_publish"
+                    ? "公开发布到公共区"
+                    : ed.mode === "team_direct"
+                      ? "保存新版并全组同步"
+                      : "保存到个人工作区"
             }</button>
             <button data-do="cancelEditor">取消</button>
           </div>
@@ -982,9 +1171,8 @@
       area.innerHTML = `
         ${topBar}
         <h1>个人与学校设置</h1>
-        <small>设置学校后，进入全校公共资源区和创建团队时会自动关联你的学校（仅用于组织和发现内容，可随时更改）。</small>
         <div class="card white">
-          <label class="field">显示昵称<input id="inpProfName" maxlength="40" value="${esc(state.me?.user?.displayName || "")}" placeholder="在团队与公共区展示的名称"></label>
+          <label class="field">显示昵称<input id="inpProfName" maxlength="40" value="${esc(state.me?.user?.displayName || "")}"></label>
           <label class="field">所在学校<input id="inpProfSchool" maxlength="40" value="${esc(state.me?.user?.school || "")}" placeholder="例如：青岛理工大学"></label>
           <button class="primary" data-do="doSaveProfile">保存设置</button>
         </div>
@@ -994,7 +1182,7 @@
     area.onclick = handleAction;
   }
 
-  // ---- Unified Action Dispatcher ----
+  // ---- Action Dispatcher ----
   async function handleAction(e) {
     const b = e.target.closest("[data-do]");
     if (!b) return;
@@ -1002,9 +1190,8 @@
     const act = b.dataset.do;
     try {
       switch (act) {
-        case "closePage":
-          closePage();
-          return;
+        case "closePage": closePage(); return;
+        case "toggleArchSide": state.showArchivedSidebar = !state.showArchivedSidebar; renderNav(); return;
         case "sideMode":
           state.sidebarMode = b.dataset.mode === "team" ? "team" : "personal";
           renderNav();
@@ -1025,13 +1212,8 @@
           showPage("wsAssets");
           await loadWorkspaceAssets(b.dataset.wid);
           return;
-        case "wsKind":
-          state.wsAssetsKind = b.dataset.kind || "";
-          renderPage();
-          return;
-        case "openFolder":
-          await call("openFolder", { dir: b.dataset.dir });
-          return;
+        case "wsKind": state.wsAssetsKind = b.dataset.kind || ""; renderPage(); return;
+        case "openFolder": await call("openFolder", { dir: b.dataset.dir }); return;
         case "forceSyncWs": {
           b.disabled = true;
           const res = await call("syncTeamWorkspace", { workspaceId: b.dataset.wid, force: true });
@@ -1039,42 +1221,52 @@
           if (res?.error) return notice(res.error);
           const idx = state.workspaces.findIndex((w) => w.id === b.dataset.wid);
           if (idx >= 0 && res.data?.workspace) state.workspaces[idx] = res.data.workspace;
-          notice(`同步成功：rev ${res.data.revision}（共 ${res.data.assetCount ?? ""} 份资产已写入工作区）`);
+          notice(`同步完成（共 ${res.data.assetCount ?? ""} 份资料，本地备份已自动保留）`);
           renderNav();
           if (state.page === "wsAssets") await loadWorkspaceAssets(b.dataset.wid);
           if (state.page === "teamDetail") renderPage();
           return;
         }
-        case "removeWs": {
-          if (!confirm("仅从 Cocollab 列表移出，不会删除本地磁盘上的任何文件，确认移出？")) return;
-          const res = await call("removeWorkspace", { workspaceId: b.dataset.wid });
+        case "toggleWsPin": {
+          const res = await call("toggleWorkspacePin", { workspaceId: b.dataset.wid });
+          if (res?.error) return notice(res.error);
+          state.workspaces = res.data.workspaces;
+          notice(res.data.workspace.pinned ? "已锁定当前版本，团队更新时暂不自动覆盖本工作区" : "已解除锁定，恢复自动同步团队更新");
+          renderNav();
+          renderPage();
+          updateHeroBadge();
+          return;
+        }
+        case "restoreWsBackup": {
+          if (!confirm("确认恢复本工作区到此历史备份？恢复后将自动锁定版本，绝不改动你的论文和代码。")) return;
+          const res = await call("restoreWorkspaceBackup", { workspaceId: b.dataset.wid, backupName: b.dataset.bname });
+          if (res?.error) return notice(res.error);
+          state.workspaces = res.data.workspaces;
+          notice("已恢复本地备份并自动锁定当前版本");
+          renderNav();
+          await loadWorkspaceAssets(b.dataset.wid);
+          return;
+        }
+        case "archiveWs": {
+          const arch = b.dataset.arch === "1";
+          if (arch && !confirm("归档后将收起该工作区并停止自动同步，本地磁盘上的所有文件都会原封不动保留，确认归档？")) return;
+          const res = await call("archiveWorkspace", { workspaceId: b.dataset.wid, archived: arch });
           if (res?.error) return notice(res.error);
           state.workspaces = res.data.workspaces;
           state.activeWorkspaceId = res.data.activeWorkspaceId;
+          notice(arch ? "工作区已归档（本地文件原封不动保留）" : "工作区已恢复启用");
           closePage();
-          notice("已从工作区列表移出");
           return;
         }
         case "openCreatePersonalWs":
-          state.createWsScope = "personal";
-          state.createWsTeamId = "";
-          state.createWsTeamName = "";
-          state.createWsCustomDir = "";
-          showPage("createWs");
-          return;
+          state.createWsScope = "personal"; state.createWsTeamId = ""; state.createWsTeamName = ""; state.createWsCustomDir = "";
+          showPage("createWs"); return;
         case "openCreateTeamWs":
-          state.createWsScope = "team";
-          state.createWsTeamId = b.dataset.tid;
-          state.createWsTeamName = b.dataset.tname || "团队";
-          state.createWsCustomDir = "";
-          showPage("createWs");
-          return;
+          state.createWsScope = "team"; state.createWsTeamId = b.dataset.tid; state.createWsTeamName = b.dataset.tname || "团队"; state.createWsCustomDir = "";
+          showPage("createWs"); return;
         case "pickWsDir": {
           const res = await call("pickFolder");
-          if (res?.dir) {
-            state.createWsCustomDir = res.dir;
-            renderPage();
-          }
+          if (res?.dir) { state.createWsCustomDir = res.dir; renderPage(); }
           return;
         }
         case "doCreateWs": {
@@ -1085,12 +1277,7 @@
           b.disabled = true;
           const res =
             state.createWsScope === "team"
-              ? await call("createTeamWorkspace", {
-                  teamId: state.createWsTeamId,
-                  teamName: state.createWsTeamName,
-                  name,
-                  customDir,
-                })
+              ? await call("createTeamWorkspace", { teamId: state.createWsTeamId, teamName: state.createWsTeamName, name, customDir })
               : await call("createPersonalWorkspace", { name, customDir });
           b.disabled = false;
           if (res?.error) return notice(res.error);
@@ -1100,69 +1287,158 @@
           state.sidebarMode = ws.scope === "team" ? "team" : "personal";
           closePage();
           openDshWorkspace(ws, true);
-          notice(
-            ws.scope === "team"
-              ? `团队工作区「${ws.name}」已创建并自动同步团队资产（rev ${ws.syncedRevision}）`
-              : `个人工作区「${ws.name}」已创建`
-          );
+          notice(ws.scope === "team" ? `团队工作区「${ws.name}」已创建并自动同步团队资料` : `个人工作区「${ws.name}」已创建`);
           return;
         }
         case "openTeamDetail":
           state.teamDetail = null;
-          state.teamTab = "assets";
+          if (!["assets", "workspaces", "submissions", "history", "members"].includes(state.teamTab)) state.teamTab = "assets";
           state.teamAssetKind = "";
           showPage("teamDetail");
           await loadTeamDetail(b.dataset.tid);
           return;
-        case "refreshTeam":
+        case "refreshTeam": await loadTeamDetail(b.dataset.tid); await refreshMe(); return;
+        case "teamTab": state.teamTab = b.dataset.tab; renderPage(); return;
+        case "teamAssetKind": state.teamAssetKind = b.dataset.kind || ""; renderPage(); return;
+        case "openAssetHistory": {
+          const res = await call("collabAssetHistory", { teamId: b.dataset.tid, assetId: b.dataset.aid });
+          if (res?.error) return notice(res.error);
+          state.assetHistoryData = { teamId: b.dataset.tid, asset: res.data.asset, versions: res.data.versions || [], compareVersion: 0 };
+          showPage("assetHistory");
+          return;
+        }
+        case "compareHistVer":
+          if (state.assetHistoryData) { state.assetHistoryData.compareVersion = Number(b.dataset.ver); renderPage(); }
+          return;
+        case "clearHistCompare":
+          if (state.assetHistoryData) { state.assetHistoryData.compareVersion = 0; renderPage(); }
+          return;
+        case "revertAssetVer": {
+          if (!confirm(`确认恢复到第 ${b.dataset.ver} 版？这将生成一条新的版本记录，旧版本仍会保留，全组工作区将自动同步。`)) return;
+          const res = await call("collabRevertAsset", { teamId: b.dataset.tid, assetId: b.dataset.aid, targetVersion: Number(b.dataset.ver) });
+          if (res?.error) return notice(res.error);
+          notice(`已无损恢复到第 ${b.dataset.ver} 版（生成第 ${res.data.asset.version} 版）`);
+          await loadTeamDetail(b.dataset.tid);
+          const hRes = await call("collabAssetHistory", { teamId: b.dataset.tid, assetId: b.dataset.aid });
+          if (!hRes?.error) {
+            state.assetHistoryData = { teamId: b.dataset.tid, asset: hRes.data.asset, versions: hRes.data.versions || [], compareVersion: 0 };
+            renderPage();
+          }
+          return;
+        }
+        case "rollbackTeam": {
+          if (!confirm(`确认将整组资料恢复到历史记录 #${b.dataset.rev} 时的状态？此操作会生成新的变更记录，旧历史不丢失，全组工作区将自动同步。`)) return;
+          const res = await call("collabRollbackTeam", { teamId: b.dataset.tid, targetRevision: Number(b.dataset.rev) });
+          if (res?.error) return notice(res.error);
+          notice(`已将整组资料恢复到历史记录 #${b.dataset.rev}（影响 ${res.data.changedCount} 份资料）`);
           await loadTeamDetail(b.dataset.tid);
           await refreshMe();
           return;
-        case "teamTab":
-          state.teamTab = b.dataset.tab;
-          renderPage();
-          return;
-        case "teamAssetKind":
-          state.teamAssetKind = b.dataset.kind || "";
-          renderPage();
-          return;
-        case "openTeamsJoin":
-          state.joinTab = b.dataset.jtab || "code";
-          showPage("teamsJoin");
-          if (state.joinTab === "search") await loadDiscoverTeams();
-          return;
-        case "joinTab":
-          state.joinTab = b.dataset.tab;
-          renderPage();
-          if (state.joinTab === "search") await loadDiscoverTeams();
-          return;
-        case "doDiscover": {
-          state.discoverQ = b.closest(".page").querySelector("#inpDiscoverQ")?.value.trim() || "";
-          await loadDiscoverTeams();
+        }
+        case "archiveTeamAsset": {
+          const arch = b.dataset.arch === "1";
+          if (arch && !confirm("归档后该资料将从成员工作区自动下架（避免旧规则干扰 AI），但历史版本完整保留，随时可恢复启用，确认归档？")) return;
+          const res = await call("collabArchiveAsset", { teamId: b.dataset.tid, assetId: b.dataset.aid, archived: arch });
+          if (res?.error) return notice(res.error);
+          notice(arch ? "已归档下架，成员工作区下次同步将自动清理对应受管文件" : "已恢复启用并同步全组");
+          await loadTeamDetail(b.dataset.tid);
           return;
         }
-        case "doJoinCode": {
-          const code = b.closest(".page").querySelector("#inpInviteCode")?.value.trim() || "";
-          if (!code) return notice("请输入邀请码");
-          b.disabled = true;
-          const res = await call("collabJoinByCode", { inviteCode: code });
-          b.disabled = false;
+        case "archiveTeam": {
+          const arch = b.dataset.arch === "1";
+          const msg = arch ? "结题归档后团队将转为只读封存（暂停修改与新成员加入，历史资料永久可查，随时可解档或复用开新届），确认归档？" : "确认解除归档并恢复团队协作？";
+          if (!confirm(msg)) return;
+          const res = await call("collabArchiveTeam", { teamId: b.dataset.tid, archived: arch });
+          if (res?.error) return notice(res.error);
+          notice(arch ? "团队已结题归档（转为只读封存）" : "团队已解除归档，恢复协作");
+          await refreshMe();
+          await loadTeamDetail(b.dataset.tid);
+          return;
+        }
+        case "cloneTeam": {
+          const nextName = prompt("请输入新届团队名称：", `${b.dataset.tname}（新届）`);
+          if (!nextName || !nextName.trim()) return;
+          const res = await call("collabCloneTeam", { teamId: b.dataset.tid, name: nextName.trim() });
           if (res?.error) return notice(res.error);
           await refreshMe();
-          state.sidebarMode = "team";
-          notice(`已加入团队「${res.data.team.name}」`);
+          notice(`已复用 ${res.data.copiedCount} 份核心资料创建新团队「${nextName.trim()}」，新邀请码：${res.data.team.inviteCode}`);
           state.teamTab = "assets";
           showPage("teamDetail");
           await loadTeamDetail(res.data.team.id);
+          return;
+        }
+        case "saveTeamStorage": {
+          const area = b.closest(".page");
+          const storage = {
+            provider: area.querySelector("#stProvider")?.value || "r2",
+            endpoint: area.querySelector("#stEndpoint")?.value.trim() || "",
+            bucket: area.querySelector("#stBucket")?.value.trim() || "",
+            region: area.querySelector("#stRegion")?.value.trim() || "auto",
+            accessKeyId: area.querySelector("#stAk")?.value.trim() || "",
+            secretAccessKey: area.querySelector("#stSk")?.value.trim() || "",
+            publicBaseUrl: area.querySelector("#stPublicUrl")?.value.trim() || "",
+          };
+          if (!storage.accessKeyId && state.teamDetail?.storage?.configured) {
+            return notice("修改配置时请重新填写 Access Key ID");
+          }
+          b.disabled = true;
+          const res = await call("collabSaveStorage", { teamId: b.dataset.tid, storage });
+          b.disabled = false;
+          if (res?.error) return notice(res.error);
+          notice("团队自有对象存储已保存（密钥已加密），现在可以直接上传各专业大文件");
+          await loadTeamDetail(b.dataset.tid);
+          return;
+        }
+        case "delTeamStorage": {
+          if (!confirm("确认解绑团队自有对象存储？不会删除你们桶里已上传的文件。")) return;
+          const res = await call("collabDeleteStorage", { teamId: b.dataset.tid });
+          if (res?.error) return notice(res.error);
+          notice("已解绑团队存储");
+          await loadTeamDetail(b.dataset.tid);
+          return;
+        }
+        case "uploadTeamFile": {
+          const asSubmission = b.dataset.sub === "1";
+          const res = await call("collabPickAndUploadTeamFile", { teamId: b.dataset.tid, asSubmission });
+          if (res?.cancelled) return;
+          if (res?.error) return notice(res.error);
+          notice(asSubmission ? "专业文件已直传团队存储并提交审阅" : "专业文件已直传团队存储并同步全组工作区");
+          await loadTeamDetail(b.dataset.tid);
+          return;
+        }
+        case "downloadTeamFile": {
+          const res = await call("collabPresignDownload", { teamId: b.dataset.tid, objectKey: b.dataset.key, fileName: b.dataset.fname });
+          if (res?.error) return notice(res.error);
+          window.open(res.data.downloadUrl, "_blank");
+          return;
+        }
+        case "openTeamsJoin":
+          state.joinTab = b.dataset.jtab || "code"; showPage("teamsJoin");
+          if (state.joinTab === "search") await loadDiscoverTeams();
+          return;
+        case "joinTab":
+          state.joinTab = b.dataset.tab; renderPage();
+          if (state.joinTab === "search") await loadDiscoverTeams();
+          return;
+        case "doDiscover":
+          state.discoverQ = b.closest(".page").querySelector("#inpDiscoverQ")?.value.trim() || "";
+          await loadDiscoverTeams(); return;
+        case "doJoinCode": {
+          const code = b.closest(".page").querySelector("#inpInviteCode")?.value.trim() || "";
+          if (!code) return notice("请输入邀请码");
+          const res = await call("collabJoinByCode", { inviteCode: code });
+          if (res?.error) return notice(res.error);
+          await refreshMe(); state.sidebarMode = "team";
+          notice(`已加入团队「${res.data.team.name}」`);
+          state.teamTab = "assets"; showPage("teamDetail"); await loadTeamDetail(res.data.team.id);
           return;
         }
         case "doJoinReq": {
           const msg = prompt("填写申请理由（选填）：", "") ?? "";
           const res = await call("collabJoinRequest", { teamId: b.dataset.tid, message: msg });
           if (res?.error) return notice(res.error);
-          notice("已提交加入申请，等待团队管理员审核");
-          await loadDiscoverTeams();
-          return;
+          notice("已提交加入申请，等待导师/管理员审核");
+          await loadDiscoverTeams(); return;
         }
         case "doCreateTeam": {
           const area = b.closest(".page");
@@ -1171,375 +1447,248 @@
           const description = area.querySelector("#inpTeamDesc")?.value.trim() || "";
           const discoverable = area.querySelector("#chkDiscoverable")?.checked !== false;
           if (!name) return notice("请填写团队名称");
-          b.disabled = true;
           const res = await call("collabCreateTeam", { name, school, description, discoverable });
-          b.disabled = false;
           if (res?.error) return notice(res.error);
-          await refreshMe();
-          state.sidebarMode = "team";
+          await refreshMe(); state.sidebarMode = "team";
           notice(`团队「${name}」已创建，邀请码：${res.data.team.inviteCode}`);
-          state.teamTab = "assets";
-          showPage("teamDetail");
-          await loadTeamDetail(res.data.team.id);
+          state.teamTab = "assets"; showPage("teamDetail"); await loadTeamDetail(res.data.team.id);
           return;
         }
         case "copyInvite":
-          try {
-            await navigator.clipboard.writeText(b.dataset.code);
-            notice("已复制邀请码：" + b.dataset.code);
-          } catch {
-            notice("邀请码：" + b.dataset.code);
-          }
+          try { await navigator.clipboard.writeText(b.dataset.code); notice("已复制邀请码：" + b.dataset.code); }
+          catch { notice("邀请码：" + b.dataset.code); }
           return;
         case "resetInvite": {
           if (!confirm("重置后旧邀请码立即失效，确认重置？")) return;
           const res = await call("collabResetInvite", { teamId: b.dataset.tid });
           if (res?.error) return notice(res.error);
           notice("已生成新邀请码：" + res.data.inviteCode);
-          await loadTeamDetail(b.dataset.tid);
-          return;
+          await loadTeamDetail(b.dataset.tid); return;
         }
         case "reviewJoin": {
-          const res = await call("collabReviewJoin", {
-            teamId: b.dataset.tid,
-            reqId: b.dataset.rid,
-            decision: b.dataset.dec,
-          });
+          const res = await call("collabReviewJoin", { teamId: b.dataset.tid, reqId: b.dataset.rid, decision: b.dataset.dec });
           if (res?.error) return notice(res.error);
-          notice(b.dataset.dec === "approve" ? "已同意该同学加入团队" : "已拒绝该加入申请");
-          await loadTeamDetail(b.dataset.tid);
-          await refreshMe();
-          return;
+          notice(b.dataset.dec === "approve" ? "已同意加入团队" : "已拒绝申请");
+          await loadTeamDetail(b.dataset.tid); await refreshMe(); return;
         }
         case "setRole": {
           if (b.dataset.role === "remove" && !confirm("确认将该成员移出团队？")) return;
-          const res = await call("collabSetMemberRole", {
-            teamId: b.dataset.tid,
-            targetUid: b.dataset.uid,
-            role: b.dataset.role,
-          });
+          const res = await call("collabSetMemberRole", { teamId: b.dataset.tid, targetUid: b.dataset.uid, role: b.dataset.role });
           if (res?.error) return notice(res.error);
-          notice("成员权限已更新");
-          await loadTeamDetail(b.dataset.tid);
-          return;
+          notice("成员角色已更新"); await loadTeamDetail(b.dataset.tid); return;
         }
         case "leaveTeam": {
           if (!confirm("确认退出该团队？本地已有工作区文件不会被删除。")) return;
           const res = await call("collabLeaveTeam", { teamId: b.dataset.tid });
           if (res?.error) return notice(res.error);
-          await refreshMe();
-          closePage();
-          notice("已退出团队");
-          return;
+          await refreshMe(); closePage(); notice("已退出团队"); return;
         }
         case "reviewSub": {
-          let reviewNote = "";
-          if (b.dataset.dec === "reject") {
-            reviewNote = prompt("填写驳回意见（选填）：", "") ?? "";
-          }
+          const isConflict = b.dataset.conflict === "1";
+          if (b.dataset.dec === "approve" && isConflict && !confirm("该资料在提交后已有更新版本，确认直接用本建议覆盖当前版本？")) return;
+          const reviewNote = b.dataset.dec === "reject" ? (prompt("填写退回评语（选填）：", "") ?? "") : "";
           b.disabled = true;
           const res = await call("collabReviewSubmission", {
             teamId: b.dataset.tid,
             subId: b.dataset.sid,
             decision: b.dataset.dec,
             reviewNote,
+            forceOverwrite: isConflict,
           });
           b.disabled = false;
           if (res?.error) return notice(res.error);
-          notice(
-            b.dataset.dec === "approve"
-              ? `已审核通过并入库（rev ${res.data.revision}），本机团队工作区已自动同步`
-              : "已驳回该上传申请"
-          );
-          await loadTeamDetail(b.dataset.tid);
-          await refreshMe();
-          return;
+          notice(b.dataset.dec === "approve" ? "已采纳并全组同步" : "已退回，成员可在原单修改重提");
+          await loadTeamDetail(b.dataset.tid); await refreshMe(); return;
+        }
+        case "commentSub": {
+          const text = (prompt("填写留言或评审意见：", "") || "").trim();
+          if (!text) return;
+          const res = await call("collabCommentSubmission", { teamId: b.dataset.tid, subId: b.dataset.sid, text });
+          if (res?.error) return notice(res.error);
+          await loadTeamDetail(b.dataset.tid); return;
+        }
+        case "editResubmit": {
+          const s = (state.teamDetail?.submissions || []).find((x) => x.id === b.dataset.sid);
+          if (!s) return;
+          state.editor = { mode: "resubmit", teamId: b.dataset.tid, subId: s.id, note: s.note || "", asset: s };
+          showPage("assetEditor"); return;
+        }
+        case "submitArchiveAsset": {
+          const note = prompt("请简要说明为什么建议归档这份资料：", "已过时，建议归档") ?? "";
+          if (note === null) return;
+          const res = await call("collabSubmitAsset", {
+            teamId: b.dataset.tid,
+            submission: { action: "archive", targetAssetId: b.dataset.aid, note },
+          });
+          if (res?.error) return notice(res.error);
+          notice("已提交归档建议给导师/管理员");
+          state.teamTab = "submissions"; await loadTeamDetail(b.dataset.tid); return;
         }
         case "openNewPersonalAsset":
-          state.editor = { mode: "personal", workspaceId: b.dataset.wid, asset: { kind: "skill" } };
-          showPage("assetEditor");
-          return;
+          state.editor = { mode: "personal", workspaceId: b.dataset.wid, asset: { kind: "skill" } }; showPage("assetEditor"); return;
         case "editPersonalAsset": {
           const a = state.wsAssetsList.find((x) => x.id === b.dataset.aid);
-          if (!a) return;
-          state.editor = { mode: "personal", workspaceId: b.dataset.wid, asset: a };
-          showPage("assetEditor");
+          if (a) { state.editor = { mode: "personal", workspaceId: b.dataset.wid, asset: a }; showPage("assetEditor"); }
           return;
         }
         case "delPersonalAsset": {
-          if (!confirm("确认从该个人工作区删除此资产？")) return;
+          if (!confirm("确认从该个人工作区删除此资料？")) return;
           const res = await call("deletePersonalAsset", { workspaceId: b.dataset.wid, assetId: b.dataset.aid });
           if (res?.error) return notice(res.error);
-          notice("已删除并更新工作区文件");
-          await loadWorkspaceAssets(b.dataset.wid);
-          return;
+          notice("已删除"); await loadWorkspaceAssets(b.dataset.wid); return;
         }
         case "openNewTeamAsset":
-          state.editor = {
-            mode: "team_direct",
-            teamId: b.dataset.tid,
-            teamName: state.teamDetail?.name || "团队",
-            asset: { kind: "skill" },
-          };
-          showPage("assetEditor");
-          return;
+          state.editor = { mode: "team_direct", teamId: b.dataset.tid, teamName: state.teamDetail?.name || "团队", asset: { kind: "skill" } };
+          showPage("assetEditor"); return;
         case "editTeamAsset": {
           const a = (state.teamDetail?.assets || []).find((x) => x.id === b.dataset.aid);
-          if (!a) return;
-          state.editor = {
-            mode: "team_direct",
-            teamId: b.dataset.tid,
-            teamName: state.teamDetail?.name || "团队",
-            asset: a,
-          };
-          showPage("assetEditor");
-          return;
-        }
-        case "delTeamAsset": {
-          if (!confirm("确认从团队共享库移除此资产？所有团队工作区下次同步将自动清理对应受管文件。")) return;
-          const res = await call("collabDeleteTeamAsset", { teamId: b.dataset.tid, assetId: b.dataset.aid });
-          if (res?.error) return notice(res.error);
-          notice("已从团队移除（rev " + res.data.revision + "）");
-          await loadTeamDetail(b.dataset.tid);
+          if (a) { state.editor = { mode: "team_direct", teamId: b.dataset.tid, teamName: state.teamDetail?.name || "团队", asset: a }; showPage("assetEditor"); }
           return;
         }
         case "openSubmitTeamAsset":
-          state.editor = { mode: "team_submit", teamId: b.dataset.tid || "", asset: { kind: "skill" } };
-          showPage("assetEditor");
-          return;
+          state.editor = { mode: "team_submit", teamId: b.dataset.tid || "", asset: { kind: "skill" } }; showPage("assetEditor"); return;
         case "submitUpdateTeamAsset": {
           const a = (state.teamDetail?.assets || []).find((x) => x.id === b.dataset.aid);
-          if (!a) return;
-          state.editor = { mode: "team_submit", teamId: b.dataset.tid, asset: { ...a, targetAssetId: a.id } };
-          showPage("assetEditor");
+          if (a) { state.editor = { mode: "team_submit", teamId: b.dataset.tid, asset: { ...a, targetAssetId: a.id, baseVersion: a.version || 1 } }; showPage("assetEditor"); }
           return;
         }
         case "submitFromPersonal": {
           const a = state.wsAssetsList.find((x) => x.id === b.dataset.aid);
-          if (!a) return;
-          state.editor = {
-            mode: "team_submit",
-            teamId: "",
-            asset: { kind: a.kind, slug: a.slug, title: a.title, description: a.description, content: a.content, tags: a.tags },
-          };
-          showPage("assetEditor");
+          if (a) { state.editor = { mode: "team_submit", teamId: "", asset: { kind: a.kind, title: a.title, description: a.description, content: a.content, tags: a.tags } }; showPage("assetEditor"); }
           return;
         }
         case "shareToHub": {
-          let content = "";
-          if (b.dataset.src === "team") {
-            content = (state.teamDetail?.assets || []).find((x) => x.id === b.dataset.aid)?.content || "";
-          } else {
-            content = state.wsAssetsList.find((x) => x.id === b.dataset.aid)?.content || "";
-          }
+          const content = b.dataset.src === "team"
+            ? (state.teamDetail?.assets || []).find((x) => x.id === b.dataset.aid)?.content || ""
+            : state.wsAssetsList.find((x) => x.id === b.dataset.aid)?.content || "";
           state.editor = {
             mode: "hub_publish",
             school: state.teamDetail?.school || state.me?.user?.school || "",
             sourceTeamName: b.dataset.src === "team" ? state.teamDetail?.name || "" : "",
-            asset: {
-              kind: b.dataset.kind,
-              slug: b.dataset.slug,
-              title: b.dataset.title,
-              description: b.dataset.desc,
-              tags: b.dataset.tags,
-              content,
-            },
+            asset: { kind: b.dataset.kind, title: b.dataset.title, description: b.dataset.desc, tags: b.dataset.tags, content },
           };
-          showPage("assetEditor");
-          return;
+          showPage("assetEditor"); return;
         }
         case "openPublishHub":
-          state.editor = { mode: "hub_publish", school: state.me?.user?.school || "", asset: { kind: "skill" } };
-          showPage("assetEditor");
-          return;
+          state.editor = { mode: "hub_publish", school: state.me?.user?.school || "", asset: { kind: "skill" } }; showPage("assetEditor"); return;
         case "cancelEditor":
-          if (state.editor?.mode === "personal") {
-            showPage("wsAssets");
-            await loadWorkspaceAssets(state.editor.workspaceId);
-          } else if (state.editor?.teamId) {
-            showPage("teamDetail");
-            await loadTeamDetail(state.editor.teamId);
-          } else {
-            showPage("hub");
-            await loadHub();
-          }
+          if (state.editor?.mode === "personal") { showPage("wsAssets"); await loadWorkspaceAssets(state.editor.workspaceId); }
+          else if (state.editor?.teamId) { showPage("teamDetail"); await loadTeamDetail(state.editor.teamId); }
+          else { showPage("hub"); await loadHub(); }
           return;
         case "doSaveEditor": {
           const ed = state.editor;
           const area = b.closest(".page");
           const kind = area.querySelector("#edKind")?.value || ed.asset?.kind || "skill";
-          const slug = area.querySelector("#edSlug")?.value.trim() || "";
           const title = area.querySelector("#edTitle")?.value.trim() || "";
           const description = area.querySelector("#edDesc")?.value.trim() || "";
           const tags = area.querySelector("#edTags")?.value.trim() || "";
           const content = area.querySelector("#edContent")?.value.trim() || "";
-          if (!title || !content) return notice("请填写标题和 Markdown 正文内容");
+          const note = area.querySelector("#edNote")?.value.trim() || "";
+          if (!title || !content) return notice("请填写标题和正文内容");
           b.disabled = true;
           if (ed.mode === "personal") {
-            const res = await call("savePersonalAsset", {
-              workspaceId: ed.workspaceId,
-              asset: { id: ed.asset?.id, kind, slug, title, description, tags, content },
-            });
+            const res = await call("savePersonalAsset", { workspaceId: ed.workspaceId, asset: { id: ed.asset?.id, kind, title, description, tags, content } });
             b.disabled = false;
             if (res?.error) return notice(res.error);
-            notice("已保存到个人工作区并同步生效");
-            showPage("wsAssets");
-            await loadWorkspaceAssets(ed.workspaceId);
+            notice("已保存到个人工作区并同步生效"); showPage("wsAssets"); await loadWorkspaceAssets(ed.workspaceId);
           } else if (ed.mode === "team_direct") {
             const res = await call("collabSaveTeamAsset", {
               teamId: ed.teamId,
-              asset: { targetAssetId: ed.asset?.id || "", kind, slug, title, description, tags, content },
+              asset: { targetAssetId: ed.asset?.id || "", kind, title, description, tags, content, changeNote: note },
             });
             b.disabled = false;
             if (res?.error) return notice(res.error);
-            notice(`已发布到团队（rev ${res.data.revision}），本机团队工作区已自动同步`);
-            showPage("teamDetail");
-            await loadTeamDetail(ed.teamId);
+            notice("已发布新版并自动同步全组工作区"); showPage("teamDetail"); await loadTeamDetail(ed.teamId);
+          } else if (ed.mode === "resubmit") {
+            const res = await call("collabResubmitSubmission", {
+              teamId: ed.teamId,
+              subId: ed.subId,
+              update: { title, description, tags, content, note },
+            });
+            b.disabled = false;
+            if (res?.error) return notice(res.error);
+            notice("已更新并重新提交审阅"); state.teamTab = "submissions"; showPage("teamDetail"); await loadTeamDetail(ed.teamId);
           } else if (ed.mode === "team_submit") {
             const targetTeamId = ed.teamId || area.querySelector("#edTeamId")?.value || "";
-            if (!targetTeamId) {
-              b.disabled = false;
-              return notice("请选择目标团队");
-            }
-            const note = area.querySelector("#edNote")?.value.trim() || "";
+            if (!targetTeamId) { b.disabled = false; return notice("请选择目标团队"); }
             const res = await call("collabSubmitAsset", {
               teamId: targetTeamId,
               submission: {
+                action: ed.asset?.targetAssetId ? "update" : "create",
                 targetAssetId: ed.asset?.targetAssetId || "",
-                kind,
-                slug,
-                title,
-                description,
-                tags,
-                content,
-                note,
+                baseVersion: ed.asset?.baseVersion || 0,
+                kind, title, description, tags, content, note,
               },
             });
             b.disabled = false;
             if (res?.error) return notice(res.error);
-            notice("已提交上传申请，等待团队管理员审核");
-            state.teamTab = "submissions";
-            showPage("teamDetail");
-            await loadTeamDetail(targetTeamId);
+            notice("已提交给导师/管理员审阅"); state.teamTab = "submissions"; showPage("teamDetail"); await loadTeamDetail(targetTeamId);
           } else if (ed.mode === "hub_publish") {
-            if (!area.querySelector("#edPrivacy")?.checked) {
-              b.disabled = false;
-              return notice("请先勾选隐私与公开发布确认");
-            }
+            if (!area.querySelector("#edPrivacy")?.checked) { b.disabled = false; return notice("请先勾选隐私与公开发布确认"); }
             const school = area.querySelector("#edSchool")?.value.trim() || "";
-            const res = await call("collabHubPublish", {
-              asset: { kind, slug, title, description, tags, content, school, sourceTeamName: ed.sourceTeamName || "" },
-            });
+            const res = await call("collabHubPublish", { asset: { kind, title, description, tags, content, school, sourceTeamName: ed.sourceTeamName || "" } });
             b.disabled = false;
             if (res?.error) return notice(res.error);
-            notice("已公开发布到全校公共资源区");
-            state.hubDetail = null;
-            showPage("hub");
-            await loadHub();
+            notice("已公开发布到全校公共资源区"); state.hubDetail = null; showPage("hub"); await loadHub();
           }
           return;
         }
-        // ---- School Public Hub ----
-        case "openHub":
-          state.hubDetail = null;
-          showPage("hub");
-          await loadHub();
-          return;
-        case "refreshHub":
-          await loadHub();
-          return;
-        case "hubSearch":
-          state.hubQ = b.closest(".page").querySelector("#inpHubQ")?.value.trim() || "";
-          await loadHub();
-          return;
-        case "hubSchool":
-          state.hubSchool = b.dataset.school || "";
-          await loadHub();
-          return;
-        case "hubKind":
-          state.hubKind = b.dataset.kind || "";
-          await loadHub();
-          return;
-        case "hubSort":
-          state.hubSort = b.dataset.sort || "latest";
-          await loadHub();
-          return;
-        case "hubBack":
-          state.hubDetail = null;
-          renderPage();
-          return;
+        case "openHub": state.hubDetail = null; showPage("hub"); await loadHub(); return;
+        case "refreshHub": await loadHub(); return;
+        case "hubSearch": state.hubQ = b.closest(".page").querySelector("#inpHubQ")?.value.trim() || ""; await loadHub(); return;
+        case "hubSchool": state.hubSchool = b.dataset.school || ""; await loadHub(); return;
+        case "hubKind": state.hubKind = b.dataset.kind || ""; await loadHub(); return;
+        case "hubSort": state.hubSort = b.dataset.sort || "latest"; await loadHub(); return;
+        case "hubBack": state.hubDetail = null; renderPage(); return;
         case "hubOpen": {
           const res = await call("collabHubDetail", { hubId: b.dataset.hid });
           if (res?.error) return notice(res.error);
-          state.hubDetail = res.data.asset;
-          renderPage();
-          return;
+          state.hubDetail = res.data.asset; renderPage(); return;
         }
         case "hubDlPersonal": {
           const wid = b.closest(".page").querySelector("#selDlPersonal")?.value;
           if (!wid) return notice("请选择目标个人工作区");
-          b.disabled = true;
           const res = await call("collabHubDownloadPersonal", { hubId: b.dataset.hid, workspaceId: wid });
-          b.disabled = false;
           if (res?.error) return notice(res.error);
-          notice(`已下载并安装到个人工作区「${res.data.workspace.name}」，可立即在对话中使用`);
+          notice(`已下载并安装到个人工作区「${res.data.workspace.name}」`);
           if (state.hubDetail) state.hubDetail.downloadCount = (state.hubDetail.downloadCount || 0) + 1;
-          renderPage();
-          return;
+          renderPage(); return;
         }
         case "hubDlTeam": {
           const tid = b.closest(".page").querySelector("#selDlTeam")?.value;
           if (!tid) return notice("请选择目标团队");
-          b.disabled = true;
           const res = await call("collabHubDownloadTeam", { hubId: b.dataset.hid, teamId: tid });
-          b.disabled = false;
           if (res?.error) return notice(res.error);
-          if (res.data.mode === "team_installed") {
-            notice(`已直接入库到团队（rev ${res.data.revision}），本机该团队工作区已自动同步`);
-          } else {
-            notice("已提交引入申请，待该团队管理员审核通过后全队生效");
-          }
+          notice(res.data.mode === "team_installed" ? "已入库到团队并自动同步全组工作区" : "已提交引入建议给团队管理员");
           if (state.hubDetail) state.hubDetail.downloadCount = res.data.downloadCount || (state.hubDetail.downloadCount || 0) + 1;
-          renderPage();
-          return;
+          renderPage(); return;
         }
         case "hubRevoke": {
-          if (!confirm("撤回后其他同学将无法在公共区看到此资源，确认撤回？")) return;
+          if (!confirm("确认从公共区撤回此资源？")) return;
           const res = await call("collabHubRevoke", { hubId: b.dataset.hid });
           if (res?.error) return notice(res.error);
-          notice("已从公共区撤回");
-          state.hubDetail = null;
-          await loadHub();
-          return;
+          state.hubDetail = null; await loadHub(); return;
         }
         case "hubReport": {
-          const reason = (prompt("请填写举报原因（如隐私泄露、侵权或不当内容）：", "") || "").trim();
+          const reason = (prompt("请填写举报原因：", "") || "").trim();
           if (!reason) return;
           const res = await call("collabHubReport", { hubId: b.dataset.hid, reason });
           if (res?.error) return notice(res.error);
-          notice(res.data.autoHidden ? "举报已受理，该资源已触发自动隐藏" : "已收到举报，感谢反馈");
-          if (res.data.autoHidden) {
-            state.hubDetail = null;
-            await loadHub();
-          }
+          notice(res.data.autoHidden ? "举报已受理，该资源已触发自动隐藏" : "已收到举报");
+          if (res.data.autoHidden) { state.hubDetail = null; await loadHub(); }
           return;
         }
-        case "openProfile":
-          showPage("profile");
-          return;
+        case "openProfile": showPage("profile"); return;
         case "doSaveProfile": {
           const area = b.closest(".page");
           const displayName = area.querySelector("#inpProfName")?.value.trim() || "";
           const school = area.querySelector("#inpProfSchool")?.value.trim() || "";
-          b.disabled = true;
           const res = await call("collabSaveProfile", { displayName, school });
-          b.disabled = false;
           if (res?.error) return notice(res.error);
           await refreshMe();
           if (school) state.hubSchool = school;
-          notice("个人与学校设置已保存");
-          closePage();
-          return;
+          notice("个人与学校设置已保存"); closePage(); return;
         }
       }
     } catch (err) {
@@ -1549,7 +1698,6 @@
 
   navigation.onclick = handleAction;
 
-  // ---- Mount into DSH slots ----
   async function mountControls(node) {
     const root = host(node);
     const role = node.dataset.cocollabSeat;
@@ -1566,18 +1714,10 @@
 
     function button(key, label, run, large = wide) {
       const b = document.createElement("button");
-      b.title = label;
-      b.setAttribute("aria-label", label);
+      b.title = label; b.setAttribute("aria-label", label);
       b.className = large ? "" : "compact";
       b.innerHTML = icon(key, 17) + (large ? "<span>" + esc(label) + "</span>" : "");
-      b.onclick = async (e) => {
-        if (!e.isTrusted) return;
-        try {
-          await run(b);
-        } catch {
-          notice("操作未完成，请稍后重试");
-        }
-      };
+      b.onclick = async (e) => { if (!e.isTrusted) return; try { await run(b); } catch { notice("操作未完成，请稍后重试"); } };
       nav.append(b);
       return b;
     }
@@ -1586,85 +1726,31 @@
       const r = b.getBoundingClientRect();
       menu.showPopover();
       menu.style.left = Math.max(6, Math.min(innerWidth - menu.offsetWidth - 8, r.left)) + "px";
-      menu.style.top =
-        Math.max(
-          6,
-          Math.min(innerHeight - menu.offsetHeight - 8, r.top > menu.offsetHeight + 8 ? r.top - menu.offsetHeight - 6 : r.bottom + 6)
-        ) + "px";
+      menu.style.top = Math.max(6, Math.min(innerHeight - menu.offsetHeight - 8, r.top > menu.offsetHeight + 8 ? r.top - menu.offsetHeight - 6 : r.bottom + 6)) + "px";
     }
 
     async function popup(b) {
       const p = await call("profile");
       if (!node.isConnected) return;
       if (side) {
-        menu.innerHTML =
-          "<small>" +
-          esc(p.name) +
-          " · 账户余额</small><strong>" +
-          esc(p.balance) +
-          '</strong><button data-act="btnRefresh">刷新余额</button><button data-act="btnTopup">充值与兑换</button><button data-act="profile">学校与昵称设置</button><hr><button data-act="btnLogout">' +
-          esc(p.logout) +
-          "</button>";
+        menu.innerHTML = `<small>${esc(p.name)} · 账户余额</small><strong>${esc(p.balance)}</strong><button data-act="btnRefresh">刷新余额</button><button data-act="btnTopup">充值与兑换</button><button data-act="profile">学校与昵称设置</button><hr><button data-act="btnLogout">${esc(p.logout)}</button>`;
       } else {
         await initData();
         const aw = activeWorkspace();
-        menu.innerHTML =
-          "<small>" +
-          esc(aw ? (aw.scope === "team" ? `团队 · ${aw.teamName} / ${aw.name}` : `个人 · ${aw.name}`) : "工作区") +
-          '</small><button data-act="wsAssets">管理当前工作区资产</button>' +
-          (aw?.scope === "team" ? '<button data-act="syncNow">立即同步团队最新资产</button>' : "") +
-          '<button data-act="hub">逛逛全校公共资源区</button><button data-act="teams">创建或加入团队</button><hr><small>默认生图模型</small><select aria-label="默认生图模型">' +
-          p.models.map(([v, l]) => '<option value="' + esc(v) + '" ' + (v === p.image ? "selected" : "") + ">" + esc(l) + "</option>").join("") +
-          "</select>";
-        menu.querySelector("select").onchange = (ev) => {
-          if (ev.isTrusted) call("image", { model: ev.target.value });
-        };
+        menu.innerHTML = `<small>${esc(aw ? (aw.scope === "team" ? `团队 · ${aw.teamName} / ${aw.name}` : `个人 · ${aw.name}`) : "工作区")}</small><button data-act="wsAssets">管理当前工作区资料与备份</button>${aw?.scope === "team" ? '<button data-act="syncNow">立即同步团队最新资料</button>' : ""}<button data-act="hub">逛逛全校公共资源区</button><button data-act="teams">创建或加入团队</button><hr><small>默认生图模型</small><select aria-label="默认生图模型">${p.models.map(([v, l]) => `<option value="${esc(v)}" ${v === p.image ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+        menu.querySelector("select").onchange = (ev) => { if (ev.isTrusted) call("image", { model: ev.target.value }); };
       }
       menu.onclick = async (ev) => {
         const act = ev.target.dataset.act;
         if (!act || !ev.isTrusted) return;
-        if (act === "btnRefresh") {
-          await call(act);
-          return popup(b);
-        }
+        if (act === "btnRefresh") { await call(act); return popup(b); }
         menu.hidePopover();
-        if (act === "profile") {
-          showPage("profile");
-          return;
-        }
-        if (act === "hub") {
-          state.hubDetail = null;
-          showPage("hub");
-          await loadHub();
-          return;
-        }
-        if (act === "teams") {
-          state.joinTab = "code";
-          showPage("teamsJoin");
-          return;
-        }
-        if (act === "wsAssets") {
-          const aw = activeWorkspace();
-          if (aw) {
-            state.wsAssetsKind = "";
-            state.wsAssetsWsId = aw.id;
-            showPage("wsAssets");
-            await loadWorkspaceAssets(aw.id);
-          }
-          return;
-        }
-        if (act === "syncNow") {
-          const aw = activeWorkspace();
-          if (aw?.scope === "team") {
-            const res = await call("syncTeamWorkspace", { workspaceId: aw.id, force: true });
-            if (res?.error) notice(res.error);
-            else notice(`团队工作区已同步至 rev ${res.data.revision}`);
-          }
-          return;
-        }
-        if (side) {
-          if (act !== "btnLogout" || confirm("确认退出当前账号？")) await call(act);
-        }
+        if (act === "profile") return showPage("profile");
+        if (act === "hub") { state.hubDetail = null; showPage("hub"); return loadHub(); }
+        if (act === "teams") { state.joinTab = "code"; return showPage("teamsJoin"); }
+        if (act === "wsAssets") { const aw = activeWorkspace(); if (aw) { state.wsAssetsKind = ""; state.wsAssetsWsId = aw.id; showPage("wsAssets"); return loadWorkspaceAssets(aw.id); } return; }
+        if (act === "syncNow") { const aw = activeWorkspace(); if (aw?.scope === "team") { const r = await call("syncTeamWorkspace", { workspaceId: aw.id, force: true }); notice(r?.error || "团队工作区已同步至最新"); } return; }
+        if (side) { if (act !== "btnLogout" || confirm("确认退出当前账号？")) await call(act); }
       };
       showPop(b);
     }
@@ -1672,21 +1758,11 @@
     if (role === "hero") {
       nav.style.cssText = "display:flex;gap:4px;color:#3c5d8c;font-size:12.5px";
       await initData();
-      heroBtn = button(
-        "folder",
-        "工作区资产",
-        async () => {
-          await initData();
-          const aw = activeWorkspace();
-          if (aw) {
-            state.wsAssetsKind = "";
-            state.wsAssetsWsId = aw.id;
-            showPage("wsAssets");
-            await loadWorkspaceAssets(aw.id);
-          }
-        },
-        true
-      );
+      heroBtn = button("folder", "工作区资料", async () => {
+        await initData();
+        const aw = activeWorkspace();
+        if (aw) { state.wsAssetsKind = ""; state.wsAssetsWsId = aw.id; showPage("wsAssets"); await loadWorkspaceAssets(aw.id); }
+      }, true);
       updateHeroBadge();
     } else if (side) {
       await initData();
@@ -1705,21 +1781,8 @@
         list.style.display = "none";
       } else {
         document.querySelector("[data-course-library]")?.remove();
-        if (list) {
-          list.style.gridArea = "";
-          list.style.display = "";
-        }
-        button(
-          "globe",
-          "学校公共区",
-          async () => {
-            await initData();
-            state.hubDetail = null;
-            showPage("hub");
-            await loadHub();
-          },
-          false
-        );
+        if (list) { list.style.gridArea = ""; list.style.display = ""; }
+        button("globe", "学校公共区", async () => { await initData(); state.hubDetail = null; showPage("hub"); await loadHub(); }, false);
       }
       const account = button("user", "我的账号", popup);
       const syncProfile = async () => {
@@ -1728,10 +1791,7 @@
         if (wide) account.querySelector("span").textContent = p.logout === "切换账号" ? p.name : p.logout;
       };
       await syncProfile();
-      const timer = setInterval(() => {
-        if (!account.isConnected) clearInterval(timer);
-        else syncProfile().catch(() => {});
-      }, 15000);
+      const timer = setInterval(() => { if (!account.isConnected) clearInterval(timer); else syncProfile().catch(() => {}); }, 15000);
     } else if (role === "tools") {
       button("tools", "工作区与团队设置", popup, false);
     }
@@ -1739,8 +1799,6 @@
 
   document.addEventListener("cocollab:mount", ({ target }) => {
     const role = target.dataset?.cocollabSeat;
-    if (role === "sidebar" || role === "tools" || role === "hero") {
-      mountControls(target).catch(console.error);
-    }
+    if (role === "sidebar" || role === "tools" || role === "hero") mountControls(target).catch(console.error);
   });
 })();

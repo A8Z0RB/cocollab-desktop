@@ -1,17 +1,18 @@
 /**
- * Cocollab Local Workspace & Asset Sync Engine
+ * Cocollab Local Workspace & Asset Sync Engine (v2 - Local Backups + BYOS File Sync)
  *
- * Syncs standardized Markdown assets (skill | workflow | rule | doc) into a real
- * local workspace directory using DSH's native discovery paths:
+ * Syncs standardized text assets (skill | workflow | rule | doc) AND optional
+ * BYOS team attachment files (file) into a real local workspace directory:
  *   - skill    -> .agents/skills/<slug>/SKILL.md
  *   - workflow -> .cocollab/workflows/<slug>.md + .agents/skills/workflow-<slug>/SKILL.md
  *   - rule     -> .cocollab/rules/<slug>.md (+ inlined into managed block of AGENTS.md)
  *   - doc      -> .cocollab/docs/<slug>.md (+ indexed in managed block of AGENTS.md)
+ *   - file     -> .cocollab/files/<fileName> (hash-deduped download from team's own S3 bucket + indexed in AGENTS.md)
  *
- * Safety guarantee:
- *   Tracks managed paths in .cocollab/manifest.json and only modifies/removes
- *   Cocollab-managed files and the delimited managed block in AGENTS.md.
- *   Never touches or deletes user business files outside the manifest.
+ * Anti-bloat & Safety:
+ *   - Before overwriting managed text assets, writes a lightweight JSON snapshot to
+ *     .cocollab/backups/ (rolling cap = 5 snapshots, < 1 MB total, NEVER copies binary attachments).
+ *   - Never touches or deletes user business files outside .cocollab/manifest.json.
  */
 
 const fs = require("node:fs");
@@ -20,7 +21,8 @@ const crypto = require("node:crypto");
 
 const MANAGED_START = "<!-- COCOLLAB:MANAGED:START -->";
 const MANAGED_END = "<!-- COCOLLAB:MANAGED:END -->";
-const VALID_KINDS = new Set(["skill", "workflow", "rule", "doc"]);
+const VALID_KINDS = new Set(["skill", "workflow", "rule", "doc", "file"]);
+const MAX_LOCAL_BACKUPS = 5;
 
 function sanitizeSlug(raw, fallback = "item") {
   const cleaned = String(raw || "")
@@ -30,6 +32,11 @@ function sanitizeSlug(raw, fallback = "item") {
     .replace(/^-+|-+$/g, "")
     .slice(0, 48);
   return cleaned || `${fallback}-${crypto.randomBytes(3).toString("hex")}`;
+}
+
+function sanitizeFileName(raw) {
+  const base = path.basename(String(raw || "file")).replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").trim();
+  return base.slice(0, 120) || "attachment.bin";
 }
 
 function ensureFrontmatter(name, description, body) {
@@ -54,7 +61,6 @@ function safeUnlinkWithin(workspaceDir, relPath) {
   try {
     if (fs.existsSync(full) && fs.lstatSync(full).isFile()) {
       fs.unlinkSync(full);
-      // Clean up empty parent skill dir if inside .agents/skills/
       const parent = path.dirname(full);
       if (parent.startsWith(path.join(resolvedRoot, ".agents", "skills") + path.sep)) {
         try {
@@ -70,12 +76,13 @@ function buildAgentsManagedBlock(assets, meta = {}) {
   const skills = assets.filter((a) => a.kind === "skill");
   const workflows = assets.filter((a) => a.kind === "workflow");
   const docs = assets.filter((a) => a.kind === "doc");
+  const files = assets.filter((a) => a.kind === "file");
 
   const lines = [MANAGED_START];
   if (meta.scope === "team") {
     lines.push(`# Cocollab 团队工作区：${meta.workspaceName || "未命名工作区"}`);
     lines.push(`- 所属团队：${meta.teamName || "团队"}${meta.school ? `（${meta.school}）` : ""}`);
-    lines.push(`- 同步版本：rev ${meta.revision || 1}`);
+    lines.push(`- 当前同步记录：第 ${meta.revision || 1} 次变更`);
   } else {
     lines.push(`# Cocollab 个人工作区：${meta.workspaceName || "个人工作区"}`);
   }
@@ -91,23 +98,32 @@ function buildAgentsManagedBlock(assets, meta = {}) {
   }
 
   if (workflows.length) {
-    lines.push("\n## 可用工作流（Workflows）");
-    lines.push("当用户提到以下工作流或任务场景时，请先读取对应工作流文档并按步骤执行：");
+    lines.push("\n## 标准工作流程");
+    lines.push("当用户提到以下流程或任务场景时，请先读取对应流程文档并按步骤执行：");
     for (const w of workflows) {
       lines.push(`- **${w.title}**（\`.cocollab/workflows/${w.slug}.md\`）：${w.description || "标准化执行流程"}`);
     }
   }
 
   if (docs.length) {
-    lines.push("\n## 共享文档索引（Docs）");
-    lines.push("以下参考文档已同步到本地目录，需要时直接读取对应文件，不要臆造文档内容：");
+    lines.push("\n## 共享文本资料");
+    lines.push("以下参考资料已同步到本地目录，需要时直接读取对应文件，不要臆造内容：");
     for (const d of docs) {
-      lines.push(`- **${d.title}**（\`.cocollab/docs/${d.slug}.md\`）：${d.description || "团队/工作区参考文档"}`);
+      lines.push(`- **${d.title}**（\`.cocollab/docs/${d.slug}.md\`）：${d.description || "团队参考资料"}`);
+    }
+  }
+
+  if (files.length) {
+    lines.push("\n## 共享专业文件与模板");
+    lines.push("以下模板与专业附件已从团队自有存储同步至本地目录，需要时可直接查看或基于其副本加工：");
+    for (const f of files) {
+      const fname = sanitizeFileName(f.fileMeta?.fileName || f.title);
+      lines.push(`- **${f.title}**（\`.cocollab/files/${fname}\`）：${f.description || "专业附件文件"}`);
     }
   }
 
   if (skills.length) {
-    lines.push("\n## 已安装 Skills");
+    lines.push("\n## 已启用的方法（Skills）");
     for (const s of skills) {
       lines.push(`- \`${s.slug}\`（${s.title}）：${s.description || "已同步至 .agents/skills/"}`);
     }
@@ -129,10 +145,7 @@ function updateAgentsMd(workspaceDir, managedBlock) {
   const startIdx = existing.indexOf(MANAGED_START);
   const endIdx = existing.indexOf(MANAGED_END);
   if (startIdx >= 0 && endIdx > startIdx) {
-    next =
-      existing.slice(0, startIdx) +
-      managedBlock +
-      existing.slice(endIdx + MANAGED_END.length);
+    next = existing.slice(0, startIdx) + managedBlock + existing.slice(endIdx + MANAGED_END.length);
   } else if (existing.trim()) {
     next = `${managedBlock}\n\n${existing.trim()}\n`;
   } else {
@@ -141,28 +154,106 @@ function updateAgentsMd(workspaceDir, managedBlock) {
   writeAtomic(agentsPath, next);
 }
 
-/**
- * Sync an array of standardized assets into a local workspace directory.
- */
+// ---- Rolling Lightweight Local Snapshots (JSON only, max 5, never duplicates binaries) ----
+function saveLocalBackupSnapshot(workspaceDir, prevManifest) {
+  if (!prevManifest || !Array.isArray(prevManifest.assets) || prevManifest.assets.length === 0) return;
+  const backupsDir = path.join(workspaceDir, ".cocollab", "backups");
+  fs.mkdirSync(backupsDir, { recursive: true });
+  const stamp = Date.now();
+  const rev = prevManifest.revision || 0;
+  const name = `backup-r${rev}-${stamp}.json`;
+  const payload = {
+    name,
+    revision: rev,
+    teamId: prevManifest.teamId || "",
+    teamName: prevManifest.teamName || "",
+    scope: prevManifest.scope || "team",
+    savedAt: stamp,
+    assetCount: prevManifest.assets.length,
+    assets: prevManifest.assets,
+  };
+  writeAtomic(path.join(backupsDir, name), JSON.stringify(payload));
+
+  // Enforce rolling cap = MAX_LOCAL_BACKUPS
+  try {
+    const entries = fs
+      .readdirSync(backupsDir)
+      .filter((f) => f.startsWith("backup-") && f.endsWith(".json"))
+      .map((f) => ({ f, mtime: fs.statSync(path.join(backupsDir, f)).mtimeMs }))
+      .sort((a, b) => b.mtime - a.mtime);
+    for (const old of entries.slice(MAX_LOCAL_BACKUPS)) {
+      try { fs.unlinkSync(path.join(backupsDir, old.f)); } catch {}
+    }
+  } catch {}
+}
+
+function listLocalBackups(workspaceDir) {
+  const backupsDir = path.join(workspaceDir, ".cocollab", "backups");
+  if (!fs.existsSync(backupsDir)) return [];
+  const out = [];
+  for (const f of fs.readdirSync(backupsDir)) {
+    if (!f.startsWith("backup-") || !f.endsWith(".json")) continue;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(path.join(backupsDir, f), "utf8"));
+      out.push({
+        name: f,
+        revision: parsed.revision || 0,
+        savedAt: parsed.savedAt || 0,
+        assetCount: parsed.assetCount || (parsed.assets || []).length,
+      });
+    } catch {}
+  }
+  return out.sort((a, b) => b.savedAt - a.savedAt);
+}
+
+function restoreLocalBackup(workspaceDir, backupName, meta = {}) {
+  const safeName = path.basename(String(backupName || ""));
+  const full = path.join(workspaceDir, ".cocollab", "backups", safeName);
+  if (!fs.existsSync(full)) throw new Error("本地备份不存在或已被清理");
+  const snap = JSON.parse(fs.readFileSync(full, "utf8"));
+  return syncManagedAssets(workspaceDir, snap.assets || [], {
+    ...meta,
+    scope: snap.scope || meta.scope || "team",
+    teamId: snap.teamId || meta.teamId || "",
+    teamName: snap.teamName || meta.teamName || "",
+    revision: snap.revision || 0,
+    skipBackup: true,
+  });
+}
+
 function syncManagedAssets(workspaceDir, assets = [], meta = {}) {
   fs.mkdirSync(workspaceDir, { recursive: true });
   const cocollabDir = path.join(workspaceDir, ".cocollab");
   fs.mkdirSync(cocollabDir, { recursive: true });
   const manifestPath = path.join(cocollabDir, "manifest.json");
 
+  let prevManifest = null;
   let prevFiles = [];
   try {
     if (fs.existsSync(manifestPath)) {
-      const prev = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-      if (Array.isArray(prev?.files)) prevFiles = prev.files;
+      prevManifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+      if (Array.isArray(prevManifest?.files)) prevFiles = prevManifest.files;
     }
   } catch {}
+
+  // Save rolling lightweight backup before overwriting team workspace with a different revision
+  if (
+    !meta.skipBackup &&
+    meta.scope === "team" &&
+    prevManifest &&
+    prevManifest.revision &&
+    meta.revision &&
+    prevManifest.revision !== meta.revision
+  ) {
+    saveLocalBackupSnapshot(workspaceDir, prevManifest);
+  }
 
   const normalized = [];
   const nextFiles = new Set();
 
   for (const raw of assets) {
-    if (!raw || !VALID_KINDS.has(raw.kind) || !raw.title || !raw.content) continue;
+    if (!raw || !VALID_KINDS.has(raw.kind) || !raw.title) continue;
+    if (raw.kind !== "file" && !raw.content) continue;
     const slug = sanitizeSlug(raw.slug || raw.title, raw.kind);
     const item = { ...raw, slug };
     normalized.push(item);
@@ -187,10 +278,12 @@ function syncManagedAssets(workspaceDir, assets = [], meta = {}) {
       const rel = path.join(".cocollab", "docs", `${slug}.md`);
       writeAtomic(path.join(workspaceDir, rel), `# ${item.title}\n\n${item.description ? `> ${item.description}\n\n` : ""}${item.content.trim()}\n`);
       nextFiles.add(rel);
+    } else if (item.kind === "file" && item.fileMeta?.fileName) {
+      const rel = path.join(".cocollab", "files", sanitizeFileName(item.fileMeta.fileName));
+      nextFiles.add(rel);
     }
   }
 
-  // Remove orphaned previously managed files without touching user files
   for (const oldRel of prevFiles) {
     if (!nextFiles.has(oldRel)) {
       safeUnlinkWithin(workspaceDir, oldRel);
@@ -216,11 +309,63 @@ function syncManagedAssets(workspaceDir, assets = [], meta = {}) {
       version: a.version || 1,
       authorName: a.authorName || "",
       updatedAt: a.updatedAt || Date.now(),
-      content: a.content,
+      content: a.content || "",
+      fileMeta: a.fileMeta || null,
     })),
   };
   writeAtomic(manifestPath, JSON.stringify(manifest, null, 2));
   return { count: normalized.length, files: manifest.files, syncedAt: manifest.syncedAt };
+}
+
+/**
+ * Hash-incremental binary file sync from a team's BYOS S3 bucket into .cocollab/files/.
+ */
+async function syncTeamBinaryFiles(workspaceDir, assets, getDownloadUrl, fetchImpl = fetch) {
+  const fileAssets = (assets || []).filter((a) => a.kind === "file" && a.fileMeta?.objectKey && a.fileMeta?.sha256);
+  const filesDir = path.join(workspaceDir, ".cocollab", "files");
+  const hashMapPath = path.join(workspaceDir, ".cocollab", "file-hashes.json");
+  let localHashes = {};
+  try {
+    if (fs.existsSync(hashMapPath)) localHashes = JSON.parse(fs.readFileSync(hashMapPath, "utf8")) || {};
+  } catch {}
+
+  let downloaded = 0;
+  let skipped = 0;
+  const errors = [];
+  const nextHashes = {};
+
+  if (fileAssets.length) fs.mkdirSync(filesDir, { recursive: true });
+
+  for (const asset of fileAssets) {
+    const fname = sanitizeFileName(asset.fileMeta.fileName || asset.title);
+    const dest = path.join(filesDir, fname);
+    if (fs.existsSync(dest) && localHashes[fname] === asset.fileMeta.sha256) {
+      nextHashes[fname] = asset.fileMeta.sha256;
+      skipped++;
+      continue;
+    }
+    try {
+      const url = await getDownloadUrl(asset.fileMeta.objectKey, fname);
+      if (!url) continue;
+      const resp = await fetchImpl(url, { signal: AbortSignal.timeout(45000) });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const buf = Buffer.from(await resp.arrayBuffer());
+      const actualHash = crypto.createHash("sha256").update(buf).digest("hex");
+      if (actualHash !== asset.fileMeta.sha256) {
+        throw new Error("文件校验不一致");
+      }
+      const tmp = `${dest}.tmp.${process.pid}`;
+      fs.writeFileSync(tmp, buf);
+      fs.renameSync(tmp, dest);
+      nextHashes[fname] = actualHash;
+      downloaded++;
+    } catch (err) {
+      errors.push(`${fname}: ${err.message}`);
+    }
+  }
+
+  writeAtomic(hashMapPath, JSON.stringify(nextHashes, null, 2));
+  return { downloaded, skipped, errors };
 }
 
 function readWorkspaceManifest(workspaceDir) {
@@ -251,7 +396,7 @@ function savePersonalAssets(workspaceDir, assets, meta = {}) {
 function upsertPersonalAsset(workspaceDir, assetInput, meta = {}) {
   const list = readPersonalAssets(workspaceDir);
   const kind = String(assetInput.kind || "").trim();
-  if (!VALID_KINDS.has(kind)) throw new Error("无效的资产类型");
+  if (!VALID_KINDS.has(kind)) throw new Error("无效的资料类型");
   const title = String(assetInput.title || "").trim().slice(0, 80);
   const content = String(assetInput.content || "").trim();
   if (!title || !content) throw new Error("请填写标题和正文内容");
@@ -297,6 +442,9 @@ function deletePersonalAsset(workspaceDir, assetId, meta = {}) {
 module.exports = {
   sanitizeSlug,
   syncManagedAssets,
+  syncTeamBinaryFiles,
+  listLocalBackups,
+  restoreLocalBackup,
   readWorkspaceManifest,
   readPersonalAssets,
   savePersonalAssets,
@@ -304,4 +452,5 @@ module.exports = {
   deletePersonalAsset,
   MANAGED_START,
   MANAGED_END,
+  MAX_LOCAL_BACKUPS,
 };

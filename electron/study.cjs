@@ -14,6 +14,9 @@ const path = require("node:path");
 const {
   sanitizeSlug,
   syncManagedAssets,
+  syncTeamBinaryFiles,
+  listLocalBackups,
+  restoreLocalBackup,
   readWorkspaceManifest,
   readPersonalAssets,
   upsertPersonalAsset,
@@ -132,6 +135,12 @@ function registerStudy({
 
   async function syncSingleTeamWorkspace(account, state, stateFile, ws, force = false) {
     if (!ws || ws.scope !== "team" || !ws.teamId) return { error: "不是有效的团队工作区" };
+    if (ws.pinned && !force) {
+      return { data: { workspace: ws, unchanged: true, pinned: true, revision: ws.syncedRevision || 0 } };
+    }
+    if (ws.archived && !force) {
+      return { data: { workspace: ws, unchanged: true, archived: true, revision: ws.syncedRevision || 0 } };
+    }
     const since = force ? 0 : ws.syncedRevision || 0;
     const res = await collabRequest(
       account,
@@ -140,7 +149,6 @@ function registerStudy({
     if (res.error) return res;
     const data = res.data;
     if (!data.unchanged || force || !fs.existsSync(path.join(ws.dir, ".cocollab", "manifest.json"))) {
-      // If unchanged was returned but local manifest is missing, refetch full
       let payload = data;
       if (data.unchanged) {
         const full = await collabRequest(account, `/client-api/collab/teams/${encodeURIComponent(ws.teamId)}/sync?sinceRevision=0`);
@@ -155,6 +163,16 @@ function registerStudy({
         school: payload.school || "",
         revision: payload.revision || 1,
       });
+      let fileSync = { downloaded: 0, skipped: 0, errors: [] };
+      if (payload.storageConfigured && (payload.assets || []).some((a) => a.kind === "file")) {
+        fileSync = await syncTeamBinaryFiles(ws.dir, payload.assets || [], async (objectKey, fileName) => {
+          const r = await collabRequest(account, `/client-api/collab/teams/${encodeURIComponent(ws.teamId)}/files/presign-download`, {
+            method: "POST",
+            body: { objectKey, fileName },
+          });
+          return r.data?.downloadUrl || "";
+        });
+      }
       ws.teamName = payload.teamName || ws.teamName;
       ws.syncedRevision = payload.revision || 1;
       ws.syncedAt = synced.syncedAt;
@@ -165,6 +183,7 @@ function registerStudy({
           unchanged: false,
           revision: ws.syncedRevision,
           assetCount: synced.count,
+          fileSync,
         },
       };
     }
@@ -181,7 +200,7 @@ function registerStudy({
   }
 
   async function syncAllWorkspacesOfTeam(account, state, stateFile, teamId) {
-    const targets = state.workspaces.filter((w) => w.scope === "team" && w.teamId === teamId);
+    const targets = state.workspaces.filter((w) => w.scope === "team" && w.teamId === teamId && !w.pinned && !w.archived);
     for (const w of targets) {
       await syncSingleTeamWorkspace(account, state, stateFile, w, true).catch(() => {});
     }
@@ -323,12 +342,59 @@ function registerStudy({
       return await syncSingleTeamWorkspace(account, state, stateFile, ws, Boolean(payload.force));
     }
 
+    if (action === "toggleWorkspacePin") {
+      const ws = state.workspaces.find((w) => w.id === payload.workspaceId);
+      if (!ws) return { error: "工作区不存在" };
+      ws.pinned = payload.pinned !== undefined ? Boolean(payload.pinned) : !ws.pinned;
+      writeStateFile(stateFile, state);
+      return { data: { workspace: ws, workspaces: state.workspaces } };
+    }
+
+    if (action === "archiveWorkspace") {
+      const ws = state.workspaces.find((w) => w.id === payload.workspaceId);
+      if (!ws) return { error: "工作区不存在" };
+      const nextArchived = payload.archived !== false;
+      const activeCount = state.workspaces.filter((w) => !w.archived).length;
+      if (nextArchived && activeCount <= 1) return { error: "至少保留一个活跃工作区" };
+      ws.archived = nextArchived;
+      if (nextArchived && state.activeWorkspaceId === ws.id) {
+        state.activeWorkspaceId = state.workspaces.find((w) => !w.archived)?.id || "";
+      }
+      writeStateFile(stateFile, state);
+      return { data: { workspace: ws, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } };
+    }
+
+    if (action === "listWorkspaceBackups") {
+      const ws = state.workspaces.find((w) => w.id === payload.workspaceId);
+      if (!ws) return { error: "工作区不存在" };
+      return { data: { backups: listLocalBackups(ws.dir) } };
+    }
+
+    if (action === "restoreWorkspaceBackup") {
+      const ws = state.workspaces.find((w) => w.id === payload.workspaceId);
+      if (!ws) return { error: "工作区不存在" };
+      try {
+        const res = restoreLocalBackup(ws.dir, payload.backupName, {
+          scope: ws.scope,
+          workspaceName: ws.name,
+          teamId: ws.teamId,
+          teamName: ws.teamName,
+        });
+        ws.pinned = true; // Auto-pin after local rollback so team auto-sync won't immediately overwrite it
+        ws.syncedAt = res.syncedAt;
+        writeStateFile(stateFile, state);
+        return { data: { workspace: ws, workspaces: state.workspaces, restoredCount: res.count } };
+      } catch (err) {
+        return { error: err.message || "恢复本地备份失败" };
+      }
+    }
+
     if (action === "getWorkspaceAssets") {
       const ws = state.workspaces.find((w) => w.id === payload.workspaceId);
       if (!ws) return { error: "工作区不存在" };
       if (ws.scope === "personal") {
         const assets = readPersonalAssets(ws.dir);
-        return { data: { workspace: ws, assets } };
+        return { data: { workspace: ws, assets, backups: [] } };
       }
       const manifest = readWorkspaceManifest(ws.dir);
       return {
@@ -337,6 +403,7 @@ function registerStudy({
           assets: manifest?.assets || [],
           revision: manifest?.revision || ws.syncedRevision || 0,
           syncedAt: manifest?.syncedAt || ws.syncedAt || 0,
+          backups: listLocalBackups(ws.dir),
         },
       };
     }
@@ -452,12 +519,150 @@ function registerStudy({
       const res = await collabRequest(
         account,
         `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/submissions/${encodeURIComponent(payload.subId)}/review`,
-        { method: "POST", body: { decision: payload.decision, reviewNote: payload.reviewNote || "" } }
+        {
+          method: "POST",
+          body: { decision: payload.decision, reviewNote: payload.reviewNote || "", forceOverwrite: Boolean(payload.forceOverwrite) },
+        }
       );
       if (!res.error && payload.decision === "approve") {
         await syncAllWorkspacesOfTeam(account, state, stateFile, payload.teamId);
       }
       return res;
+    }
+    if (action === "collabCommentSubmission") {
+      return await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/submissions/${encodeURIComponent(payload.subId)}/comment`,
+        { method: "POST", body: { text: payload.text } }
+      );
+    }
+    if (action === "collabResubmitSubmission") {
+      return await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/submissions/${encodeURIComponent(payload.subId)}/resubmit`,
+        { method: "POST", body: payload.update }
+      );
+    }
+    if (action === "collabAssetHistory") {
+      return await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/assets/${encodeURIComponent(payload.assetId)}/history`
+      );
+    }
+    if (action === "collabRevertAsset") {
+      const res = await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/assets/${encodeURIComponent(payload.assetId)}/revert`,
+        { method: "POST", body: { targetVersion: payload.targetVersion, note: payload.note || "" } }
+      );
+      if (!res.error) await syncAllWorkspacesOfTeam(account, state, stateFile, payload.teamId);
+      return res;
+    }
+    if (action === "collabArchiveAsset") {
+      const res = await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/assets/${encodeURIComponent(payload.assetId)}/archive`,
+        { method: "POST", body: { archived: payload.archived !== false } }
+      );
+      if (!res.error) await syncAllWorkspacesOfTeam(account, state, stateFile, payload.teamId);
+      return res;
+    }
+    if (action === "collabRollbackTeam") {
+      const res = await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/rollback`,
+        { method: "POST", body: { targetRevision: payload.targetRevision, note: payload.note || "" } }
+      );
+      if (!res.error) await syncAllWorkspacesOfTeam(account, state, stateFile, payload.teamId);
+      return res;
+    }
+    if (action === "collabArchiveTeam") {
+      return await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/archive`,
+        { method: "POST", body: { archived: payload.archived !== false } }
+      );
+    }
+    if (action === "collabCloneTeam") {
+      return await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/clone`,
+        { method: "POST", body: { name: payload.name, school: payload.school, description: payload.description } }
+      );
+    }
+    if (action === "collabSaveStorage") {
+      return await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/storage`,
+        { method: "POST", body: payload.storage }
+      );
+    }
+    if (action === "collabDeleteStorage") {
+      return await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/storage`,
+        { method: "DELETE" }
+      );
+    }
+    if (action === "collabPickAndUploadTeamFile") {
+      if (!dialog) return { error: "当前环境不支持文件选择器" };
+      const picked = await dialog.showOpenDialog(windowOf(), {
+        title: "选择要上传到团队自有存储的专业文件（≤20 MB）",
+        properties: ["openFile"],
+      });
+      if (picked.canceled || !picked.filePaths?.[0]) return { cancelled: true };
+      const filePath = picked.filePaths[0];
+      const st = fs.statSync(filePath);
+      if (!st.isFile() || st.size <= 0 || st.size > 20 * 1024 * 1024) {
+        return { error: "文件大小需在 1B 至 20 MB 之间" };
+      }
+      const buf = fs.readFileSync(filePath);
+      const sha256 = createHash("sha256").update(buf).digest("hex");
+      const fileName = path.basename(filePath);
+      const signRes = await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/files/presign-upload`,
+        { method: "POST", body: { fileName, sizeBytes: st.size, sha256 } }
+      );
+      if (signRes.error) return signRes;
+      try {
+        const upResp = await fetch(signRes.data.uploadUrl, {
+          method: "PUT",
+          body: buf,
+          signal: AbortSignal.timeout(60000),
+        });
+        if (!upResp.ok) return { error: `直传团队对象存储失败（HTTP ${upResp.status}），请检查桶权限与配置` };
+      } catch (err) {
+        return { error: `无法连接团队对象存储：${err.message}` };
+      }
+      const fileMeta = {
+        fileName: signRes.data.fileName,
+        sizeBytes: st.size,
+        mimeType: "application/octet-stream",
+        sha256,
+        objectKey: signRes.data.objectKey,
+      };
+      const title = String(payload.title || fileName).trim().slice(0, 80);
+      const description = String(payload.description || "").trim().slice(0, 240);
+      if (payload.asSubmission) {
+        return await collabRequest(account, `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/submissions`, {
+          method: "POST",
+          body: { action: "create", kind: "file", title, description, content: "", fileMeta, note: payload.note || `投稿专业文件：${fileName}` },
+        });
+      }
+      const pubRes = await collabRequest(account, `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/assets`, {
+        method: "POST",
+        body: { kind: "file", title, description, content: "", fileMeta, changeNote: payload.changeNote || `上传文件：${fileName}` },
+      });
+      if (!pubRes.error) await syncAllWorkspacesOfTeam(account, state, stateFile, payload.teamId);
+      return pubRes;
+    }
+    if (action === "collabPresignDownload") {
+      return await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/files/presign-download`,
+        { method: "POST", body: { objectKey: payload.objectKey, fileName: payload.fileName } }
+      );
     }
 
     // ---- School Public Hub ----
