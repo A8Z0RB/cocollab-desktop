@@ -1,0 +1,41 @@
+diff --git a/dist/api/openai-completions.js b/dist/api/openai-completions.js
+--- a/dist/api/openai-completions.js
++++ b/dist/api/openai-completions.js
+@@ -380,6 +380,9 @@
+                     if (choice?.delta?.tool_calls) {
+                         for (const toolCall of choice.delta.tool_calls) {
+                             const { block, state } = ensureToolCallBlock(toolCall);
++                            const signature = toolCall.extra_content?.google?.thought_signature;
++                            if (typeof signature === "string" && signature.length)
++                                block.thoughtSignature = "google:" + signature;
+                             if (!block.id && toolCall.id) {
+                                 block.id = toolCall.id;
+                                 toolCallBlocksById.set(toolCall.id, block);
+@@ -555,7 +558,7 @@
+     if (cacheControl) {
+         applyAnthropicCacheControl(messages, params.tools, cacheControl);
+     }
+-    if (options?.toolChoice) {
++    if (options?.toolChoice && params.tools?.length) {
+         params.tool_choice = options.toolChoice;
+     }
+     if (compat.vllmPriority !== undefined) {
+@@ -937,7 +940,7 @@
+                     // reasoning_details is the structured alternative to a raw reasoning field.
+                     if (reasoningReplay?.kind !== "details") {
+                         let field = reasoningReplay?.field;
+-                        if (model.provider === "opencode-go" && field === "reasoning") {
++                        if ((model.provider === "opencode-go" || compat.thinkingFormat === "deepseek" || compat.thinkingFormat === "zai") && field === "reasoning") {
+                             field = "reasoning_content";
+                         }
+                         if (field) {
+@@ -969,6 +972,9 @@
+                     }
+                     return {
+                         id: tc.id,
++                        ...(tc.thoughtSignature?.startsWith("google:") ? {
++                            extra_content: { google: { thought_signature: tc.thoughtSignature.slice(7) } },
++                        } : {}),
+                         type: "function",
+                         function: {
+                             name: tc.name,

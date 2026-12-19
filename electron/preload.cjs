@@ -2,6 +2,10 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("brandApi", {
   getState: () => ipcRenderer.invoke("brand:getState"),
+  onExtract: (fn) => ipcRenderer.on("study:extract", async (_, token, name, bytes) => {
+    try { ipcRenderer.send("study:result",token,{text:await fn(new File([bytes],name))}); }
+    catch (e) { ipcRenderer.send("study:result",token,{error:e.message}); }
+  }),
   login: (payload) => ipcRenderer.invoke("brand:login", payload),
   loginWithKey: (payload) => ipcRenderer.invoke("brand:loginWithKey", payload),
   sendCode: (payload) => ipcRenderer.invoke("brand:sendCode", payload),

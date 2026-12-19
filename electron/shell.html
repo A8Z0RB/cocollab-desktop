@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Cocollab</title>
+
   <style>
     :root {
       /* Claude Code Desktop inspired layout + low-saturation slate-blue & crisp white palette */
@@ -50,7 +51,7 @@
 
     /* ---- Claude Code Desktop style unified frameless titlebar ---- */
     .topbar {
-      height: 44px; padding: 0 14px;
+      height: 30px; padding: 0 14px;
       background: var(--bg-shell);
       border-bottom: 1px solid var(--border-hairline);
       display: flex; align-items: center; justify-content: space-between;
@@ -127,123 +128,6 @@
     .divider-v {
       width: 1px; height: 14px;
       background: var(--border-hairline);
-    }
-
-    .brand {
-      display: flex; align-items: center; gap: 8px;
-      font-weight: 600; font-size: 13.5px; letter-spacing: -0.01em;
-      color: var(--text-primary);
-    }
-
-    .brand-icon {
-      width: 20px; height: 20px; border-radius: 5px; object-fit: cover;
-      box-shadow: 0 1px 2px rgba(36, 62, 102, 0.15);
-    }
-
-    .brand-badge {
-      font-size: 10px; font-weight: 600;
-      padding: 1px 6px; border-radius: 999px;
-      background: var(--accent-soft);
-      color: var(--accent);
-      border: 1px solid rgba(74, 111, 165, 0.16);
-      letter-spacing: 0.03em;
-    }
-
-    /* ---- Topbar Right Controls (Unified 28px Pill System) ---- */
-    .bar-right {
-      display: flex; align-items: center; gap: 6px; font-size: 12px;
-      -webkit-app-region: no-drag;
-      animation: fadeSlideDown 280ms var(--ease-out-expo);
-    }
-
-    .pill,
-    .user-chip {
-      display: inline-flex; align-items: center; gap: 6px;
-      height: 28px;
-      padding: 0 11px;
-      background: var(--bg-surface);
-      border: 1px solid var(--border-hairline);
-      box-shadow: var(--shadow-pill);
-      border-radius: 999px;
-      color: var(--text-secondary);
-      font-size: 12px;
-      font-weight: 500;
-      line-height: 1;
-      white-space: nowrap;
-      transition: border-color 160ms ease, background-color 160ms ease, transform 160ms var(--ease-spring);
-    }
-    .pill:hover,
-    .user-chip:hover { border-color: var(--border-strong); }
-    .pill .val { font-weight: 600; color: var(--accent); font-variant-numeric: tabular-nums; }
-
-    .user-dot {
-      width: 6.5px; height: 6.5px; border-radius: 50%;
-      background: var(--accent);
-      box-shadow: 0 0 0 2.5px rgba(74, 111, 165, 0.16);
-      flex-shrink: 0;
-    }
-
-    .img-pill {
-      padding: 0 9px 0 10px;
-      gap: 5px;
-      cursor: pointer;
-    }
-    .img-pill svg { color: var(--accent); flex-shrink: 0; }
-    .img-pill select {
-      border: none;
-      background: transparent;
-      color: var(--text-primary);
-      font-size: 12px;
-      font-weight: 600;
-      outline: none;
-      cursor: pointer;
-      max-width: 170px;
-      text-overflow: ellipsis;
-      font-family: inherit;
-      height: 24px;
-    }
-    .img-pill select option {
-      background: #ffffff;
-      color: var(--text-primary);
-    }
-
-    .cua-pill {
-      padding: 0 11px;
-      gap: 6px;
-      cursor: pointer;
-      font-weight: 600;
-      font-family: inherit;
-      user-select: none;
-    }
-    .cua-pill.is-on {
-      background: var(--accent-soft);
-      border-color: rgba(74, 111, 165, 0.34);
-      color: #2c4a75;
-    }
-    .cua-pill.is-on:hover { background: #dce7f5; border-color: rgba(74, 111, 165, 0.46); }
-    .cua-pill.is-off {
-      background: var(--bg-surface);
-      color: var(--text-secondary);
-    }
-    .cua-pill.is-off:hover { background: var(--bg-subtle); }
-    .cua-pill.is-unsupported {
-      background: #f2f4f8;
-      border-color: rgba(148, 163, 184, 0.24);
-      color: var(--text-muted);
-      box-shadow: none;
-    }
-    .cua-pill.is-unsupported:hover { background: #eaeef4; }
-    .cua-dot {
-      width: 6.5px;
-      height: 6.5px;
-      border-radius: 50%;
-      background: #cbd5e1;
-      flex-shrink: 0;
-    }
-    .cua-pill.is-off .cua-dot { background: #94a3b8; }
-    .cua-pill.is-on .cua-dot {
-      background: var(--accent);
-      box-shadow: 0 0 0 2.5px rgba(74, 111, 165, 0.2);
     }
 
     .btn {
@@ -624,44 +508,8 @@
           </button>
         </div>
 
-        <div class="divider-v"></div>
 
-        <div class="brand">
-          <img class="brand-icon" src="./icon.png" alt="Cocollab" />
-          <span id="brandName">Cocollab</span>
-          <span class="brand-badge">Desktop</span>
-        </div>
-      </div>
 
-      <div class="bar-right" id="accountBar" style="display: none;">
-        <label class="pill img-pill" title="默认生图模型（聊天中生成或编辑图片时默认使用，也可直接点名其他模型）">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <rect x="3" y="3" width="18" height="18" rx="4" />
-            <circle cx="8.5" cy="8.5" r="1.5" />
-            <path d="M21 15l-5-5L5 21" />
-          </svg>
-          <span>生图</span>
-          <select id="selectImageModel" aria-label="选择生图模型"></select>
-        </label>
-        <button type="button" class="pill cua-pill is-unsupported" id="btnCuaToggle" title="电脑操控状态与开关">
-          <span class="cua-dot" id="cuaDot"></span>
-          <span id="cuaText">电脑操控</span>
-        </button>
-        <span class="user-chip">
-          <span class="user-dot"></span>
-          <span id="userName"></span>
-        </span>
-        <div class="pill" title="当前可用余额">
-          <span>余额</span>
-          <span class="val" id="balanceText">--</span>
-        </div>
-        <button class="btn btn-icon" id="btnRefresh" title="刷新余额" aria-label="刷新余额">
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.67M13.5 2.5v2.75h-2.75" />
-          </svg>
-        </button>
-        <button class="btn btn-primary" id="btnTopup">充值</button>
-        <button class="btn" id="btnLogout">切换账号</button>
       </div>
     </header>
 
@@ -840,115 +688,51 @@
       box.style.display = "block";
     }
 
-    function renderBalance(bal) {
-      if (!bal) { el("balanceText").textContent = "--"; return; }
-      if (bal.unlimited) { el("balanceText").textContent = "无限额度"; return; }
-      const usd = Number(bal.remainUsd || 0).toFixed(2);
-      const rate = Number(bal.cnyRate || 7.3);
-      const cny = (Number(bal.remainUsd || 0) * rate).toFixed(2);
-      el("balanceText").textContent = `$${usd} · ¥${cny}`;
-    }
-
-    function renderImageModels(bootstrap, preferred) {
-      const sel = el("selectImageModel");
-      if (!sel) return;
-      const list = Array.isArray(bootstrap?.models?.image) && bootstrap.models.image.length > 0
-        ? bootstrap.models.image
-        : [{ id: "gemini-nano-banana-3", label: "gemini-nano-banana-3" }];
-      const validPreferred =
-        preferred && list.some((m) => (typeof m === "string" ? m : m.id) === preferred)
-          ? preferred
-          : "";
-      const active = validPreferred || bootstrap?.models?.defaultImage || list[0]?.id || "gemini-nano-banana-3";
-      sel.innerHTML = "";
-      let found = false;
-      for (const m of list) {
-        const id = typeof m === "string" ? m : m.id;
-        const label = typeof m === "string" ? m : (m.label || m.id);
-        if (!id) continue;
-        const opt = document.createElement("option");
-        opt.value = id;
-        opt.textContent = label;
-        if (id === active) {
-          opt.selected = true;
-          found = true;
+    let loggedIn = false, reauthUser;
+    const profile = { name:"", balance:"--", models:[], image:"" };
+    window.desktopControls = {
+      profile: () => ({ ...profile, logout: reauthUser === undefined ? "切换账号" : "重新登录同步模型" }),
+      run: async action => {
+        if (!loggedIn) return;
+        if (action === "btnTopup") return openTopupModal();
+        if (action === "btnLogout") return logout();
+        if (action === "btnRefresh") {
+          const result = await window.brandApi.refreshBalance();
+          if (result.ok) renderBalance(result.balance);
         }
-        sel.appendChild(opt);
+      },
+      image: async id => {
+        if (!profile.models.some(([key])=>key===id)) return;
+        const result = await window.brandApi.setImageModel(id);
+        if (result.ok) profile.image = id;
       }
-      if (!found && active) {
-        const opt = document.createElement("option");
-        opt.value = active;
-        opt.textContent = active;
-        opt.selected = true;
-        sel.prepend(opt);
-      }
-    }
-
-    el("selectImageModel").onchange = async (e) => {
-      const val = e.target.value;
-      await window.brandApi.setImageModel(val);
     };
-
-    let currentCuaState = { enabled: true, activeModel: "", supported: false };
-    let cuaTipTimer = null;
-
-    function renderCuaPill(st, temporaryMsg) {
-      if (!st) return;
-      currentCuaState = st;
-      const btn = el("btnCuaToggle");
-      const text = el("cuaText");
-      if (!btn || !text) return;
-      const supported = Boolean(st.supported);
-      const active = supported && Boolean(st.enabled);
-      btn.classList.remove("is-on", "is-off", "is-unsupported");
-      btn.classList.add(active ? "is-on" : supported ? "is-off" : "is-unsupported");
-      if (temporaryMsg) {
-        text.textContent = temporaryMsg;
-      } else if (!supported) {
-        text.textContent = "电脑操控 · 不可用";
-      } else {
-        text.textContent = active ? "电脑操控 · 已开启" : "电脑操控 · 已关闭";
-      }
-      const modelNote = st.activeModel ? `（${st.activeModel}）` : "";
-      btn.title = !supported
-        ? `当前模型${modelNote}不支持电脑操控，请切换至 DeepSeek Flash / Gemini 4 系列`
-        : active
-          ? `当前模型${modelNote}支持电脑操控 · 点击关闭`
-          : `当前模型${modelNote}支持电脑操控 · 点击开启`;
+    function renderBalance(bal) {
+      const usd = Number(bal?.remainUsd || 0);
+      const cny = usd * Number(bal?.cnyRate || 7.3);
+      profile.balance = !bal ? "--" : bal.unlimited ? "无限额度" : "$"+usd.toFixed(2)+" · ¥"+cny.toFixed(2);
     }
-
-    async function refreshCuaPill() {
-      try {
-        const st = await window.brandApi.getCuaState();
-        renderCuaPill(st);
-      } catch {}
+    function renderImageModels(bootstrap, preferred) {
+      const list = bootstrap?.models?.image;
+      profile.models = (Array.isArray(list) && list.length ? list : ["gemini-nano-banana-3"])
+        .map(m=>typeof m === "string" ? [m,m] : [m.id,m.label||m.id]).filter(([id])=>id);
+      profile.image = [preferred,bootstrap?.models?.defaultImage].find(id=>profile.models.some(([key])=>key===id))
+        || profile.models[0]?.[0] || "";
     }
-
-    el("btnCuaToggle").onclick = async () => {
-      if (!currentCuaState.supported) {
-        clearTimeout(cuaTipTimer);
-        renderCuaPill(currentCuaState, "需切换 DeepSeek Flash / Gemini 4");
-        cuaTipTimer = setTimeout(() => renderCuaPill(currentCuaState), 2400);
-        return;
-      }
-      const next = !currentCuaState.enabled;
-      const res = await window.brandApi.setCuaEnabled(next);
-      if (res && res.ok) renderCuaPill(res);
-    };
 
     function showLoggedIn(account, balance) {
       el("loginOverlay").style.display = "none";
-      el("accountBar").style.display = "flex";
-      el("userName").textContent = account?.displayName || account?.username || "";
+      loggedIn = true;
+      profile.name = account?.displayName || account?.username || "";
       renderImageModels(currentBootstrap, account?.preferredImageModel);
       renderBalance(balance);
-      refreshCuaPill();
     }
 
 
     function showLoggedOut() {
+
       el("loadingOverlay").style.display = "none";
-      el("accountBar").style.display = "none";
+      loggedIn = false;
       el("loginOverlay").style.display = "flex";
       showError("");
     }
@@ -1013,19 +797,6 @@
         el("loadingText").textContent = "正在启动内置 AI 工作区...";
       } finally {
         el("btnLoginKey").disabled = false;
-      }
-    };
-
-    el("btnRefresh").onclick = async () => {
-      const btn = el("btnRefresh");
-      btn.disabled = true;
-      btn.classList.add("spinning");
-      try {
-        const res = await window.brandApi.refreshBalance();
-        if (res.ok) renderBalance(res.balance);
-      } finally {
-        setTimeout(() => btn.classList.remove("spinning"), 550);
-        btn.disabled = false;
       }
     };
 
@@ -1111,7 +882,7 @@
       await window.brandApi.setModalOpen(false);
     }
 
-    el("btnTopup").onclick = () => openTopupModal();
+
     el("btnTopupClose").onclick = () => closeTopupModal();
     el("topupOverlay").onclick = (e) => {
       if (e.target === el("topupOverlay")) closeTopupModal();
@@ -1146,7 +917,7 @@
         if (!res.ok) {
           if (res.needAuth) {
             el("topupReauthBox").style.display = "block";
-            const savedUser = el("userName")?.textContent?.trim();
+            const savedUser = profile.name.trim();
             if (savedUser && !el("topupReauthUser").value && savedUser !== "API 用户") {
               el("topupReauthUser").value = savedUser;
             }
@@ -1193,7 +964,7 @@
       } else {
         el("paneAccount").style.display = "block";
       }
-      el("loginTitle").textContent = register ? `注册 ${el("brandName").textContent}` : `登录 ${el("brandName").textContent}`;
+      el("loginTitle").textContent = register ? `注册 ${document.title}` : `登录 ${document.title}`;
       el("linkRegister").textContent = register ? "已有账号？返回登录" : "还没有账号？立即注册";
     }
 
@@ -1263,15 +1034,12 @@
       }
     };
 
-    el("btnLogout").onclick = async () => {
-      const button = el("btnLogout");
-      const username = button.dataset.reauth;
+    async function logout() {
+      const username = reauthUser;
       await window.brandApi.logout();
       showLoggedOut();
+      reauthUser = undefined;
       if (username !== undefined) {
-        delete button.dataset.reauth;
-        button.textContent = "切换账号";
-        button.title = "";
         el("tabAccount").click();
         el("inputUser").value = username;
         el("inputPass").value = "";
@@ -1292,19 +1060,16 @@
     });
 
     window.brandApi.onStateUpdated(({ bootstrap, balance, reauthRequired, username }) => {
-      if (reauthRequired && el("accountBar").style.display !== "none") {
-        const button = el("btnLogout");
-        button.textContent = "重新登录同步模型";
-        button.title = "登录已过期，点击重新登录以同步免费自动等分组";
-        button.dataset.reauth = username || "";
+      if (reauthRequired && loggedIn) {
+        reauthUser = username || "";
         return;
       }
       if (bootstrap) {
         currentBootstrap = bootstrap;
         document.title = bootstrap.brandName || document.title;
-        if (bootstrap.brandName) el("brandName").textContent = bootstrap.brandName;
-        if (el("accountBar").style.display !== "none") {
-          renderImageModels(currentBootstrap, el("selectImageModel")?.value);
+
+        if (loggedIn) {
+          renderImageModels(currentBootstrap, profile.image);
         }
       }
       if (balance) {
@@ -1312,9 +1077,7 @@
       }
     });
 
-    window.brandApi.onCuaUpdated((st) => {
-      if (st) renderCuaPill(st);
-    });
+
 
     (async () => {
       const state = await window.brandApi.getState();
@@ -1322,7 +1085,6 @@
       currentGatewayOrigin = state.gatewayOrigin;
       el("inputGateway").value = state.gatewayOrigin || "";
       document.title = state.brandName;
-      el("brandName").textContent = state.brandName;
       el("loginTitle").textContent = `登录 ${state.brandName}`;
 
       if (state.account) {
@@ -1337,19 +1099,17 @@
       }
 
       setInterval(async () => {
-        if (el("accountBar").style.display !== "none") {
+        if (loggedIn) {
           const res = await window.brandApi.refreshBalance();
           if (res.ok) renderBalance(res.balance);
           window.brandApi.checkUpdates().catch(() => {});
         }
       }, 60000);
 
-      setInterval(() => {
-        if (el("accountBar").style.display !== "none") {
-          refreshCuaPill();
-        }
-      }, 1500);
+
     })();
   </script>
+  <script src="../node_modules/fflate/umd/index.js"></script>
+  <script src="./extract.js"></script>
 </body>
 </html>

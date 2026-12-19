@@ -9,7 +9,7 @@ const APP_ROOT = path.resolve(__dirname, "..");
 const BRAND_CONFIG_PATH = path.join(APP_ROOT, "brand.config.json");
 const IMAGE_PLUGIN_ENTRY = path.join(APP_ROOT, "plugins", "brand-image-gen", "index.mjs");
 const BRAND_UI_PLUGIN_ENTRY = path.join(APP_ROOT, "plugins", "brand-cocollab-ui", "index.mjs");
-const TOPBAR_HEIGHT = 44;
+const TOPBAR_HEIGHT = 30;
 
 function getCocollabHome() {
   return path.join(app.getPath("userData"), "cocollab-home");
@@ -402,6 +402,18 @@ function buildProviderPlan(models, account, brandName) {
   return plan;
 }
 
+function pickerName(m) {
+  if(m.id==="free-auto")return "免费自动";
+  const label=String(m.label||m.id);
+  const official=/^(gpt|claude|gemini|deepseek|kimi|qwen|glm|minimax)(?=[0-9.-])/i;
+  if(!official.test(m.id))return label;
+  const brand={gpt:"GPT",claude:"Claude",gemini:"Gemini",deepseek:"DeepSeek",kimi:"Kimi",qwen:"Qwen",glm:"GLM",minimax:"MiniMax"};
+  const name=m.id.replace(official,s=>brand[s.toLowerCase()])
+    .replace(/^(GPT|GLM)-/,"$1_").replaceAll("-"," ").replace("_","-")
+    .replace(/\b[a-z]/g,c=>c.toUpperCase());
+  return name+(label.includes(" · ")?label.slice(label.indexOf(" · ")):"");
+}
+
 function writeDshPatch({ brandName, apiBaseUrl, models, account }) {
   const cocollabHome = getCocollabHome();
   const profileDir = path.join(cocollabHome, "profiles", "web");
@@ -420,7 +432,7 @@ function writeDshPatch({ brandName, apiBaseUrl, models, account }) {
         .map((m) => {
           const base =
             `          - id: ${yamlStr(m.id)}\n` +
-            `            name: ${yamlStr(m.label || m.id)}` +
+            `            name: ${yamlStr(pickerName(m))}` +
             Object.entries(agentProfile(m.id)).map(([key,value]) =>
               `\n            ${key}: ${JSON.stringify(value)}`).join("");
           return isCuaCapableModelId(m.id)
@@ -546,13 +558,21 @@ function emitDshStatus(status) {
   }
 }
 
+require("./study.cjs").registerStudy({
+  workspace:getDefaultWorkspaceDir, reveal:file=>shell.showItemInFolder(file),
+  runtime:()=>dshProcess,
+  ipcMain, directory:path.join(app.getPath("userData"),"study"), readAccount,
+  windowOf:()=>mainWindow,
+  chatOf:()=>dshView && dshReadyUrl && dshView.webContents.getURL().startsWith(new URL(dshReadyUrl).origin+"/")
+    ? dshView.webContents : null,
+});
 function updateDshViewBounds() {
   if (!mainWindow || mainWindow.isDestroyed() || !dshView) return;
   const [width, height] = mainWindow.getContentSize();
   dshView.setBounds({
     x: 0,
     y: TOPBAR_HEIGHT,
-    width: Math.max(0, width),
+    width,
     height: Math.max(0, height - TOPBAR_HEIGHT),
   });
 }
@@ -562,6 +582,7 @@ function showDshView(url) {
   if (!dshView) {
     dshView = new WebContentsView({
       webPreferences: {
+        preload: path.join(__dirname, "study.js"),
         contextIsolation: true,
         nodeIntegration: false,
       },
@@ -763,7 +784,7 @@ async function startDshForAccount(account, bootstrap) {
         YOURBRAND_IMAGE_MODELS: (models?.image || []).map((m) => m.id).join(","),
         YOURBRAND_IMAGE_CONFIG_PATH: getImageConfigPath(),
       }),
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["ignore", "pipe", "pipe","ipc"],
     }
   );
 

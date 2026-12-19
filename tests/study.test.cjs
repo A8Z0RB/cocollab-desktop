@@ -1,0 +1,80 @@
+const test = require("node:test");
+test("review tool isolates a turn, rejects reuse, cancellation and expired jobs",async t=>{
+  const {reviewTool}=await import("../plugins/brand-cocollab-ui/review.mjs");
+  const fs=require("node:fs"),path=require("node:path");
+  const root=fs.mkdtempSync(path.join(require("node:os").tmpdir(),"review-case-"));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  let clock=0;
+  const {arm,tool,guard,begin}=reviewTool(root,()=>clock);
+  const ticket=require("node:crypto").randomUUID();
+  const job={type:"review",sessionId:"a",ticket,original:"初稿"};
+  const args={ticket,revised:"修改后的内容",checklist:"缺一段总结"};
+  const agent={session:{id:"a"}},exec={agent,signal:new AbortController().signal};
+  arm(job);
+  await assert.rejects(tool.execute(args,exec),/失效/);
+  const messages=["检查草稿，任务编号 "+ticket];
+  begin({agent,turn:1,messages});
+  assert.ok(guard({agent,name:"write"}));
+  assert.equal(guard({agent,name:"save_review"}),undefined);
+  const other={session:{id:"b"}};
+  begin({agent:other,turn:1,messages});
+  await assert.rejects(tool.execute(args,{...exec,agent:other}),/失效/);
+  await assert.rejects(tool.execute(args,{agent,signal:AbortSignal.abort()}));
+  await assert.rejects(tool.execute({...args,revised:"初稿"},exec),/修改/);
+  assert.deepEqual(fs.readdirSync(root),[]);
+  await tool.execute(args,exec);
+  await assert.rejects(tool.execute(args,exec),/失效/);
+  arm(job);clock=1800001;
+  await assert.rejects(tool.execute(args,exec),/失效/);
+  assert.equal(fs.readdirSync(root).length,1);
+  begin({agent,turn:2,messages:["新问题"]});
+  assert.equal(guard({agent,name:"write"}),undefined);
+});
+const assert = require("node:assert/strict");
+const {generate,owner,registerStudy} = require("../electron/study.cjs");
+const account={gatewayOrigin:"https://example.invalid",username:"test",apiKey:"paid",groupKeys:{"free-auto":"free"}};
+const sources=[{name:"课件",text:"匀速直线运动速度保持不变"}];
+const payload={mode:"exam",count:3,topic:"",sources};
+const items=[1,2,3].map(i=>({question:"问题"+i,options:["1","2","3","4"],answer:"A",explanation:"解析",source:1,quote:"速度保持不变"}));
+const reply=items=>Response.json({choices:[{message:{content:"\x60\x60\x60json\n"+JSON.stringify({items})+"\n\x60\x60\x60"}}]});
+test("desktop runtime files available",()=>{
+  for(const name of ["account-store.cjs","agent-profile.cjs","study.js","study.css","preload.cjs","shell.html"])
+    require.resolve("../electron/"+name);
+  require.resolve("../patches/pi-ai-1.10.0.patch");
+  require.resolve("../node_modules/fflate/umd/index.js");
+  require.resolve("../node_modules/pdfjs-dist/build/pdf.worker.mjs");
+});
+test("free channel only, verifies source and answer",async()=>{
+  let opts;
+  const result=await generate(account,payload,async(url,o)=>{opts=o;return reply(items)});
+  assert.equal(opts.headers.Authorization,"Bearer free");
+  assert.equal(JSON.parse(opts.body).model,"free-auto");
+  assert.equal(result.items[0].source,"课件");
+  for(const change of [{quote:"没有这句"},{answer:"X"},{source:2},{options:[]}]){
+    assert.ok((await generate(account,payload,async()=>reply([{...items[0],...change},...items.slice(1)]))).error);
+  }
+  const cards=await generate(account,{...payload,mode:"cards"},async()=>reply(items));
+  assert.equal(cards.items.length,3);
+  let calls=0;
+  const fail=async()=>{calls++;return new Response(null,{status:429})};
+  assert.match((await generate(account,payload,fail)).error,/繁忙/);
+  assert.ok((await generate({...account,groupKeys:{}},payload,fail)).error);
+  assert.equal(calls,1);
+});
+test("course persistence limited to active account and shell",async t=>{
+  const fs=require("node:fs");
+  const directory=fs.mkdtempSync(require("node:path").join(require("node:os").tmpdir(),"study-"));
+  t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
+  let current=account,handler;
+  const sender={};
+  registerStudy({directory,ipcMain:{on(){},handle:(name,fn)=>handler=fn},readAccount:()=>current,windowOf:()=>({webContents:sender}),chatOf:()=>sender});
+  const {id}=await handler({sender},"open");
+  await handler({sender},"save",{id,data:{sources}});
+  assert.deepEqual((await handler({sender},"open")).data,{sources});
+  current={...account,username:"second"};
+  assert.equal((await handler({sender},"open")).data,null);
+  await assert.rejects(handler({sender},"save",{id,data:{}}));
+  await assert.rejects(handler({sender:{}},"open"));
+  const keyUser={...account,username:"API 用户"};
+  assert.notEqual(owner(keyUser),owner({...keyUser,apiKey:"other"}));
+});

@@ -1,6 +1,6 @@
 {
   "name": "cocollab-desktop",
-  "version": "0.2.30",
+  "version": "0.2.31",
   "private": true,
   "license": "MIT",
   "author": "A8Z0RB",
@@ -22,9 +22,11 @@
     "build:mac": "electron-builder --mac"
   },
   "dependencies": {
-    "@deepseek-ai/dsh": "0.3.0-rc.2"
+    "@deepseek-ai/dsh": "0.3.0-rc.2",
+    "fflate": "0.8.2"
   },
   "devDependencies": {
+    "pdfjs-dist": "5.4.624",
     "electron": "44.11.5",
     "electron-builder": "^25.1.8"
   }

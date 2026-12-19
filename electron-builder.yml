@@ -57,6 +57,12 @@ files:
   - from: node_modules
     to: node_modules
     filter:
+      - "pdfjs-dist/build/pdf.mjs"
+      - "pdfjs-dist/build/pdf.worker.mjs"
+      - "pdfjs-dist/cmaps/**/*"
+      - "pdfjs-dist/LICENSE"
+      - "fflate/umd/index.js"
+      - "fflate/LICENSE"
       - "@vscode/ripgrep-win32-x64/**/*"
       - "agent-base/**/*"
       - "ajv/**/*"

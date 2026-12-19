@@ -97,8 +97,9 @@ window.__ModuleLoader__.load({
     );
 
     const HERO_COPY_REPLACEMENTS = new Map([
-      ['探索未至之境', '今天想一起构建什么？'],
-      ['Into the Unknown', 'What shall we build today?'],
+      ['描述你想要构建的内容, / 调用指令, @ 文件或对话', '直接告诉我，或拖入老师发的文件、截图…'],
+      ['探索未至之境', '今天需要帮你做什么？'],
+      ['Into the Unknown', 'What would you like to learn?'],
       ['未知への探求', '今日は何を一緒に作りましょうか？'],
       ['选择 Agent 的工具和工作方式。日常任务用「标准模式」，扩展 DSH 的能力用「创造模式」。', '当前已锁定「标准模式」，专注高效编程、文件协作与智能对话。'],
       ['预览版', ''],
@@ -160,7 +161,7 @@ window.__ModuleLoader__.load({
               border: '1px solid rgba(74, 111, 165, 0.18)',
               lineHeight: '14px',
             },
-            children: 'Code',
+            children: '学习版',
           }),
         ],
       });
@@ -175,11 +176,11 @@ window.__ModuleLoader__.load({
     function detectActiveModelLabel() {
       if (typeof document === 'undefined') return '';
       const composer = document.querySelector('[data-composer-card]') || document;
-      const triggerLabels = composer.querySelectorAll('button[aria-haspopup="menu"] [class*="triggerLabel"]');
+      const triggerLabels = composer.querySelectorAll('button[aria-haspopup="menu"] [data-model-id]');
       for (const el of triggerLabels) {
         if (el.closest('[data-cc-cua-pill]')) continue;
         const txt = (el.textContent || '').trim();
-        if (txt) return txt;
+        if (txt) return el.dataset.modelId || txt;
       }
       const checkedModel = document.querySelector('[data-model-menu] [role="menuitemradio"][aria-checked="true"]');
       if (checkedModel) {
@@ -285,6 +286,7 @@ window.__ModuleLoader__.load({
           ? `当前模型（${effectiveLabel}）支持电脑操控 · 点击关闭`
           : `当前模型（${effectiveLabel}）支持电脑操控 · 点击开启`;
 
+      if (!supported) return null;
       return jsxs('span', {
         'data-cc-cua-pill': '',
         style: { position: 'relative', display: 'inline-flex', alignItems: 'center' },
@@ -303,7 +305,7 @@ window.__ModuleLoader__.load({
                 'aria-hidden': 'true',
               }),
               jsx('span', {
-                children: !supported ? '电脑操控 · 不可用' : active ? '电脑操控 · 已开启' : '电脑操控 · 已关闭',
+                children: '电脑操控',
               }),
             ],
           }),
@@ -371,7 +373,7 @@ window.__ModuleLoader__.load({
         const menuItems = document.querySelectorAll('[data-model-menu] [role="menuitemradio"]');
         for (const item of menuItems) {
           const nameEl = item.querySelector('.cc-model-name');
-          const rawId = item.dataset.ccModelId || (nameEl ? nameEl.textContent : item.textContent || '').split(' · ')[0].trim();
+          const rawId = item.querySelector('[data-model-id]')?.dataset.modelId || item.dataset.ccModelId || (nameEl ? nameEl.textContent : item.textContent || '').split(' · ')[0].trim();
           if (!rawId) continue;
           const info = healthMap[rawId] || { status: 'unknown', label: '近期暂无调用记录' };
           const status = info.status || 'unknown';
@@ -498,14 +500,14 @@ window.__ModuleLoader__.load({
               if (el.textContent !== next) {
                 el.textContent = next;
               }
-              if (next === '今天想一起构建什么？' || next === 'What shall we build today?') {
+              if (next === '今天需要帮你做什么？' || next === 'What would you like to learn?') {
                 el.classList.add('cc-hero-headline');
               }
             }
             continue;
           }
 
-          if (txt === '今天想一起构建什么？' || txt === 'What shall we build today?') {
+          if (txt === '今天需要帮你做什么？' || txt === 'What would you like to learn?') {
             el.classList.add('cc-hero-headline');
           }
 
@@ -552,7 +554,7 @@ window.__ModuleLoader__.load({
           const priceText = fullText.slice(sepIdx + 3).trim();
           const parent = targetNode.parentElement;
           if (!parent) continue;
-          item.dataset.ccModelId = modelName;
+          item.dataset.ccModelId = item.querySelector("[data-model-id]")?.dataset.modelId || modelName;
           parent.classList.add('cc-model-row');
           const nameSpan = document.createElement('span');
           nameSpan.className = 'cc-model-name';
@@ -623,7 +625,104 @@ window.__ModuleLoader__.load({
       };
     }
 
-    const inject = ['slots', 'theme'];
+
+    // Mount into the DSH slot tree. Private data and actions stay in the isolated preload.
+    function DesktopSeat({kind, wide=true}) {
+      const ref=React.useRef(null);
+      React.useLayoutEffect(()=>{
+        const node=ref.current;
+        const mount=()=>node.dispatchEvent(new Event('cocollab:mount',{bubbles:true}));
+        mount();
+        if(kind!=='study')return;
+        const observer=new ResizeObserver(()=>{if(node.clientWidth)mount()});
+        observer.observe(node);
+        return ()=>observer.disconnect();
+      },[kind,wide]);
+      return jsx('div',{ref,'data-cocollab-seat':kind,'data-wide':wide?'yes':'no',
+        style:kind==='study'?{width:'100%',height:'100%',minHeight:0,overflow:'hidden'}:
+          kind==='sidebar'?{flex:1,minWidth:0}:{display:'inline-flex',alignItems:'center'}});
+    }
+    function installDesktop(ctx) {
+      const kind='cocollab-study', key='brand-cocollab-ui.study';
+      const registrations=[];
+      function mount(name,component,props={}) {
+        registrations.push(ctx.slots.inject(name,()=>ctx.slots.register({name,...props},component)));
+      }
+      mount('sidebar.footer.action',({wide})=>jsx(DesktopSeat,{kind:'sidebar',wide}),{id:'cocollab.sidebar',order:-100});
+      mount('conversation.hero.options',()=>jsx(DesktopSeat,{kind:'hero'}),{id:'cocollab.hero',order:-50});
+      mount('conversation.input.model.label',({model,placement})=>{
+        const label=model.id==='free-auto'?'免费自动':model.name||model.id;
+        if(placement==='trigger')return jsx('span',{title:label,children:label.split(' · ')[0]});
+        return jsx('span',{title:model.id,children:label});
+      });
+      mount('conversation.input.left',()=>jsx(DesktopSeat,{kind:'tools'}),{id:'cocollab.tools',order:-50});
+      registrations.push(ctx.sidebarRightTabs.register({id:key,kind,title:()=>'学习工坊'}));
+      mount('sidebar.right.pane.tab',()=>jsx(DesktopSeat,{kind:'study'}),{key});
+      mount('sidebar.right.pane.tab.title',()=>jsx('span',{children:'学习工坊'}),{key});
+
+      const current=ctx.uiSession.adapter.current;
+      const emit=(name,value)=>document.dispatchEvent(new CustomEvent('project:'+name,{detail:JSON.stringify(value)}));
+      let previous="";
+      const publish=()=>{
+        const sessions=ctx.sessions.list.getSnapshot(), work=ctx.workspaces.list.getSnapshot();
+        const ids=new Set(work.items.flatMap(x=>x.sessionIds));
+        const rows=sessions.ids.filter(id=>ids.has(id)&&!work.archivedSessionIds.includes(id))
+          .map(id=>({id,title:sessions.byId[id]?.displayTitle||"新对话",blank:!!sessions.byId[id]?.blank}));
+        if(JSON.stringify(rows)!==previous){previous=JSON.stringify(rows);emit('list',rows);}
+      };
+      const navigate=async e=>{
+        const {id,create}=JSON.parse(e.detail);
+        if(!create){if(ctx.sessions.list.getSnapshot().byId[id])ctx.uiWorkspace.openSession(id);return;}
+        try{
+          const list=ctx.workspaces.list.getSnapshot().items;
+          const workspace=list.find(x=>x.sessionIds.includes(current.getSnapshot().key))||list[0];
+          if(!workspace)throw Error();
+          const next=await ctx.sessions.create({workspaceId:workspace.workspaceId});
+          emit('created',next);
+          ctx.uiWorkspace.openSession(next);
+        }catch{emit('created',null);}
+      };
+      document.addEventListener('project:navigate',navigate);
+      registrations.push(()=>document.removeEventListener('project:navigate',navigate),ctx.sessions.list.subscribe(publish),ctx.workspaces.list.subscribe(publish));
+      publish();
+      const sync=()=> {
+        document.documentElement.dataset.courseSession=current.getSnapshot().key || '';
+        document.dispatchEvent(new Event('cocollab:session'));
+      };
+      registrations.push(current.subscribe(sync));
+      sync();
+      const focus=()=>{
+        const target=ctx.sidebarRight.commandTarget(null);
+        if(target)ctx.sidebarRight.toggleFullscreen(target);
+      };
+      document.addEventListener('cocollab:focus',focus);
+      let folded=false;
+      const adjust=()=>{
+        const frame=document.querySelector('[style*="grid-template-columns"]:has([data-cocollab-seat="sidebar"])');
+        if(!frame||frame.hasAttribute('data-sidebar-drawer'))return;
+        const collapsed=frame.hasAttribute('data-sidebar-collapsed');
+        const narrow=innerWidth<1120 && !frame.hasAttribute("data-rightbar-collapsed") &&
+          [...frame.querySelectorAll('[data-cocollab-seat="study"]')].some(n=>n.clientWidth);
+        if(narrow&&!collapsed){folded=true;ctx.layout.toggleSidebar();}
+        else if(!narrow&&folded){folded=false;if(collapsed)ctx.layout.toggleSidebar();}
+      };
+      window.addEventListener('resize',adjust);
+      document.addEventListener('cocollab:adjust',adjust);
+      const open=()=>{
+        const target=ctx.sidebarRight.commandTarget(null);
+        if(target) ctx.sidebarRight.openTabFromTarget(kind,target);
+        else document.dispatchEvent(new Event('cocollab:standalone'));
+      };
+      document.addEventListener('cocollab:open',open);
+      return ()=>{
+        window.removeEventListener('resize',adjust);
+        document.removeEventListener('cocollab:adjust',adjust);
+        document.removeEventListener('cocollab:focus',focus);
+        document.removeEventListener('cocollab:open',open);
+        registrations.reverse().forEach(dispose=>dispose?.());
+      };
+    }
+    const inject = ['slots', 'theme','sidebarRightTabs','sidebarRight','uiSession','layout','uiWorkspace','sessions','workspaces'];
     function apply(ctx) {
       let disposeTheme = () => {};
       let disposeOverride = () => {};
@@ -653,11 +752,13 @@ window.__ModuleLoader__.load({
         ctx.slots.register({ name: 'conversation.hero.brand.mark' }, HeroBrandMark)
       );
       const d4 = ctx.slots.inject('conversation.input.right', () =>
-        ctx.slots.register({ name: 'conversation.input.right', order: 5 }, CuaControlPill)
+        ctx.slots.register({ name: 'conversation.input.right', id: 'cocollab.cua', order: 5 }, CuaControlPill)
       );
+      const desktop = window.cocollabDesktop && installDesktop(ctx);
       const dSanitize = installBrandSanitizer();
 
       ctx.effect(() => () => {
+        desktop?.();
         dSanitize?.();
         d1?.(); d2?.(); d3?.(); d4?.();
         disposeOverride?.();
@@ -754,6 +855,11 @@ window.__ModuleLoader__.load({
             animation: ccGeminiPopoverIn 180ms var(--cc-ease-gemini) both;
           }
 
+
+          [data-composer-card] button:has([data-model-id]) [class*="triggerLabel"]{font-weight:600;color:#305485;max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+          [data-composer-card] button:has([data-model-id]){background:#edf3fb;border-radius:10px}
+          [data-course-library] ~ [class*="_regionArea"],[data-course-library] ~ [class*="_panelList"]{display:none!important}
+          [data-course-library][data-advanced] ~ [class*="_regionArea"],[data-course-library][data-advanced] ~ [class*="_panelList"]{display:flex!important}
           /* ---- Model Picker: left-aligned model name, right-aligned price ---- */
           [data-model-menu] [role="menuitemradio"] {
             gap: 8px;
@@ -1013,14 +1119,7 @@ window.__ModuleLoader__.load({
             box-shadow: 0 12px 28px rgba(74, 111, 165, 0.30);
           }
 
-          .cc-hero-headline {
-            background: linear-gradient(108deg, #1a2433 0%, #1a2433 36%, #4a6fa5 50%, #7aa0d6 58%, #1a2433 74%, #1a2433 100%);
-            background-size: 240% 100%;
-            -webkit-background-clip: text;
-            background-clip: text;
-            -webkit-text-fill-color: transparent;
-            animation: ccGeminiTextSweep 950ms var(--cc-ease-gemini) both;
-          }
+          .cc-hero-headline {color:#1a304f;letter-spacing:-.02em;font-weight:550}
 
           .cc-brand-mark {
             transition: transform 240ms var(--cc-ease-spring);

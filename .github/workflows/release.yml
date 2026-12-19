@@ -28,8 +28,21 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Verify desktop runtime and study tools
+        run: node --test tests/study.test.cjs
+
       - name: Build Windows installer & portable zip
         run: pnpm exec electron-builder --win --publish never
+
+      - name: Exercise packaged study workspace with offline fixtures
+        run: pnpm exec electron tests/study-ui.cjs release/win-unpacked/resources/app.asar
+      - name: Verify local DSH file delivery with an offline model
+        run: pnpm exec electron tests/study-ui.cjs release/win-unpacked/resources/app.asar --review-fixture
+        timeout-minutes: 3
+
+      - name: Verify paid model labels and switching offline
+        run: pnpm exec electron tests/study-ui.cjs release/win-unpacked/resources/app.asar --paid-fixture
+        timeout-minutes: 3
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
