@@ -757,6 +757,25 @@ export function apply(ctx) {
             }
           }
 
+          if (targetTeam.isAdmin && okNames.length && manifest?.scope === "team" && manifest.teamId === targetTeam.id) {
+            try {
+              const syncData = await callCollabApi(
+                `/client-api/collab/teams/${encodeURIComponent(targetTeam.id)}/sync?sinceRevision=0`,
+                {},
+                exec.signal
+              );
+              workspaceSync.syncManagedAssets(wsDir, syncData.assets || [], {
+                scope: "team",
+                workspaceName: manifest.workspaceName || path.basename(wsDir),
+                teamId: targetTeam.id,
+                teamName: syncData.teamName || manifest.teamName,
+                school: syncData.school || "",
+                revision: syncData.revision || 1,
+                manifestHash: syncData.manifestHash || "",
+              });
+            } catch {}
+          }
+
           const verb = targetTeam.isAdmin ? "已发布到团队" : "已提交投稿给团队管理员审阅";
           const parts = [];
           if (okNames.length) parts.push(`${verb}「${targetTeam.name}」（${okNames.length} 项）：${okNames.join("、")}`);
@@ -797,7 +816,13 @@ export function apply(ctx) {
             {},
             exec.signal
           );
-          const diff = workspaceSync.computeTeamUpdateDiff(wsDir, data.assets || [], data.revision || 1, data.teamName || manifest.teamName);
+          const diff = workspaceSync.computeTeamUpdateDiff(
+            wsDir,
+            data.assets || [],
+            data.revision || 1,
+            data.teamName || manifest.teamName,
+            data.manifestHash || ""
+          );
           if (act === "sync") {
             const synced = workspaceSync.syncManagedAssets(wsDir, data.assets || [], {
               scope: "team",
@@ -806,6 +831,7 @@ export function apply(ctx) {
               teamName: data.teamName || manifest.teamName,
               school: data.school || "",
               revision: data.revision || 1,
+              manifestHash: data.manifestHash || "",
             });
             return {
               summary: `已将团队「${data.teamName || manifest.teamName}」最新规范、方法与索引同步到当前工作区（第 ${data.revision || 1} 次变更，共 ${synced.count} 份资料；专业大文件可在工作区资料中按需拉取）。`,

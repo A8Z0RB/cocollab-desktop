@@ -106,8 +106,53 @@ app.whenReady().then(async () => {
       { uid: "202", displayName: "Bob", avatarColor: "#1b6a4d", roleTitle: "本科生", school: "青岛理工大学", college: "建筑与城乡规划学院", major: "建筑学", grade: "2023级", bio: "擅长 CAD 与 Rhino", role: "member", joinedAt: Date.now(), contributions: { uploaded: 0, updates: 2, reviewed: 0, totalContributions: 2 } },
     ],
     assets: [
-      { id: "ta1", kind: "skill", slug: "latex-check", title: "LaTeX 公式核对", description: "检查公式引用", content: "检查全文所有公式引用和三线表。", tags: ["LaTeX"], version: 2, authorUid: "101", authorName: "Alice", authorAvatarColor: "#365d93", updatedByUid: "202", updatedByName: "Bob", updatedByAvatarColor: "#1b6a4d", approvedByName: "Alice", contributors: [{ uid: "101", name: "Alice", count: 1 }, { uid: "202", name: "Bob", count: 1 }], updatedAt: Date.now() },
-      { id: "ta2", kind: "rule", slug: "paper-norm", title: "论文排版规范", description: "国赛标准", content: "所有图表必须居中且带编号。", tags: ["规范"], version: 1, authorUid: "101", authorName: "Alice", authorAvatarColor: "#365d93", updatedByUid: "101", updatedByName: "Alice", contributors: [{ uid: "101", name: "Alice", count: 1 }], updatedAt: Date.now() },
+      {
+        id: "ta1",
+        kind: "skill",
+        slug: "latex-check",
+        title: "LaTeX 公式核对",
+        description: "检查公式引用",
+        content: "检查全文所有公式引用和三线表。",
+        tags: ["LaTeX"],
+        version: 3,
+        mainHeadRevisionId: "rev-ta1-v3",
+        branchCount: 2,
+        pendingMergeCount: 1,
+        authorUid: "101",
+        authorName: "Alice",
+        authorAvatarColor: "#365d93",
+        updatedByUid: "202",
+        updatedByName: "Bob",
+        updatedByAvatarColor: "#1b6a4d",
+        approvedByName: "Alice",
+        contributors: [
+          { uid: "101", name: "Alice", avatarColor: "#365d93", role: "owner", roleTitle: "导师 / 教师", mergeCount: 2, count: 2 },
+          { uid: "202", name: "Bob", avatarColor: "#1b6a4d", role: "member", roleTitle: "本科生", mergeCount: 1, count: 1 },
+          { uid: "303", name: "Carol", avatarColor: "#6d4c9c", role: "member", roleTitle: "硕士生", mergeCount: 1, count: 1 },
+          { uid: "404", name: "Dave", avatarColor: "#b55d2b", role: "member", roleTitle: "本科生", mergeCount: 1, count: 1 },
+        ],
+        updatedAt: Date.now(),
+      },
+      {
+        id: "ta2",
+        kind: "rule",
+        slug: "paper-norm",
+        title: "论文排版规范",
+        description: "国赛标准",
+        content: "所有图表必须居中且带编号。",
+        tags: ["规范"],
+        version: 1,
+        mainHeadRevisionId: "rev-ta2-v1",
+        branchCount: 0,
+        pendingMergeCount: 0,
+        authorUid: "101",
+        authorName: "Alice",
+        authorAvatarColor: "#365d93",
+        updatedByUid: "101",
+        updatedByName: "Alice",
+        contributors: [{ uid: "101", name: "Alice", avatarColor: "#365d93", role: "owner", roleTitle: "导师 / 教师", mergeCount: 1, count: 1 }],
+        updatedAt: Date.now(),
+      },
     ],
     joinRequests: [],
     submissions: [
@@ -137,6 +182,29 @@ app.whenReady().then(async () => {
       }
       if (u.pathname === `/client-api/collab/teams/${teamId}`) {
         return ok({ team: teamData });
+      }
+      if (u.pathname === `/client-api/collab/teams/${teamId}/assets/ta1/branches`) {
+        const a = teamData.assets[0];
+        return ok({
+          asset: a,
+          main: {
+            branchId: "main",
+            headRevisionId: a.mainHeadRevisionId,
+            version: a.version,
+            draft: null,
+            revisions: [
+              { revisionId: "rev-ta1-v3", version: 3, action: "update", sourceBranchId: "br-old", authorUid: "202", authorName: "Bob", authorAvatarColor: "#1b6a4d", approvedBy: "Alice", changeNote: "合并分支：补充三线表检查", content: a.content, createdAt: Date.now() - 3600000 },
+              { revisionId: "rev-ta1-v1", version: 1, action: "create", authorUid: "101", authorName: "Alice", authorAvatarColor: "#365d93", changeNote: "初版上传", content: "检查全文所有公式引用。", createdAt: Date.now() - 86400000 },
+            ],
+          },
+          branches: [
+            { id: "br-mine", assetId: "ta1", parentBranchId: "main", name: "Alice 的补充枝", ownerUid: "101", ownerName: "Alice", ownerAvatarColor: "#365d93", isMine: true, status: "active", baseMainRevisionId: "rev-ta1-v3", baseMainVersion: 3, headRevisionId: "rev-br-1", revisionCount: 1, draft: { title: a.title, description: a.description, content: a.content + "\n补充参考文献格式核对。" }, draftDirty: false, isMerged: false, isStale30d: false, behindMain: false, hasPendingMerge: false, revisions: [{ revisionId: "rev-br-1", seq: 1, note: "补充文献核对", createdAt: Date.now() }], updatedAt: Date.now() },
+            { id: "br-bob", assetId: "ta1", parentBranchId: "main", name: "Bob 的公式编号枝", ownerUid: "202", ownerName: "Bob", ownerAvatarColor: "#1b6a4d", isMine: false, status: "pending_merge", baseMainRevisionId: "rev-ta1-v3", baseMainVersion: 3, headRevisionId: "rev-br-bob", revisionCount: 1, derivedFromAuthorName: "Carol", derivedFromRevisionId: "rev-carol-1", draft: { title: a.title, description: a.description, content: a.content + "\n自动校验公式编号连续性。" }, isMerged: false, isStale30d: false, behindMain: false, hasPendingMerge: true, pendingSubmissionId: "sub1", revisions: [], updatedAt: Date.now() },
+            { id: "br-old", assetId: "ta1", parentBranchId: "main", name: "Bob 的三线表枝", ownerUid: "202", ownerName: "Bob", ownerAvatarColor: "#1b6a4d", isMine: false, status: "merged", isMerged: true, isStale30d: false, mergedIntoRevisionId: "rev-ta1-v3", mergedAt: Date.now() - 3600000, updatedAt: Date.now() - 3600000 },
+          ],
+          pendingMerges: [{ id: "sub1" }],
+          staleDays: 30,
+        });
       }
       if (u.pathname === `/client-api/collab/teams/${teamId}/sync`) {
         return ok({ teamId, teamName: teamData.name, school: teamData.school, revision: teamData.revision, unchanged: false, assets: teamData.assets });
@@ -196,8 +264,11 @@ app.whenReady().then(async () => {
   await delay(1400);
 
   fs.mkdirSync(path.resolve("release"), { recursive: true });
-  const snap = async (name) =>
+  const snap = async (name) => {
+    await run("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
+    await delay(200);
     fs.writeFileSync(path.resolve("release", name + ".png"), (await wc.capturePage()).resize({ width: 1080 }).toPNG());
+  };
 
   wc.debugger.attach();
   const send = (m, p) => wc.debugger.sendCommand(m, p);
@@ -228,11 +299,18 @@ app.whenReady().then(async () => {
   // 1. Capture personal workspace sidebar
   await snap("collab-personal");
 
-  // 2. Switch to Team tab, open Team Detail, create a Team Workspace and verify auto-sync wrote real files!
+  // 2. Switch to Team tab, open Team Detail, inspect Asset Detail two-column branch view, then create a Team Workspace
   await clickAttr("data-mode", "team");
   await clickAttr("data-do", "openTeamDetail");
   await delay(500);
   await snap("collab-team");
+
+  await clickAttr("data-do", "openAssetDetail");
+  await delay(500);
+  await snap("collab-asset-detail");
+
+  await clickAttr("data-do", "openTeamDetail");
+  await delay(400);
 
   await clickAttr("data-do", "openCreateTeamWs");
   // Fill workspace name and click create

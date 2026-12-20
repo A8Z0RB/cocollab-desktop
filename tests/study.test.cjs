@@ -494,3 +494,153 @@ test("owner isolates accounts by gateway origin and identity", () => {
   assert.ok(a && b && a !== b);
   assert.equal(owner({ gatewayOrigin: "https://a.example" }), null);
 });
+
+test("normalized SHA-256 diff avoids false sync prompts on whitespace/CRLF, and self-upload reconciles local workspace immediately", async (t) => {
+  const http = require("node:http");
+  const crypto = require("node:crypto");
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "ws-self-upload-"));
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+  const {
+    computeTeamUpdateDiff,
+    computeAssetContentSha256,
+    computeManifestHash,
+    recordLocalUploadedBinaryFile,
+    getLocalFileSyncStatus,
+    NOTICE_START,
+  } = require("../electron/workspace-sync.cjs");
+  const { registerStudy } = require("../electron/study.cjs");
+
+  // 1. Normalized SHA-256 diff ignores CRLF vs LF and trailing spaces
+  const wsNormDir = path.join(rootDir, "norm-ws");
+  const assetBase = {
+    id: "r1",
+    kind: "rule",
+    slug: "norm-rule",
+    title: "排版规范",
+    description: "三线表",
+    content: "第一行\n第二行",
+    version: 1,
+    mainHeadRevisionId: "rev-1",
+  };
+  syncManagedAssets(wsNormDir, [assetBase], { scope: "team", workspaceName: "测试", teamId: "t1", teamName: "测试队", revision: 1 });
+  const diffCrlf = computeTeamUpdateDiff(
+    wsNormDir,
+    [{ ...assetBase, content: "第一行\r\n第二行  \r\n", version: 2, mainHeadRevisionId: "rev-2" }],
+    2,
+    "测试队"
+  );
+  assert.equal(diffCrlf.hasChanges, false, "CRLF/trailing whitespace differences must not trigger sync prompt");
+  assert.equal(computeAssetContentSha256(assetBase), computeAssetContentSha256({ ...assetBase, content: "第一行\r\n第二行\n" }));
+
+  // 2. recordLocalUploadedBinaryFile immediately marks self-uploaded binary as synced locally
+  const srcBin = path.join(rootDir, "my-plan.pdf");
+  const binBuf = Buffer.from("fake-pdf-content-v1");
+  fs.writeFileSync(srcBin, binBuf);
+  const binSha = crypto.createHash("sha256").update(binBuf).digest("hex");
+  const fileMeta = { fileName: "my-plan.pdf", sizeBytes: binBuf.length, sha256: binSha, objectKey: "cocollab/teams/t1/x/my-plan.pdf" };
+  recordLocalUploadedBinaryFile(wsNormDir, srcBin, fileMeta);
+  const fStatus = getLocalFileSyncStatus(wsNormDir, [{ id: "f1", kind: "file", fileMeta }]);
+  assert.equal(fStatus.f1.downloaded, true);
+  assert.equal(fStatus.f1.outdated, false);
+
+  // 3. End-to-end IPC: admin uploads asset with autoSyncText=false -> workspace immediately reconciled, NO pendingUpdate, NO AGENTS.md notice!
+  let teamRev = 1;
+  const teamAssets = [];
+  const srv = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (d) => (body += d));
+    req.on("end", () => {
+      const u = new URL(req.url, "http://127.0.0.1");
+      const ok = (data) => {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: true, data }));
+      };
+      if (req.method === "POST" && u.pathname === "/client-api/collab/teams/team-self/assets") {
+        const parsed = JSON.parse(body || "{}");
+        teamRev++;
+        const a = {
+          id: "a-" + teamRev,
+          kind: parsed.kind,
+          slug: parsed.slug || "uploaded-rule",
+          title: parsed.title,
+          description: parsed.description || "",
+          content: parsed.content || "",
+          version: 1,
+          mainHeadRevisionId: "rev-" + teamRev,
+          updatedAt: Date.now(),
+        };
+        a.contentSha256 = computeAssetContentSha256(a);
+        teamAssets.push(a);
+        return ok({ asset: a, revision: teamRev, manifestHash: computeManifestHash(teamAssets) });
+      }
+      if (req.method === "GET" && u.pathname === "/client-api/collab/teams/team-self/sync") {
+        const sinceRev = Number(u.searchParams.get("sinceRevision") || 0);
+        const sinceHash = u.searchParams.get("sinceManifestHash") || "";
+        const mh = computeManifestHash(teamAssets);
+        if ((sinceHash && sinceHash === mh) || (sinceRev > 0 && sinceRev >= teamRev && !sinceHash)) {
+          return ok({ teamId: "team-self", teamName: "513", revision: teamRev, manifestHash: mh, unchanged: true });
+        }
+        return ok({ teamId: "team-self", teamName: "513", revision: teamRev, manifestHash: mh, unchanged: false, assets: teamAssets });
+      }
+      res.writeHead(404);
+      res.end();
+    });
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  t.after(() => srv.close());
+
+  const wsTeamDir = path.join(rootDir, "team-513-ws");
+  syncManagedAssets(wsTeamDir, [], { scope: "team", workspaceName: "111", teamId: "team-self", teamName: "513", revision: 1 });
+  const studyDir = path.join(rootDir, "study-state");
+  const account = {
+    gatewayOrigin: `http://127.0.0.1:${srv.address().port}`,
+    username: "testuser",
+    apiKey: "k-self",
+    groupKeys: { "free-auto": "sk-fauto1-self" },
+  };
+  const ownerId = owner(account);
+  fs.mkdirSync(studyDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(studyDir, `${ownerId}.workspaces.json`),
+    JSON.stringify({
+      workspaces: [
+        { id: "ws-513", scope: "team", name: "111", dir: wsTeamDir, teamId: "team-self", teamName: "513", autoSyncText: false, syncedRevision: 1, pendingUpdate: null },
+      ],
+      activeWorkspaceId: "ws-513",
+    }),
+    "utf8"
+  );
+
+  let handler = null;
+  const fakeChat = { mainFrame: { id: 1 } };
+  registerStudy({
+    ipcMain: { handle: (_ch, fn) => { handler = fn; } },
+    directory: studyDir,
+    readAccount: () => account,
+    windowOf: () => ({ webContents: {} }),
+    chatOf: () => fakeChat,
+    workspace: () => path.join(rootDir, "default-ws"),
+    workspacesRoot: () => path.join(rootDir, "workspaces"),
+    agentsHome: () => path.join(rootDir, "empty-agents"),
+  });
+
+  const evt = { sender: fakeChat, senderFrame: fakeChat.mainFrame };
+  const upRes = await handler(evt, "collabSaveTeamAsset", {
+    id: ownerId,
+    teamId: "team-self",
+    asset: { kind: "rule", slug: "arch-norm", title: "建筑制图规范", content: "所有图纸必须标注比例尺与指北针。" },
+  });
+  assert.ok(!upRes.error, upRes.error);
+  const wsAfter = upRes.data.workspaces.find((w) => w.id === "ws-513");
+  assert.equal(wsAfter.syncedRevision, 2);
+  assert.equal(wsAfter.pendingUpdate, null, "Self-upload must NOT leave a pendingUpdate sync prompt");
+  assert.equal(wsAfter.syncedManifestHash, computeManifestHash(teamAssets));
+  const agentsMd = fs.readFileSync(path.join(wsTeamDir, "AGENTS.md"), "utf8");
+  assert.equal(agentsMd.includes(NOTICE_START), false, "Self-upload must NOT write pending update notice into AGENTS.md");
+  assert.match(agentsMd, /建筑制图规范/);
+
+  // Subsequent update check immediately reports unchanged: true & hasUpdate: false
+  const chk = await handler(evt, "checkTeamUpdate", { id: ownerId, workspaceId: "ws-513" });
+  assert.equal(chk.data.hasUpdate, false);
+  assert.equal(chk.data.unchanged, true);
+});

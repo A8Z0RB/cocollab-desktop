@@ -16,6 +16,7 @@ const {
   syncManagedAssets,
   syncTeamBinaryFiles,
   syncSingleBinaryFile,
+  recordLocalUploadedBinaryFile,
   getLocalFileSyncStatus,
   computeTeamUpdateDiff,
   writePendingUpdateNotice,
@@ -249,6 +250,35 @@ function registerStudy({
     };
   }
 
+  function reconcileStateWithDiskManifests(state, stateFile) {
+    let dirty = false;
+    for (const ws of state.workspaces || []) {
+      if (!ws || ws.scope !== "team" || !ws.dir) continue;
+      const manifest = readWorkspaceManifest(ws.dir);
+      if (!manifest) continue;
+      const mRev = Number(manifest.revision || 0);
+      const mHash = String(manifest.manifestHash || "");
+      const mSyncedAt = Number(manifest.syncedAt || 0);
+      const revAdvanced = mRev > (ws.syncedRevision || 0);
+      const hashUpdated = Boolean(mHash && mHash !== (ws.syncedManifestHash || "") && mSyncedAt >= (ws.syncedAt || 0));
+      if (revAdvanced || hashUpdated) {
+        if (mRev > (ws.syncedRevision || 0)) ws.syncedRevision = mRev;
+        if (mHash) ws.syncedManifestHash = mHash;
+        if (mSyncedAt > (ws.syncedAt || 0)) ws.syncedAt = mSyncedAt;
+        if (ws.pendingUpdate && (ws.pendingUpdate.revision || 0) <= (ws.syncedRevision || 0)) {
+          ws.pendingUpdate = null;
+          clearPendingUpdateNotice(ws.dir);
+        }
+        dirty = true;
+      } else if (!ws.syncedManifestHash && mHash) {
+        ws.syncedManifestHash = mHash;
+        dirty = true;
+      }
+    }
+    if (dirty && stateFile) writeStateFile(stateFile, state);
+    return dirty;
+  }
+
   async function syncSingleTeamWorkspace(account, state, stateFile, ws, opts = {}) {
     const force = typeof opts === "boolean" ? opts : Boolean(opts.force);
     const includeFiles = typeof opts === "object" && Boolean(opts.includeFiles);
@@ -261,9 +291,10 @@ function registerStudy({
       return { data: { workspace: ws, workspaces: state.workspaces, unchanged: true, archived: true, revision: ws.syncedRevision || 0 } };
     }
     const since = force ? 0 : ws.syncedRevision || 0;
+    const sinceHash = !force && ws.syncedManifestHash ? `&sinceManifestHash=${encodeURIComponent(ws.syncedManifestHash)}` : "";
     const res = await collabRequest(
       account,
-      `/client-api/collab/teams/${encodeURIComponent(ws.teamId)}/sync?sinceRevision=${since}`
+      `/client-api/collab/teams/${encodeURIComponent(ws.teamId)}/sync?sinceRevision=${since}${sinceHash}`
     );
     if (res.error) return res;
     const data = res.data;
@@ -281,6 +312,7 @@ function registerStudy({
         teamName: payload.teamName || ws.teamName,
         school: payload.school || "",
         revision: payload.revision || 1,
+        manifestHash: payload.manifestHash || "",
       });
       let fileSync = { downloaded: 0, skipped: 0, errors: [] };
       if (includeFiles && payload.storageConfigured && (payload.assets || []).some((a) => a.kind === "file")) {
@@ -288,6 +320,7 @@ function registerStudy({
       }
       ws.teamName = payload.teamName || ws.teamName;
       ws.syncedRevision = payload.revision || 1;
+      ws.syncedManifestHash = payload.manifestHash || synced.manifestHash || "";
       ws.syncedAt = synced.syncedAt;
       ws.pendingUpdate = null;
       ws.dismissedRevision = 0;
@@ -300,6 +333,7 @@ function registerStudy({
           workspaces: state.workspaces,
           unchanged: false,
           revision: ws.syncedRevision,
+          manifestHash: ws.syncedManifestHash,
           assetCount: synced.count,
           fileSync,
           fileStatus,
@@ -307,6 +341,8 @@ function registerStudy({
       };
     }
     ws.teamName = data.teamName || ws.teamName;
+    if (data.revision && data.revision > (ws.syncedRevision || 0)) ws.syncedRevision = data.revision;
+    if (data.manifestHash) ws.syncedManifestHash = data.manifestHash;
     ws.syncedAt = Date.now();
     ws.pendingUpdate = null;
     clearPendingUpdateNotice(ws.dir);
@@ -317,6 +353,7 @@ function registerStudy({
         workspaces: state.workspaces,
         unchanged: true,
         revision: ws.syncedRevision,
+        manifestHash: ws.syncedManifestHash || "",
       },
     };
   }
@@ -334,24 +371,34 @@ function registerStudy({
       return { data: { hasUpdate: false, pinned: true, workspace: ws, workspaces: state.workspaces } };
     }
     const since = ws.syncedRevision || 0;
+    const sinceHash = ws.syncedManifestHash ? `&sinceManifestHash=${encodeURIComponent(ws.syncedManifestHash)}` : "";
     const res = await collabRequest(
       account,
-      `/client-api/collab/teams/${encodeURIComponent(ws.teamId)}/sync?sinceRevision=${since}`
+      `/client-api/collab/teams/${encodeURIComponent(ws.teamId)}/sync?sinceRevision=${since}${sinceHash}`
     );
     if (res.error) return res;
     const data = res.data;
     if (data.unchanged) {
+      if (data.revision && data.revision > (ws.syncedRevision || 0)) ws.syncedRevision = data.revision;
+      if (data.manifestHash) ws.syncedManifestHash = data.manifestHash;
       if (ws.pendingUpdate) {
         ws.pendingUpdate = null;
-        writeStateFile(stateFile, state);
       }
+      writeStateFile(stateFile, state);
       clearPendingUpdateNotice(ws.dir);
       return { data: { hasUpdate: false, unchanged: true, workspace: ws, workspaces: state.workspaces } };
     }
-    const diff = computeTeamUpdateDiff(ws.dir, data.assets || [], data.revision || 1, data.teamName || ws.teamName);
+    const diff = computeTeamUpdateDiff(
+      ws.dir,
+      data.assets || [],
+      data.revision || 1,
+      data.teamName || ws.teamName,
+      data.manifestHash || ""
+    );
     ws.teamName = data.teamName || ws.teamName;
     if (!diff.hasChanges) {
       ws.syncedRevision = data.revision || ws.syncedRevision || 1;
+      ws.syncedManifestHash = data.manifestHash || ws.syncedManifestHash || "";
       ws.pendingUpdate = null;
       clearPendingUpdateNotice(ws.dir);
       writeStateFile(stateFile, state);
@@ -366,8 +413,10 @@ function registerStudy({
         teamName: ws.teamName,
         school: data.school || "",
         revision: data.revision || 1,
+        manifestHash: data.manifestHash || "",
       });
       ws.syncedRevision = data.revision || 1;
+      ws.syncedManifestHash = data.manifestHash || synced.manifestHash || "";
       ws.syncedAt = synced.syncedAt;
       ws.pendingUpdate = null;
       ws.dismissedRevision = 0;
@@ -402,11 +451,25 @@ function registerStudy({
     };
   }
 
-  async function syncAllWorkspacesOfTeam(account, state, stateFile, teamId) {
+  /**
+   * After a user-initiated write to team `main` succeeds, immediately write back the latest
+   * server manifest/revision/hash into all non-pinned local team workspaces so the uploader
+   * never gets a false "pending sync" prompt for their own upload.
+   */
+  async function reconcileTeamWorkspacesAfterWrite(account, state, stateFile, teamId, { uploadedBinary = null } = {}) {
     const targets = state.workspaces.filter((w) => w.scope === "team" && w.teamId === teamId && !w.pinned && !w.archived);
     for (const w of targets) {
-      await checkTeamWorkspaceUpdate(account, state, stateFile, w).catch(() => {});
+      if (uploadedBinary?.filePath && uploadedBinary?.fileMeta) {
+        try {
+          recordLocalUploadedBinaryFile(w.dir, uploadedBinary.filePath, uploadedBinary.fileMeta);
+        } catch {}
+      }
+      await syncSingleTeamWorkspace(account, state, stateFile, w, { force: true, includeFiles: false }).catch(() => {});
     }
+    return {
+      workspaces: state.workspaces,
+      wsCountsMap: collectAllWorkspaceCounts(state.workspaces),
+    };
   }
 
   ipcMain.handle("study", async ({ sender, senderFrame }, action, payload = {}) => {
@@ -427,6 +490,7 @@ function registerStudy({
     const stateFile = path.join(directory, `${id}.workspaces.json`);
     const defaultWsDir = typeof workspace === "function" ? workspace() : path.join(getWorkspacesBase(), "personal", "default");
     const state = readStateFile(stateFile, defaultWsDir);
+    reconcileStateWithDiskManifests(state, stateFile);
 
     if (action === "init") {
       writeStateFile(stateFile, state);
@@ -483,6 +547,7 @@ function registerStudy({
           localCounts: entry.local,
           syncedCounts: entry.synced,
           wsCountsMap,
+          workspaces: state.workspaces,
         },
       };
     }
@@ -891,10 +956,18 @@ function registerStudy({
         if (r.error) failed.push(`${item.title}（${r.error}）`);
         else succeeded.push(item.title);
       }
+      let reconciled = null;
       if (!asSubmission && succeeded.length > 0) {
-        await syncAllWorkspacesOfTeam(account, state, stateFile, teamId);
+        reconciled = await reconcileTeamWorkspacesAfterWrite(account, state, stateFile, teamId);
       }
-      return { data: { succeeded, failed } };
+      return {
+        data: {
+          succeeded,
+          failed,
+          workspaces: reconciled?.workspaces || state.workspaces,
+          wsCountsMap: reconciled?.wsCountsMap || collectAllWorkspaceCounts(state.workspaces),
+        },
+      };
     }
 
     if (action === "savePersonalAsset") {
@@ -997,7 +1070,10 @@ function registerStudy({
         method: "POST",
         body: payload.asset,
       });
-      if (!res.error) await syncAllWorkspacesOfTeam(account, state, stateFile, payload.teamId);
+      if (!res.error) {
+        const rec = await reconcileTeamWorkspacesAfterWrite(account, state, stateFile, payload.teamId);
+        res.data = { ...res.data, ...rec };
+      }
       return res;
     }
     if (action === "collabDeleteTeamAsset") {
@@ -1006,7 +1082,10 @@ function registerStudy({
         `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/assets/${encodeURIComponent(payload.assetId)}`,
         { method: "DELETE" }
       );
-      if (!res.error) await syncAllWorkspacesOfTeam(account, state, stateFile, payload.teamId);
+      if (!res.error) {
+        const rec = await reconcileTeamWorkspacesAfterWrite(account, state, stateFile, payload.teamId);
+        res.data = { ...res.data, ...rec };
+      }
       return res;
     }
     if (action === "collabSubmitAsset") {
@@ -1015,19 +1094,105 @@ function registerStudy({
         body: payload.submission,
       });
     }
+    if (action === "collabMergePreview") {
+      return await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/submissions/${encodeURIComponent(payload.subId)}/merge-preview`,
+        { method: "POST", body: {} }
+      );
+    }
     if (action === "collabReviewSubmission") {
       const res = await collabRequest(
         account,
         `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/submissions/${encodeURIComponent(payload.subId)}/review`,
         {
           method: "POST",
-          body: { decision: payload.decision, reviewNote: payload.reviewNote || "", forceOverwrite: Boolean(payload.forceOverwrite) },
+          body: {
+            decision: payload.decision,
+            reviewNote: payload.reviewNote || "",
+            forceOverwrite: Boolean(payload.forceOverwrite),
+            ...(typeof payload.mergedContent === "string" ? { mergedContent: payload.mergedContent } : {}),
+            ...(payload.mergedTitle ? { mergedTitle: payload.mergedTitle } : {}),
+            ...(payload.mergeStrategy ? { mergeStrategy: payload.mergeStrategy } : {}),
+            ...(payload.promoteTitle ? { promoteTitle: payload.promoteTitle } : {}),
+            ...(payload.promoteSlug ? { promoteSlug: payload.promoteSlug } : {}),
+          },
         }
       );
-      if (!res.error && payload.decision === "approve") {
-        await syncAllWorkspacesOfTeam(account, state, stateFile, payload.teamId);
+      const didMutateMain =
+        payload.decision === "approve" ||
+        payload.mergeStrategy === "overwrite_main" ||
+        payload.mergeStrategy === "promote_new";
+      if (!res.error && didMutateMain) {
+        const rec = await reconcileTeamWorkspacesAfterWrite(account, state, stateFile, payload.teamId);
+        res.data = { ...res.data, ...rec };
       }
       return res;
+    }
+    if (action === "collabAssetBranches") {
+      return await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/assets/${encodeURIComponent(payload.assetId)}/branches`
+      );
+    }
+    if (action === "collabCreateBranch") {
+      return await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/assets/${encodeURIComponent(payload.assetId)}/branches`,
+        {
+          method: "POST",
+          body: {
+            name: payload.name || "",
+            derivedFromBranchId: payload.derivedFromBranchId || "",
+            derivedFromRevisionId: payload.derivedFromRevisionId || "",
+          },
+        }
+      );
+    }
+    if (action === "collabSaveMainDraft") {
+      return await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/assets/${encodeURIComponent(payload.assetId)}/main/draft`,
+        { method: "PUT", body: payload.draft || {} }
+      );
+    }
+    if (action === "collabSaveBranchDraft") {
+      return await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/assets/${encodeURIComponent(payload.assetId)}/branches/${encodeURIComponent(payload.branchId)}/draft`,
+        { method: "PUT", body: payload.draft || {} }
+      );
+    }
+    if (action === "collabCommitBranchRevision") {
+      return await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/assets/${encodeURIComponent(payload.assetId)}/branches/${encodeURIComponent(payload.branchId)}/revisions`,
+        { method: "POST", body: payload.revision || {} }
+      );
+    }
+    if (action === "collabSyncBranchMain") {
+      return await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/assets/${encodeURIComponent(payload.assetId)}/branches/${encodeURIComponent(payload.branchId)}/sync-main`,
+        {
+          method: "POST",
+          body: {
+            mode: payload.mode || "apply",
+            ...(typeof payload.resolvedContent === "string" ? { resolvedContent: payload.resolvedContent } : {}),
+            ...(payload.useMainFile !== undefined ? { useMainFile: Boolean(payload.useMainFile) } : {}),
+          },
+        }
+      );
+    }
+    if (action === "collabSubmitBranchMerge") {
+      return await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/assets/${encodeURIComponent(payload.assetId)}/branches/${encodeURIComponent(payload.branchId)}/submit-merge`,
+        {
+          method: "POST",
+          body: { note: payload.note || "", autoCommit: Boolean(payload.autoCommit) },
+        }
+      );
     }
     if (action === "collabCommentSubmission") {
       return await collabRequest(
@@ -1055,7 +1220,10 @@ function registerStudy({
         `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/assets/${encodeURIComponent(payload.assetId)}/revert`,
         { method: "POST", body: { targetVersion: payload.targetVersion, note: payload.note || "" } }
       );
-      if (!res.error) await syncAllWorkspacesOfTeam(account, state, stateFile, payload.teamId);
+      if (!res.error) {
+        const rec = await reconcileTeamWorkspacesAfterWrite(account, state, stateFile, payload.teamId);
+        res.data = { ...res.data, ...rec };
+      }
       return res;
     }
     if (action === "collabArchiveAsset") {
@@ -1064,7 +1232,10 @@ function registerStudy({
         `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/assets/${encodeURIComponent(payload.assetId)}/archive`,
         { method: "POST", body: { archived: payload.archived !== false } }
       );
-      if (!res.error) await syncAllWorkspacesOfTeam(account, state, stateFile, payload.teamId);
+      if (!res.error) {
+        const rec = await reconcileTeamWorkspacesAfterWrite(account, state, stateFile, payload.teamId);
+        res.data = { ...res.data, ...rec };
+      }
       return res;
     }
     if (action === "collabRollbackTeam") {
@@ -1073,7 +1244,10 @@ function registerStudy({
         `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/rollback`,
         { method: "POST", body: { targetRevision: payload.targetRevision, note: payload.note || "" } }
       );
-      if (!res.error) await syncAllWorkspacesOfTeam(account, state, stateFile, payload.teamId);
+      if (!res.error) {
+        const rec = await reconcileTeamWorkspacesAfterWrite(account, state, stateFile, payload.teamId);
+        res.data = { ...res.data, ...rec };
+      }
       return res;
     }
     if (action === "collabArchiveTeam") {
@@ -1165,17 +1339,54 @@ function registerStudy({
       };
       const title = String(payload.title || fileName).trim().slice(0, 80);
       const description = String(payload.description || "").trim().slice(0, 240);
+      if (payload.branchId && payload.assetId) {
+        if (payload.commitBranch) {
+          return await collabRequest(
+            account,
+            `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/assets/${encodeURIComponent(payload.assetId)}/branches/${encodeURIComponent(payload.branchId)}/revisions`,
+            { method: "POST", body: { title, description, content: "", fileMeta, note: payload.note || `上传文件版本：${fileName}` } }
+          );
+        }
+        return await collabRequest(
+          account,
+          `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/assets/${encodeURIComponent(payload.assetId)}/branches/${encodeURIComponent(payload.branchId)}/draft`,
+          { method: "PUT", body: { title, description, content: "", fileMeta } }
+        );
+      }
       if (payload.asSubmission) {
         return await collabRequest(account, `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/submissions`, {
           method: "POST",
-          body: { action: "create", kind: "file", title, description, content: "", fileMeta, note: payload.note || `投稿专业文件：${fileName}` },
+          body: {
+            action: payload.targetAssetId ? "update" : "create",
+            targetAssetId: payload.targetAssetId || "",
+            baseVersion: payload.baseVersion || 0,
+            kind: "file",
+            title,
+            description,
+            content: "",
+            fileMeta,
+            note: payload.note || `投稿专业文件：${fileName}`,
+          },
         });
       }
       const pubRes = await collabRequest(account, `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/assets`, {
         method: "POST",
-        body: { kind: "file", title, description, content: "", fileMeta, changeNote: payload.changeNote || `上传文件：${fileName}` },
+        body: {
+          targetAssetId: payload.targetAssetId || "",
+          kind: "file",
+          title,
+          description,
+          content: "",
+          fileMeta,
+          changeNote: payload.changeNote || `上传文件：${fileName}`,
+        },
       });
-      if (!pubRes.error) await syncAllWorkspacesOfTeam(account, state, stateFile, payload.teamId);
+      if (!pubRes.error) {
+        const rec = await reconcileTeamWorkspacesAfterWrite(account, state, stateFile, payload.teamId, {
+          uploadedBinary: { filePath, fileMeta },
+        });
+        pubRes.data = { ...pubRes.data, ...rec };
+      }
       return pubRes;
     }
     if (action === "collabDownloadTeamFile") {
@@ -1276,7 +1487,8 @@ function registerStudy({
         body: { target: "team", teamId },
       });
       if (!res.error && res.data?.mode === "team_installed") {
-        await syncAllWorkspacesOfTeam(account, state, stateFile, teamId);
+        const rec = await reconcileTeamWorkspacesAfterWrite(account, state, stateFile, teamId);
+        res.data = { ...res.data, ...rec };
       }
       return res;
     }

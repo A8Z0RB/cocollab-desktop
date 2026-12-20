@@ -884,6 +884,8 @@ window.__ModuleLoader__.load({
 
           [data-composer-card] button:has([data-model-id]) [class*="triggerLabel"]{font-weight:600;color:#305485;max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
           [data-composer-card] button:has([data-model-id]){background:#edf3fb;border-radius:10px}
+          :has(> [data-course-library]){height:100% !important;min-height:0 !important;grid-template-rows:auto 1fr !important}
+          [data-course-library]{grid-area:2 / 2 / -1 / 2 !important;min-height:0 !important;height:100% !important;display:flex !important;flex-direction:column !important;overflow:hidden !important}
           [data-course-library] ~ [class*="_regionArea"],[data-course-library] ~ [class*="_panelList"]{display:none!important}
           [data-course-library][data-advanced] ~ [class*="_regionArea"],[data-course-library][data-advanced] ~ [class*="_panelList"]{display:flex!important}
           /* ---- Model Picker: left-aligned model name, right-aligned price ---- */

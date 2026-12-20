@@ -51,6 +51,56 @@ function sanitizeFileName(raw) {
   return base.slice(0, 120) || "attachment.bin";
 }
 
+function normalizeTextContent(raw) {
+  return String(raw || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+}
+
+function sha256Hex(raw) {
+  return crypto.createHash("sha256").update(String(raw || ""), "utf8").digest("hex");
+}
+
+function computeAssetContentSha256(asset) {
+  if (!asset) return "";
+  if (asset.kind === "file") {
+    return String(asset.fileMeta?.sha256 || "").trim().toLowerCase();
+  }
+  if (asset.kind === "link") {
+    return sha256Hex(
+      JSON.stringify({
+        kind: "link",
+        title: String(asset.title || "").trim(),
+        url: String(asset.linkMeta?.url || "").trim(),
+        extractCode: String(asset.linkMeta?.extractCode || "").trim(),
+        content: normalizeTextContent(asset.content),
+      })
+    );
+  }
+  return sha256Hex(
+    JSON.stringify({
+      kind: String(asset.kind || ""),
+      slug: String(asset.slug || ""),
+      title: String(asset.title || "").trim(),
+      description: String(asset.description || "").trim(),
+      content: normalizeTextContent(asset.content),
+    })
+  );
+}
+
+function computeManifestHash(assets = []) {
+  const active = (assets || [])
+    .filter((a) => a && VALID_KINDS.has(a.kind) && a.title && !a.archived)
+    .slice()
+    .sort((a, b) => String(a.id || "").localeCompare(String(b.id || "")))
+    .map((a) => ({
+      id: a.id || `${a.kind}:${sanitizeSlug(a.slug || a.title, a.kind)}`,
+      kind: a.kind,
+      slug: sanitizeSlug(a.slug || a.title, a.kind),
+      revisionId: a.mainHeadRevisionId || a.revisionId || "",
+      contentSha256: a.contentSha256 || computeAssetContentSha256(a),
+    }));
+  return sha256Hex(JSON.stringify(active));
+}
+
 function ensureFrontmatter(name, description, body) {
   const text = String(body || "").trim();
   if (/^---\r?\n[\s\S]*?\r?\n---/.test(text)) return text + "\n";
@@ -340,9 +390,25 @@ function getLocalFileSyncStatus(workspaceDir, assets = []) {
   return status;
 }
 
-function computeTeamUpdateDiff(workspaceDir, remoteAssets = [], remoteRevision = 0, teamName = "") {
+function computeTeamUpdateDiff(workspaceDir, remoteAssets = [], remoteRevision = 0, teamName = "", remoteManifestHash = "") {
   const manifest = readWorkspaceManifest(workspaceDir);
   const localAssets = Array.isArray(manifest?.assets) ? manifest.assets : [];
+  if (remoteManifestHash && manifest?.manifestHash && manifest.manifestHash === remoteManifestHash) {
+    return {
+      hasChanges: false,
+      totalCount: 0,
+      revision: remoteRevision,
+      manifestHash: remoteManifestHash,
+      teamName,
+      added: [],
+      updated: [],
+      removed: [],
+      aiChanges: [],
+      fileChanges: [],
+      summaryText: "",
+      checkedAt: Date.now(),
+    };
+  }
   const localById = new Map(localAssets.map((a) => [a.id, a]));
   const remoteById = new Map((remoteAssets || []).map((a) => [a.id, a]));
 
@@ -361,21 +427,24 @@ function computeTeamUpdateDiff(workspaceDir, remoteAssets = [], remoteRevision =
         version: r.version || 1,
         sizeBytes: r.fileMeta?.sizeBytes || 0,
       });
-    } else if (
-      (r.version || 1) !== (prev.version || 1) ||
-      (r.content || "") !== (prev.content || "") ||
-      (r.fileMeta?.sha256 || "") !== (prev.fileMeta?.sha256 || "") ||
-      (r.linkMeta?.url || "") !== (prev.linkMeta?.url || "") ||
-      (r.linkMeta?.extractCode || "") !== (prev.linkMeta?.extractCode || "")
-    ) {
-      updated.push({
-        id: r.id,
-        kind: r.kind,
-        title: r.title,
-        fromVersion: prev.version || 1,
-        toVersion: r.version || 1,
-        sizeBytes: r.fileMeta?.sizeBytes || 0,
-      });
+    } else {
+      const rRevId = r.mainHeadRevisionId || r.revisionId || "";
+      const pRevId = prev.mainHeadRevisionId || prev.revisionId || "";
+      const rHash = r.contentSha256 || computeAssetContentSha256(r);
+      const pHash = prev.contentSha256 || computeAssetContentSha256(prev);
+      const revChanged = Boolean(rRevId && pRevId && rRevId !== pRevId);
+      const hashChanged = rHash !== pHash;
+      const changed = rRevId && pRevId ? revChanged && hashChanged : hashChanged;
+      if (changed) {
+        updated.push({
+          id: r.id,
+          kind: r.kind,
+          title: r.title,
+          fromVersion: prev.version || 1,
+          toVersion: r.version || 1,
+          sizeBytes: r.fileMeta?.sizeBytes || 0,
+        });
+      }
     }
   }
 
@@ -580,30 +649,36 @@ function syncManagedAssets(workspaceDir, assets = [], meta = {}) {
   updateAgentsMd(workspaceDir, buildAgentsManagedBlock(normalized, { ...meta, fileStatus }));
   clearPendingUpdateNotice(workspaceDir);
 
+  const manifestAssets = normalized.map((a) => ({
+    id: a.id || `${a.kind}:${a.slug}`,
+    kind: a.kind,
+    slug: a.slug,
+    title: a.title,
+    description: a.description || "",
+    tags: Array.isArray(a.tags) ? a.tags : [],
+    version: a.version || 1,
+    revisionId: a.mainHeadRevisionId || a.revisionId || "",
+    mainHeadRevisionId: a.mainHeadRevisionId || a.revisionId || "",
+    contentSha256: a.contentSha256 || computeAssetContentSha256(a),
+    authorName: a.authorName || "",
+    updatedAt: a.updatedAt || Date.now(),
+    content: a.content || "",
+    fileMeta: a.fileMeta || null,
+    linkMeta: a.linkMeta || null,
+  }));
+  const manifestHash = meta.manifestHash || computeManifestHash(manifestAssets);
   const manifest = {
     scope: meta.scope || "personal",
     teamId: meta.teamId || "",
     teamName: meta.teamName || "",
     revision: meta.revision || 0,
+    manifestHash,
     syncedAt: Date.now(),
     files: [...nextFiles],
-    assets: normalized.map((a) => ({
-      id: a.id || `${a.kind}:${a.slug}`,
-      kind: a.kind,
-      slug: a.slug,
-      title: a.title,
-      description: a.description || "",
-      tags: Array.isArray(a.tags) ? a.tags : [],
-      version: a.version || 1,
-      authorName: a.authorName || "",
-      updatedAt: a.updatedAt || Date.now(),
-      content: a.content || "",
-      fileMeta: a.fileMeta || null,
-      linkMeta: a.linkMeta || null,
-    })),
+    assets: manifestAssets,
   };
   writeAtomic(manifestPath, JSON.stringify(manifest, null, 2));
-  return { count: normalized.length, files: manifest.files, syncedAt: manifest.syncedAt };
+  return { count: normalized.length, files: manifest.files, syncedAt: manifest.syncedAt, manifestHash };
 }
 
 /**
@@ -706,6 +781,35 @@ async function syncSingleBinaryFile(workspaceDir, asset, getDownloadUrl, fetchIm
     updateAgentsMd(workspaceDir, buildAgentsManagedBlock(manifest.assets, { ...manifest, fileStatus }));
   }
   return { downloaded: true, alreadyLatest: false, fileName: fname, localPath: dest };
+}
+
+/**
+ * Records a binary file just uploaded by the local user directly into .cocollab/files/
+ * and .cocollab/file-hashes.json so their workspace immediately reflects it as synced.
+ */
+function recordLocalUploadedBinaryFile(workspaceDir, sourceFilePath, fileMeta) {
+  if (!workspaceDir || !sourceFilePath || !fileMeta?.fileName || !fileMeta?.sha256) return null;
+  if (!fs.existsSync(sourceFilePath)) return null;
+  const filesDir = path.join(workspaceDir, ".cocollab", "files");
+  const hashMapPath = path.join(workspaceDir, ".cocollab", "file-hashes.json");
+  fs.mkdirSync(filesDir, { recursive: true });
+  const fname = sanitizeFileName(fileMeta.fileName);
+  const dest = path.join(filesDir, fname);
+  if (path.resolve(sourceFilePath) !== path.resolve(dest)) {
+    const buf = fs.readFileSync(sourceFilePath);
+    const tmp = `${dest}.tmp.${process.pid}`;
+    fs.writeFileSync(tmp, buf);
+    fs.renameSync(tmp, dest);
+  }
+  const localHashes = readLocalFileHashes(workspaceDir);
+  localHashes[fname] = String(fileMeta.sha256).toLowerCase();
+  writeAtomic(hashMapPath, JSON.stringify(localHashes, null, 2));
+  const manifest = readWorkspaceManifest(workspaceDir);
+  if (manifest?.assets) {
+    const fileStatus = getLocalFileSyncStatus(workspaceDir, manifest.assets);
+    updateAgentsMd(workspaceDir, buildAgentsManagedBlock(manifest.assets, { ...manifest, fileStatus }));
+  }
+  return { fileName: fname, localPath: dest };
 }
 
 function readWorkspaceManifest(workspaceDir) {
@@ -1348,9 +1452,13 @@ function deleteLocalAiAsset(workspaceDir, slugOrKey) {
 
 module.exports = {
   sanitizeSlug,
+  normalizeTextContent,
+  computeAssetContentSha256,
+  computeManifestHash,
   syncManagedAssets,
   syncTeamBinaryFiles,
   syncSingleBinaryFile,
+  recordLocalUploadedBinaryFile,
   getLocalFileSyncStatus,
   computeTeamUpdateDiff,
   writePendingUpdateNotice,
