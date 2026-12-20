@@ -27,7 +27,7 @@ const LOCAL_RULES_START = "<!-- COCOLLAB:LOCAL_RULES:START -->";
 const LOCAL_RULES_END = "<!-- COCOLLAB:LOCAL_RULES:END -->";
 const VALID_KINDS = new Set(["skill", "workflow", "rule", "doc", "file", "link"]);
 const MAX_LOCAL_BACKUPS = 5;
-const KIND_ZH = { rule: "规范", skill: "方法与流程", workflow: "方法与流程", doc: "资料与模板", link: "外链资料", file: "附件模板" };
+const KIND_ZH = { rule: "规范", skill: "Skill", workflow: "工作流", doc: "资料", link: "外链", file: "文件" };
 
 function fmtBytesShort(n) {
   if (!n) return "";
@@ -110,18 +110,22 @@ function buildAgentsManagedBlock(assets, meta = {}) {
     }
   }
 
-  if (skills.length || workflows.length) {
-    lines.push("\n## 二、方法与流程（遇到对应任务时按需调用）");
+  if (skills.length) {
+    lines.push("\n## 二、Skills（专业能力模块，遇到对应任务时按需调用）");
     for (const s of skills) {
       lines.push(`- \`${s.slug}\`（**${s.title}**）：${s.description || "已同步至 .agents/skills/"}`);
     }
+  }
+
+  if (workflows.length) {
+    lines.push("\n## 三、工作流（固定多步执行流程，按步骤推进）");
     for (const w of workflows) {
-      lines.push(`- **${w.title}**（\`.cocollab/workflows/${w.slug}.md\`）：${w.description || "标准化执行步骤"}`);
+      lines.push(`- **${w.title}**（\`.cocollab/workflows/${w.slug}.md\`）：${w.description || "标准化多步执行流程"}`);
     }
   }
 
   if (docs.length || links.length || files.length) {
-    lines.push("\n## 三、资料与模板（参考文档 / 外链 / 专业附件）");
+    lines.push("\n## 四、资料（参考文档 / 外链 / 专业附件）");
     if (docs.length) {
       lines.push("\n### 在线文本资料");
       for (const d of docs) {
@@ -839,13 +843,22 @@ function validateAssetSubmissionFormat(item = {}, rawText = null) {
 
 function buildAssetFormatPrompt(item = {}) {
   const kind = String(item.kind || "skill");
-  const catLabel = kind === "rule" ? "规范与要求（rule）" : kind === "doc" ? "资料与模板（doc）" : "方法与流程（skill）";
+  const catLabel =
+    kind === "rule"
+      ? "规范（rule）"
+      : kind === "workflow"
+        ? "工作流（workflow）"
+        : kind === "doc"
+          ? "资料（doc）"
+          : "Skill（skill）";
   const bodyGuide =
     kind === "rule"
-      ? "正文用清晰的分点条款写出每次对话必须遵守的规范要求（如 ## 核心要求 / ## 禁忌与格式），保留原意且可直接约束 AI。"
-      : kind === "doc"
-        ? "正文整理为结构清晰的 Markdown 参考文档（含标题、要点、模板或示例），保留全部有效信息。"
-        : "正文整理为标准的 Cocollab Skill 执行指南（建议包含 ## 适用场景、## 执行步骤、## 输出与检查标准），不要在正文中手写 YAML 头（系统会自动生成标准 Frontmatter）。";
+      ? "正文用清晰的分点条款写出每次对话必须遵守的规范要求（如 ## 必须遵守 / ## 禁止事项 / ## 示例），保留原意且可直接约束 AI。"
+      : kind === "workflow"
+        ? "正文整理为标准多步骤工作流（包含 ## 适用目标、## 前置准备、## 执行步骤 Step 1/2/3… 每步含具体动作与产出、## 验收标准），保留全部有效步骤。"
+        : kind === "doc"
+          ? "正文整理为结构清晰的 Markdown 参考文档（含标题、要点、模板或示例），保留全部有效信息。"
+          : "正文整理为标准的 Cocollab Skill 能力模块（包含 ## 适用场景与触发条件、## 核心方法与执行细则、## 输入输出约定、## 注意事项），不要在正文中手写 YAML 头（系统会自动生成标准 Frontmatter）。";
   return {
     system: [
       "你是 Cocollab 协作资产格式化助手。你的任务是把用户或 AI 在工作中产出的原始草稿/非标准文件，转换为严格符合 Cocollab 提交标准的 JSON。",
@@ -884,9 +897,17 @@ function parseNormalizedAssetJson(rawText, fallback = {}) {
     ? parsed.tags.map((t) => String(t || "").trim().slice(0, 20)).filter(Boolean).slice(0, 5)
     : [];
   if (!title || !content) throw new Error("AI 返回内容缺少标题或正文");
+  const kind =
+    fallback.kind === "rule"
+      ? "rule"
+      : fallback.kind === "workflow"
+        ? "workflow"
+        : fallback.kind === "doc"
+          ? "doc"
+          : "skill";
   return {
-    kind: fallback.kind === "rule" ? "rule" : fallback.kind === "doc" ? "doc" : "skill",
-    slug: fallback.source === "agents_custom" ? sanitizeSlug(title, "rule") : sanitizeSlug(fallback.slug || title, fallback.kind || "skill"),
+    kind,
+    slug: fallback.source === "agents_custom" ? sanitizeSlug(title, "rule") : sanitizeSlug(fallback.slug || title, kind),
     title,
     description,
     tags,
@@ -956,7 +977,7 @@ function scanLocalWorkspaceAssets(workspaceDir, opts = {}) {
   const isTeamWs = manifest?.scope === "team";
 
   const byKey = new Map();
-  const groupOf = (k) => (k === "rule" ? "rule" : k === "skill" || k === "workflow" ? "method" : "material");
+  const groupOf = (k) => (k === "rule" ? "rule" : k === "skill" ? "skill" : k === "workflow" ? "workflow" : "material");
 
   const put = (item, { onlyIfAbsent = false } = {}) => {
     const k = `${item.kind}:${item.slug}`;
@@ -1111,7 +1132,7 @@ function scanLocalWorkspaceAssets(workspaceDir, opts = {}) {
             key: `skill:${slug}`,
             id: `skill:${slug}`,
             kind: "skill",
-            group: "method",
+            group: "skill",
             slug,
             title: parsed.name || slug,
             description: parsed.description || "",
@@ -1171,7 +1192,7 @@ function scanLocalWorkspaceAssets(workspaceDir, opts = {}) {
               key: `skill:${slug}`,
               id: `global:skill:${slug}`,
               kind: "skill",
-              group: "method",
+              group: "skill",
               slug,
               title: parsed.name || slug,
               description: parsed.description || "",
@@ -1239,9 +1260,11 @@ function saveLocalAiAsset(workspaceDir, input = {}) {
   const kind =
     rawCat === "rule"
       ? "rule"
-      : rawCat === "method" || rawCat === "skill" || rawCat === "workflow"
-        ? "skill"
-        : "doc";
+      : rawCat === "workflow"
+        ? "workflow"
+        : rawCat === "skill" || rawCat === "method"
+          ? "skill"
+          : "doc";
   const title = String(input.title || "").trim().slice(0, 80);
   const content = String(input.content || "").trim();
   const description = String(input.description || "").trim().slice(0, 240);
@@ -1260,9 +1283,11 @@ function saveLocalAiAsset(workspaceDir, input = {}) {
     const relPath =
       kind === "skill"
         ? `.agents/skills/${res.asset.slug}/SKILL.md`
-        : kind === "rule"
-          ? `.cocollab/rules/${res.asset.slug}.md`
-          : `.cocollab/docs/${res.asset.slug}.md`;
+        : kind === "workflow"
+          ? `.cocollab/workflows/${res.asset.slug}.md`
+          : kind === "rule"
+            ? `.cocollab/rules/${res.asset.slug}.md`
+            : `.cocollab/docs/${res.asset.slug}.md`;
     return { asset: res.asset, relPath, scope: "personal" };
   }
 
@@ -1270,8 +1295,17 @@ function saveLocalAiAsset(workspaceDir, input = {}) {
   let relPath;
   if (kind === "skill") {
     relPath = path.join(".agents", "skills", slug, "SKILL.md");
-    const bodyWithHeading = /^#|---/.test(content) ? content : `# ${title}\n\n${content}`;
+    const bodyWithHeading = /^#\s|^---/.test(content) ? content : `# ${title}\n\n${content}`;
     writeAtomic(path.join(workspaceDir, relPath), ensureFrontmatter(slug, description || title, bodyWithHeading));
+  } else if (kind === "workflow") {
+    relPath = path.join(".cocollab", "workflows", `${slug}.md`);
+    const wfDoc = `# ${title}\n\n${description ? `> ${description}\n\n` : ""}${content}\n`;
+    writeAtomic(path.join(workspaceDir, relPath), wfDoc);
+    const companionSkill = path.join(".agents", "skills", `workflow-${slug}`, "SKILL.md");
+    writeAtomic(
+      path.join(workspaceDir, companionSkill),
+      ensureFrontmatter(`workflow-${slug}`, `工作流：${description || title}`, wfDoc)
+    );
   } else if (kind === "rule") {
     relPath = path.join(".cocollab", "rules", `${slug}.md`);
     writeAtomic(path.join(workspaceDir, relPath), `# ${title}\n\n${description ? `> ${description}\n\n` : ""}${content}\n`);
@@ -1298,9 +1332,9 @@ function deleteLocalAiAsset(workspaceDir, slugOrKey) {
       x.slug.toLowerCase() === q ||
       x.title.toLowerCase() === q
   );
-  if (!target) throw new Error("未找到对应的本地规范、方法或资料");
+  if (!target) throw new Error("未找到对应的本地条目");
   if (target.source === "team_synced") {
-    throw new Error("该资料属于团队同步内容，不能直接从本地删除（如需调整请在团队中修改或归档）");
+    throw new Error("该条目属于团队同步内容，不能直接从本地删除（如需调整请在团队中修改或归档）");
   }
   if (target.source === "agents_custom") {
     throw new Error("AGENTS.md 中的个人手写区块请直接编辑 AGENTS.md，不支持整块删除");
@@ -1314,6 +1348,9 @@ function deleteLocalAiAsset(workspaceDir, slugOrKey) {
     }
   }
   safeUnlinkWithin(workspaceDir, target.relPath);
+  if (target.kind === "workflow") {
+    safeUnlinkWithin(workspaceDir, path.join(".agents", "skills", `workflow-${target.slug}`, "SKILL.md"));
+  }
   if (target.kind === "rule") syncLocalRulesToAgentsMd(workspaceDir);
   return { deleted: target };
 }

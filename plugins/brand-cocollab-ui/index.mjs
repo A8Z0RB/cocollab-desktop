@@ -509,21 +509,21 @@ export function apply(ctx) {
       return json.data;
     };
 
-    const KIND_CAT_ZH = { rule: "规范与要求", skill: "方法与流程", workflow: "方法与流程", doc: "资料与模板", link: "资料与模板（外链）" };
-    const SRC_ZH = { ai_disk: "本地/AI新建", agents_custom: "AGENTS.md自定义", personal: "个人工作区", global_skill: "本机全局方法", global_rule: "本机全局规范", team_synced: "团队已同步" };
+    const KIND_CAT_ZH = { rule: "规范", skill: "Skill", workflow: "工作流", doc: "资料", link: "外链" };
+    const SRC_ZH = { ai_disk: "本地/AI新建", agents_custom: "AGENTS.md自定义", personal: "本地自建", global_skill: "本机全局Skill", global_rule: "本机全局规范", team_synced: "团队已同步" };
 
-    // 1. List existing local rules, methods/workflows, docs & joined teams
+    // 1. List existing local rules, skills, workflows, docs & joined teams
     scope.tools.register(
       defineTool({
         name: "collab_list_assets",
         description:
-          "列出当前工作区与本机全局目录中所有现有的「规范与要求列表」「方法与流程列表」「资料与模板列表」（包括本地 .agents/skills、全局 skills、.cocollab/rules 和 AGENTS.md 自定义规范），以及用户当前已加入的团队列表。",
+          "列出当前工作区与本机全局目录中所有现有的「规范」「Skills」「工作流」「资料」（包括本地 .agents/skills、全局 skills、.cocollab/workflows、.cocollab/rules 和 AGENTS.md 自定义规范），以及用户当前已加入的团队列表。",
         parameters: {
           type: "object",
           properties: {
             category: {
               type: "string",
-              description: "可选筛选：all（全部）、rule（规范与要求）、method（方法与流程）、material（资料与模板）",
+              description: "可选筛选：all（全部）、rule（规范）、skill（Skills）、workflow（工作流）、material（资料）",
             },
             includeTeams: {
               type: "boolean",
@@ -547,16 +547,17 @@ export function apply(ctx) {
             lines.push(`所属团队：${manifest.teamName}（teamId: ${manifest.teamId}，本地同步至第 ${manifest.revision || 0} 次变更）`);
           }
           const groups = [
-            ["rule", "一、本地规范列表（规范与要求）"],
-            ["method", "二、本地方法与流程列表（Skills / 流程）"],
-            ["material", "三、本地资料与模板列表"],
+            ["rule", "一、规范列表"],
+            ["skill", "二、Skills 列表"],
+            ["workflow", "三、工作流列表"],
+            ["material", "四、资料列表"],
           ];
           for (const [gKey, gTitle] of groups) {
-            if (cat !== "all" && cat && cat !== gKey && !(gKey === "method" && (cat === "skill" || cat === "workflow"))) continue;
+            if (cat !== "all" && cat && cat !== gKey) continue;
             const bucket = filtered.filter((x) => x.group === gKey);
             lines.push(`\n${gTitle}（${bucket.length} 项）：`);
             if (bucket.length === 0) {
-              lines.push("- （暂无；可使用 collab_save_local_asset 创建）");
+              lines.push("- （暂无；可通过对话引导后使用 collab_save_local_asset 创建）");
             } else {
               for (const item of bucket) {
                 const fmtTag = item.formatCheck?.ok
@@ -586,25 +587,25 @@ export function apply(ctx) {
       })
     );
 
-    // 2. Create or update a local rule, method/workflow, or doc in current workspace
+    // 2. Create or update a local rule, skill, workflow, or doc in current workspace
     scope.tools.register(
       defineTool({
         name: "collab_save_local_asset",
         description:
-          "在当前工作区中创建或更新一条「规范与要求」(rule)、「方法与流程」(method) 或「资料与模板」(material)，自动按 Cocollab 标准格式写入工作区目录，立即在工作区列表与上传选择器中可见。",
+          "在当前工作区中创建或更新一条「规范」(rule)、「Skill」(skill)、「工作流」(workflow) 或「资料」(doc)，自动按 Cocollab 标准格式写入工作区目录，立即在本地列表与团队上传选择器中可见。",
         parameters: {
           type: "object",
           properties: {
             category: {
               type: "string",
-              description: "分类：rule（规范与要求，每次对话遵守）、method（方法与流程，写入 .agents/skills/ 按需调用）、material（资料与模板，写入 .cocollab/docs/）",
+              description: "分类：rule（规范，写入 .cocollab/rules/ 并注入 AGENTS.md）、skill（Skill 能力模块，写入 .agents/skills/<slug>/SKILL.md）、workflow（多步工作流，写入 .cocollab/workflows/ 与配套 skill）、doc（文本资料）",
               required: true,
             },
-            title: { type: "string", description: "简明清晰的中文标题（如：课题组论文格式规范、实验误差分析三步法）", required: true },
-            description: { type: "string", description: "一句话说明适用场景与作用" },
-            content: { type: "string", description: "完整 Markdown 正文内容", required: true },
+            title: { type: "string", description: "简明清晰的中文标题（≤80字，如：课题组论文格式规范、LaTeX 公式核对、文献精读三步流）", required: true },
+            description: { type: "string", description: "一句话说明触发场景与作用（≤240字，Skill 与工作流必填）" },
+            content: { type: "string", description: "严格符合该类型标准结构的 Markdown 正文内容", required: true },
             tags: { type: "string", description: "可选标签，空格分隔" },
-            slug: { type: "string", description: "可选英文或中文短标识（更新已有条目时保持同 slug）" },
+            slug: { type: "string", description: "可选英文或中文短标识（迭代优化已有条目时保持同 slug）" },
           },
         },
         result: {
@@ -833,9 +834,16 @@ export function apply(ctx) {
         "- When the user explicitly asks to skip testing or verification, do not run exploratory environment or test commands; create the requested deliverable directly.",
         "",
         "Cocollab Workspace & Team Collaboration Tools:",
-        "- You can use `collab_list_assets`, `collab_save_local_asset`, `collab_delete_local_asset`, `collab_upload_to_team`, and `collab_sync_team_workspace` to manage rules (规范与要求), methods/workflows (方法与流程), and reference materials (资料与模板).",
-        "- **Strict Creation Standard**: Whenever you create or refine a reusable Skill / method / workflow or Rule during work, ALWAYS use `collab_save_local_asset` (or write strictly compliant files): concise Chinese title (≤80 chars), clear one-line trigger description (≤240 chars, required for skills), structured Markdown body (for skills: YAML frontmatter `name` + `description`, `# 标题`, `## 适用场景`, `## 执行步骤`, `## 输出要求`; for rules: `# 标题`, `> 一句话说明`, bulleted concrete rules), and ZERO secrets/API keys/personal IDs.",
-        "- **Format Conversion**: When `collab_list_assets` shows `⚠待整理` or the user asks to convert an existing non-standard skill/rule/AGENTS.md snippet to submission format, read its content, restructure and sanitize it to strict Cocollab standard, and save it via `collab_save_local_asset` before uploading.",
+        "- You can use `collab_list_assets`, `collab_save_local_asset`, `collab_delete_local_asset`, `collab_upload_to_team`, and `collab_sync_team_workspace` to manage four distinct categories: **规范** (`rule`), **Skills** (`skill`), **工作流** (`workflow`), and **资料** (`doc`).",
+        "- **Standard Guided Creation & Iteration Flow**: Whenever the user wants to create or refine a **规范**, **Skill**, or **工作流** (including triggered from Cocollab's guided creation entry), follow this structured 4-step workflow:",
+        "  1. **明确意图（1-2 个精准问题）**：如果用户还没说明具体场景，只问 1-2 个最关键问题（适用场景/触发条件、核心输入输出或关键约束）；若信息已够则直接进入第 2 步。",
+        "  2. **按类型输出标准结构草案**：",
+        "     - **Skill (`skill`)**：明确触发条件 `description` + `# 标题` + `## 适用场景与触发条件` + `## 核心执行方法` + `## 输入与输出约定` + `## 边界与注意事项`（系统会自动写入标准 YAML Frontmatter）。",
+        "     - **工作流 (`workflow`)**：明确适用目标 `description` + `# 标题` + `## 前置准备` + `## 执行步骤`（分 Step 1/2/3… 每步含动作与明确产出）+ `## 验收与异常处理`。",
+        "     - **规范 (`rule`)**：明确适用范围 `description` + `# 标题` + `## 必须遵守` + `## 禁止事项` + `## 格式/验收示例`（精炼可执行）。",
+        "  3. **标准落盘**：调用 `collab_save_local_asset` 保存到本地工作区，确保零密钥/零学号隐私、标题 ≤80 字、简介 ≤240 字。",
+        "  4. **持续打磨**：保存后告知用户可以在当前对话继续提修改建议反复优化（更新时复用同一 `slug` 即可无损覆盖新版），满意后可直接勾选上传到团队或让你协助上传。",
+        "- **Format Conversion**: When `collab_list_assets` shows `⚠待整理` or the user asks to convert an existing non-standard skill/workflow/rule/AGENTS.md snippet to submission format, read its content, restructure and sanitize it to strict Cocollab standard, and save it via `collab_save_local_asset`.",
         "- Before calling `collab_upload_to_team`, confirm the target team and items with the user unless explicitly named; never upload secrets or personal privacy data.",
       ].join("\n"),
     });

@@ -692,7 +692,7 @@ window.__ModuleLoader__.load({
       };
 
       const openWorkspace=async e=>{
-        const {dir,title,forceNewSession}=JSON.parse(e.detail||'{}');
+        const {dir,title,forceNewSession,initialPrompt}=JSON.parse(e.detail||'{}');
         if(!dir)return;
         try{
           const targetNorm=normPath(dir);
@@ -711,6 +711,18 @@ window.__ModuleLoader__.load({
             sid=await ctx.sessions.create({workspaceId:ws.workspaceId});
           }
           ctx.uiWorkspace.openSession(sid);
+          if(initialPrompt && typeof initialPrompt==='string' && initialPrompt.trim()){
+            setTimeout(async()=>{
+              try{
+                await ctx.sessions.using(sid,{source:'controllerOperation'},async ref=>{
+                  await ref.ready;
+                  await ref.binding.session.prompt([{type:'text',text:initialPrompt.trim()}],'queue');
+                });
+              }catch(promptErr){
+                console.warn('[cocollab] auto prompt fallback:',promptErr);
+              }
+            },180);
+          }
           emit('opened',{ok:true,dir,workspaceId:ws.workspaceId,sessionId:sid});
         }catch(err){
           emit('opened',{ok:false,dir,error:err?.message||'切换工作区失败'});

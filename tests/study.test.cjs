@@ -388,6 +388,37 @@ test("validateAssetSubmissionFormat flags missing frontmatter & secrets; parseNo
   assert.equal(validateAssetSubmissionFormat(normalized).ok, true);
 });
 
+test("saveLocalAiAsset and scanLocalWorkspaceAssets keep Skills and Workflows cleanly separated", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ws-skill-wf-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const { scanLocalWorkspaceAssets, saveLocalAiAsset, deleteLocalAiAsset } = require("../electron/workspace-sync.cjs");
+
+  syncManagedAssets(dir, [], { scope: "team", workspaceName: "建模区", teamId: "t1", teamName: "建模队", revision: 1 });
+  const wf = saveLocalAiAsset(dir, {
+    category: "workflow",
+    title: "论文提交前核查流",
+    description: "投稿前按 3 步检查图表、公式与参考文献",
+    content: "## Step 1\n检查公式\n\n## Step 2\n检查三线表\n\n## Step 3\n核对参考文献",
+  });
+  const sk = saveLocalAiAsset(dir, {
+    category: "skill",
+    title: "LaTeX 排版润色",
+    description: "统一 LaTeX 数学符号与图表宏包",
+    content: "## 适用场景\n整理国赛论文源码时调用。\n\n## 核心方法\n统一使用 booktabs 三线表。",
+  });
+  assert.ok(fs.existsSync(path.join(dir, wf.relPath)));
+  assert.ok(fs.existsSync(path.join(dir, ".agents", "skills", `workflow-${wf.asset.slug}`, "SKILL.md")));
+  assert.ok(fs.existsSync(path.join(dir, sk.relPath)));
+
+  const items = scanLocalWorkspaceAssets(dir);
+  assert.ok(items.some((x) => x.group === "workflow" && x.kind === "workflow" && x.title === "论文提交前核查流"));
+  assert.ok(items.some((x) => x.group === "skill" && x.kind === "skill" && x.title === "LaTeX 排版润色"));
+
+  deleteLocalAiAsset(dir, wf.asset.id);
+  assert.equal(fs.existsSync(path.join(dir, wf.relPath)), false);
+  assert.equal(fs.existsSync(path.join(dir, ".agents", "skills", `workflow-${wf.asset.slug}`, "SKILL.md")), false);
+});
+
 test("owner isolates accounts by gateway origin and identity", () => {
   const a = owner({ gatewayOrigin: "https://a.example", username: "alice", apiKey: "k1" });
   const b = owner({ gatewayOrigin: "https://a.example", username: "bob", apiKey: "k2" });

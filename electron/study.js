@@ -32,10 +32,10 @@
     return n + " B";
   };
 
-  const KIND_LABELS = { rule: "规范与要求", skill: "方法与流程", workflow: "方法与流程", doc: "资料与模板", link: "资料与模板", file: "资料与模板" };
-  const KIND_BADGE = { rule: "badge warn", skill: "badge", workflow: "badge", doc: "badge muted", link: "badge ok", file: "badge muted" };
-  const GROUP_LABELS = { rule: "规范与要求", method: "方法与流程", material: "资料与模板" };
-  const assetGroup = (k) => (k === "rule" ? "rule" : k === "skill" || k === "workflow" ? "method" : "material");
+  const KIND_LABELS = { rule: "规范", skill: "Skill", workflow: "工作流", doc: "资料", link: "外链", file: "文件" };
+  const KIND_BADGE = { rule: "badge warn", skill: "badge", workflow: "badge ok", doc: "badge muted", link: "badge ok", file: "badge muted" };
+  const GROUP_LABELS = { rule: "规范", skill: "Skills", workflow: "工作流", material: "资料" };
+  const assetGroup = (k) => (k === "rule" ? "rule" : k === "skill" ? "skill" : k === "workflow" ? "workflow" : "material");
   const matchesGroup = (k, g) => !g || assetGroup(k) === g || k === g;
   const ROLE_LABELS = { owner: "负责人 / 导师", admin: "管理员", member: "成员" };
 
@@ -177,7 +177,7 @@
     showArchivedSidebar: false,
     workspaces: [],
     activeWorkspaceId: "",
-    activeWsCounts: { rule: 0, method: 0, material: 0 },
+    activeWsCounts: { rule: 0, skill: 0, workflow: 0, material: 0 },
     dshState: { activeSessionId: "", activeWorkspacePath: "", workspaces: [], rows: [] },
     me: null,
     meError: "",
@@ -237,6 +237,8 @@
     globe: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20ZM2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z",
     tools: "M4 4H10V10H4ZM14 4H20V10H14ZM4 14H10V20H4ZM17 14V20M14 17H20",
     rule: "M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11",
+    skill: "M12 2L2 7l10 5 10-5-10-5ZM2 17l10 5 10-5M2 12l10 5 10-5",
+    workflow: "M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM18 9a9 9 0 0 1-9 9",
     method: "M12 2L2 7l10 5 10-5-10-5ZM2 17l10 5 10-5M2 12l10 5 10-5",
     material: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8ZM14 2v6h6M8 13h8M8 17h5",
     sparkle: "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z",
@@ -436,7 +438,7 @@
     }
   }
 
-  function openDshWorkspace(ws, forceNewSession = false) {
+  function openDshWorkspace(ws, forceNewSession = false, initialPrompt = "") {
     if (!ws?.dir) return;
     document.dispatchEvent(
       new CustomEvent("collab:openWorkspace", {
@@ -444,9 +446,31 @@
           dir: ws.dir,
           title: ws.scope === "team" ? `[团队] ${ws.teamName} · ${ws.name}` : ws.name,
           forceNewSession,
+          initialPrompt: initialPrompt || "",
         }),
       })
     );
+  }
+
+  async function startChatAssetWorkflow(ws, kind, existingItem = null) {
+    const targetWs = ws || activeWorkspace();
+    if (!targetWs) return notice("请先创建一个工作区");
+    const k = kind === "rule" ? "rule" : kind === "workflow" ? "workflow" : "skill";
+    const label = k === "rule" ? "规范" : k === "workflow" ? "工作流" : "Skill";
+    const prompt = existingItem
+      ? `我想在当前工作区迭代优化本地${label}「${existingItem.title}」（标识：${existingItem.slug}）。请先查看它当前内容，简要点出可优化方向并问我本次想改进什么；修改确认后用同一标识通过 collab_save_local_asset 保存新版。`
+      : k === "rule"
+        ? "我想在当前工作区创建一条新的「规范」。请按 Cocollab 规范创建流程先简短问我 1-2 个关键问题，生成符合提交标准的草案供我确认，再用 collab_save_local_asset 写入本地（之后我可以继续在对话里优化它）。"
+        : k === "workflow"
+          ? "我想在当前工作区创建一个新的「工作流」。请按 Cocollab 工作流创建流程先简短问我 1-2 个关键问题（目标与关键环节），拆解为带明确步骤与产出的标准工作流草案，确认后用 collab_save_local_asset 保存到本地（之后可以持续优化）。"
+          : "我想在当前工作区创建一个新的「Skill」。请按 Cocollab Skill 创建流程先简短问我 1-2 个关键问题（适用场景、触发条件与核心方法），生成带标准结构的 Skill 草案，确认后用 collab_save_local_asset 写入本地 .agents/skills/（之后可以持续优化）。";
+    state.activeWorkspaceId = targetWs.id;
+    const setRes = await call("setActiveWorkspace", { workspaceId: targetWs.id });
+    if (setRes?.data?.counts) state.activeWsCounts = setRes.data.counts;
+    closePage();
+    openDshWorkspace(targetWs, true, prompt);
+    updateHeroBadge();
+    notice(`已进入「${targetWs.name}」对话，由 AI 引导${existingItem ? "优化" : "创建"}${label}`);
   }
 
   async function activateWorkspace(ws, forceNewSession = false) {
@@ -706,14 +730,17 @@
           ? `<div class="sec-head">
                <small class="clip" title="当前工作区：${esc(aw.name)}">当前工作区</small>
              </div>
-             <button class="entry ${state.page === "wsAssets" && state.wsAssetsWsId === aw.id && state.wsAssetsKind === "rule" ? "selected" : ""}" data-do="openWsCategory" data-wid="${esc(aw.id)}" data-kind="rule" title="规范与要求：每次对话 AI 始终遵守">
+             <button class="entry ${state.page === "wsAssets" && state.wsAssetsWsId === aw.id && state.wsAssetsKind === "rule" ? "selected" : ""}" data-do="openWsCategory" data-wid="${esc(aw.id)}" data-kind="rule" title="规范：每次对话 AI 始终遵守的规则">
                ${icon("rule", 15)}<span class="clip">规范</span><span class="badge muted">${state.activeWsCounts?.rule ?? 0}</span>
              </button>
-             <button class="entry ${state.page === "wsAssets" && state.wsAssetsWsId === aw.id && state.wsAssetsKind === "method" ? "selected" : ""}" data-do="openWsCategory" data-wid="${esc(aw.id)}" data-kind="method" title="方法与流程：工作区及本机 Skills，按需调用">
-               ${icon("method", 15)}<span class="clip">方法与流程</span><span class="badge muted">${state.activeWsCounts?.method ?? 0}</span>
+             <button class="entry ${state.page === "wsAssets" && state.wsAssetsWsId === aw.id && state.wsAssetsKind === "skill" ? "selected" : ""}" data-do="openWsCategory" data-wid="${esc(aw.id)}" data-kind="skill" title="Skills：专业能力模块，按需调用">
+               ${icon("skill", 15)}<span class="clip">Skills</span><span class="badge muted">${state.activeWsCounts?.skill ?? 0}</span>
              </button>
-             <button class="entry ${state.page === "wsAssets" && state.wsAssetsWsId === aw.id && state.wsAssetsKind === "material" ? "selected" : ""}" data-do="openWsCategory" data-wid="${esc(aw.id)}" data-kind="material" title="资料与模板：参考文档、外链与专业附件">
-               ${icon("material", 15)}<span class="clip">资料与模板</span><span class="badge muted">${state.activeWsCounts?.material ?? 0}</span>
+             <button class="entry ${state.page === "wsAssets" && state.wsAssetsWsId === aw.id && state.wsAssetsKind === "workflow" ? "selected" : ""}" data-do="openWsCategory" data-wid="${esc(aw.id)}" data-kind="workflow" title="工作流：固定多步骤标准执行流程">
+               ${icon("workflow", 15)}<span class="clip">工作流</span><span class="badge muted">${state.activeWsCounts?.workflow ?? 0}</span>
+             </button>
+             <button class="entry ${state.page === "wsAssets" && state.wsAssetsWsId === aw.id && state.wsAssetsKind === "material" ? "selected" : ""}" data-do="openWsCategory" data-wid="${esc(aw.id)}" data-kind="material" title="资料：参考文档、网盘外链与专业附件">
+               ${icon("material", 15)}<span class="clip">资料</span><span class="badge muted">${state.activeWsCounts?.material ?? 0}</span>
              </button>`
           : ""
       }
@@ -804,7 +831,8 @@
           <div class="row wrap" style="margin-top:8px">
             ${needsFormat ? `<button class="sm pill-ai ico-btn" data-do="aiNormalizeAsset" data-wid="${esc(workspaceId)}" data-aid="${esc(assetRef)}" title="让 AI 按提交标准转换格式（${esc(fmtIssues)}）">${icon("sparkle", 13)}AI 规范化</button>` : ""}
             ${cardUploadable ? `<button class="sm primary" data-do="uploadSingleLocalToTeam" data-wid="${esc(workspaceId)}" data-aid="${esc(assetRef)}" title="选择目标团队上传此条目">上传</button>` : ""}
-            ${cardEditable ? `<button class="sm" data-do="editLocalAsset" data-wid="${esc(workspaceId)}" data-aid="${esc(assetRef)}">编辑</button>` : ""}
+            ${cardEditable && a.kind !== "doc" ? `<button class="sm ico-btn" data-do="refineInChat" data-wid="${esc(workspaceId)}" data-aid="${esc(assetRef)}" title="跳转到工作区对话，由 AI 协助迭代优化">${icon("sparkle", 13)}对话优化</button>` : ""}
+            ${cardEditable ? `<button class="sm" data-do="editLocalAsset" data-wid="${esc(workspaceId)}" data-aid="${esc(assetRef)}" title="微调文本内容">编辑</button>` : ""}
             ${cardEditable ? `<button class="sm danger" data-do="delLocalAsset" data-wid="${esc(workspaceId)}" data-aid="${esc(assetRef)}">删除</button>` : ""}
             ${teamId ? `<button class="sm" data-do="openAssetHistory" data-tid="${esc(teamId)}" data-aid="${esc(a.id)}" title="查看与恢复历史版本">历史</button>` : ""}
             ${isTeamAdmin && !teamArchived && !isFile ? `<button class="sm" data-do="editTeamAsset" data-tid="${esc(teamId)}" data-aid="${esc(a.id)}">编辑</button>` : ""}
@@ -844,18 +872,21 @@
         const unpulledCount = fileAssets.filter((a) => !state.wsFileStatus[a.id]?.downloaded || state.wsFileStatus[a.id]?.outdated).length;
         const pu = isTeam && !ws.pinned && !ws.archived ? ws.pendingUpdate : null;
         const ruleCnt = state.wsAssetsList.filter((a) => matchesGroup(a.kind, "rule")).length;
-        const methodCnt = state.wsAssetsList.filter((a) => matchesGroup(a.kind, "method")).length;
+        const skillCnt = state.wsAssetsList.filter((a) => matchesGroup(a.kind, "skill")).length;
+        const wfCnt = state.wsAssetsList.filter((a) => matchesGroup(a.kind, "workflow")).length;
         const matCnt = state.wsAssetsList.filter((a) => matchesGroup(a.kind, "material")).length;
         const tabTip = {
-          rule: "每次对话 AI 始终遵守；支持本地自建、AI 生成、AGENTS.md 自定义与团队同步",
-          method: "遇到对应任务时 AI 按需调用；包含工作区 .agents/skills/、工作流及本机全局方法",
-          material: "参考文本、网盘外链与专业附件；只有资料与模板需要选择本地文件上传",
-          all: "当前工作区全部规范、方法与流程及资料模板",
+          rule: "规范：每次对话 AI 始终遵守；点击「对话创建」由 AI 按标准流程引导创建并持续优化",
+          skill: "Skills：专业能力模块（.agents/skills/ 及本机全局），按需调用；在对话中由 AI 引导创建并持续打磨",
+          workflow: "工作流：固定多步骤标准流程（.cocollab/workflows/）；在对话中由 AI 引导拆解并持续优化",
+          material: "资料：参考文档、网盘外链与专业附件；仅资料支持选择本地文件上传到团队",
+          all: "当前工作区全部规范、Skills、工作流与资料",
         }[activeTab] || "";
         const emptyHint = {
-          rule: "暂无规范 · 可新建或在对话中让 AI 生成",
-          method: "暂无方法与流程 · 可新建、从公共区下载或让 AI 沉淀",
-          material: "暂无资料与模板",
+          rule: "暂无规范 · 点上方「对话创建」由 AI 引导按标准流程生成",
+          skill: "暂无 Skills · 点上方「对话创建」由 AI 引导生成，或去公共区下载",
+          workflow: "暂无工作流 · 点上方「对话创建」由 AI 拆解标准步骤",
+          material: "暂无资料",
           all: "暂无条目",
         }[activeTab] || "暂无条目";
 
@@ -898,26 +929,31 @@
 
           <div class="tabs">
             <button class="${activeTab === "rule" ? "active" : ""}" data-do="wsKind" data-kind="rule" title="每次对话始终遵守的规范">规范 (${ruleCnt})</button>
-            <button class="${activeTab === "method" ? "active" : ""}" data-do="wsKind" data-kind="method" title="工作区与本机 Skills / 流程">方法与流程 (${methodCnt})</button>
-            <button class="${activeTab === "material" ? "active" : ""}" data-do="wsKind" data-kind="material" title="参考文档、网盘外链与专业附件">资料与模板 (${matCnt})</button>
+            <button class="${activeTab === "skill" ? "active" : ""}" data-do="wsKind" data-kind="skill" title="专业能力模块（Skills）">Skills (${skillCnt})</button>
+            <button class="${activeTab === "workflow" ? "active" : ""}" data-do="wsKind" data-kind="workflow" title="固定多步骤执行流程">工作流 (${wfCnt})</button>
+            <button class="${activeTab === "material" ? "active" : ""}" data-do="wsKind" data-kind="material" title="参考文档、网盘外链与专业附件">资料 (${matCnt})</button>
             <button class="${activeTab === "all" ? "active" : ""}" data-do="wsKind" data-kind="all">全部 (${state.wsAssetsList.length})</button>
           </div>
 
           <div class="row wrap" style="margin-bottom:10px">
             ${
               activeTab === "rule"
-                ? `<button class="primary sm" data-do="openNewLocalAsset" data-wid="${esc(ws.id)}" data-kind="rule" title="新建本地规范">＋ 新建</button>
+                ? `<button class="primary sm ico-btn" data-do="createInChat" data-wid="${esc(ws.id)}" data-kind="rule" title="跳转到对话，由 AI 按标准流程引导创建规范并可持续优化">${icon("sparkle", 13)}对话创建</button>
                    ${teams.length ? `<button class="sm ico-btn" data-do="openLocalPickerFromWs" data-wid="${esc(ws.id)}" data-group="rule" title="从规范列表勾选上传到团队">${icon("upload", 13)}上传到团队</button>` : ""}`
-                : activeTab === "method"
-                  ? `<button class="primary sm" data-do="openNewLocalAsset" data-wid="${esc(ws.id)}" data-kind="skill" title="新建本地方法与流程">＋ 新建</button>
-                     ${teams.length ? `<button class="sm ico-btn" data-do="openLocalPickerFromWs" data-wid="${esc(ws.id)}" data-group="method" title="从方法列表勾选上传到团队">${icon("upload", 13)}上传到团队</button>` : ""}`
-                  : activeTab === "material"
-                    ? `${isTeam ? `<button class="primary sm ico-btn" data-do="uploadTeamFile" data-tid="${esc(ws.teamId)}" data-sub="${(state.me?.teams || []).find((x) => x.id === ws.teamId)?.isAdmin ? "0" : "1"}" title="选择本地文件直传团队存储">${icon("upload", 13)}上传文件</button>` : ""}
-                       <button class="sm ${isTeam ? "" : "primary"}" data-do="openNewLocalAsset" data-wid="${esc(ws.id)}" data-kind="doc" title="新建本地文本资料">＋ 文本</button>
-                       ${teams.length ? `<button class="sm" data-do="openLocalPickerFromWs" data-wid="${esc(ws.id)}" data-group="material" title="选择本地文本资料上传到团队">上传文本</button>` : ""}`
-                    : `<button class="primary sm" data-do="openNewLocalAsset" data-wid="${esc(ws.id)}" data-kind="rule" title="新建本地规范">＋ 规范</button>
-                       <button class="sm" data-do="openNewLocalAsset" data-wid="${esc(ws.id)}" data-kind="skill" title="新建本地方法与流程">＋ 方法</button>
-                       ${teams.length ? `<button class="sm ico-btn" data-do="openLocalPickerFromWs" data-wid="${esc(ws.id)}" data-group="" title="勾选本地条目批量上传到团队">${icon("upload", 13)}上传</button>` : ""}`
+                : activeTab === "skill"
+                  ? `<button class="primary sm ico-btn" data-do="createInChat" data-wid="${esc(ws.id)}" data-kind="skill" title="跳转到对话，由 AI 按标准流程引导创建 Skill 并可持续优化">${icon("sparkle", 13)}对话创建</button>
+                     ${teams.length ? `<button class="sm ico-btn" data-do="openLocalPickerFromWs" data-wid="${esc(ws.id)}" data-group="skill" title="从 Skills 列表勾选上传到团队">${icon("upload", 13)}上传到团队</button>` : ""}`
+                  : activeTab === "workflow"
+                    ? `<button class="primary sm ico-btn" data-do="createInChat" data-wid="${esc(ws.id)}" data-kind="workflow" title="跳转到对话，由 AI 按标准流程引导创建工作流并可持续优化">${icon("sparkle", 13)}对话创建</button>
+                       ${teams.length ? `<button class="sm ico-btn" data-do="openLocalPickerFromWs" data-wid="${esc(ws.id)}" data-group="workflow" title="从工作流列表勾选上传到团队">${icon("upload", 13)}上传到团队</button>` : ""}`
+                    : activeTab === "material"
+                      ? `${isTeam ? `<button class="primary sm ico-btn" data-do="uploadTeamFile" data-tid="${esc(ws.teamId)}" data-sub="${(state.me?.teams || []).find((x) => x.id === ws.teamId)?.isAdmin ? "0" : "1"}" title="选择本地文件直传团队存储">${icon("upload", 13)}上传文件</button>` : ""}
+                         <button class="sm ${isTeam ? "" : "primary"}" data-do="openNewLocalAsset" data-wid="${esc(ws.id)}" data-kind="doc" title="新建本地文本资料">＋ 文本</button>
+                         ${teams.length ? `<button class="sm" data-do="openLocalPickerFromWs" data-wid="${esc(ws.id)}" data-group="material" title="选择本地文本资料上传到团队">上传文本</button>` : ""}`
+                      : `<button class="primary sm ico-btn" data-do="createInChat" data-wid="${esc(ws.id)}" data-kind="skill" title="跳转到对话创建 Skill">${icon("sparkle", 13)}创建 Skill</button>
+                         <button class="sm ico-btn" data-do="createInChat" data-wid="${esc(ws.id)}" data-kind="workflow" title="跳转到对话创建工作流">${icon("workflow", 13)}创建工作流</button>
+                         <button class="sm ico-btn" data-do="createInChat" data-wid="${esc(ws.id)}" data-kind="rule" title="跳转到对话创建规范">${icon("rule", 13)}创建规范</button>
+                         ${teams.length ? `<button class="sm ico-btn" data-do="openLocalPickerFromWs" data-wid="${esc(ws.id)}" data-group="" title="勾选本地条目批量上传到团队">${icon("upload", 13)}上传</button>` : ""}`
             }
             <div class="grow"></div>
             <span class="q-hint" title="${esc(tabTip)}">?</span>
@@ -1011,32 +1047,32 @@
           const subFlag = t.isAdmin ? "0" : "1";
           const actionBtns = !t.archived
             ? state.teamAssetKind === "rule"
-              ? `<button class="primary sm ico-btn" data-do="openLocalPickerFromTeam" data-tid="${esc(t.id)}" data-group="rule" title="从本地规范列表勾选${verb}">${icon("upload", 13)}${verb}规范</button>
-                 <button class="sm" data-do="${t.isAdmin ? "openNewTeamAsset" : "openSubmitTeamAsset"}" data-tid="${esc(t.id)}" data-kind="rule" title="直接新建规范">＋ 新建</button>`
-              : state.teamAssetKind === "method"
-                ? `<button class="primary sm ico-btn" data-do="openLocalPickerFromTeam" data-tid="${esc(t.id)}" data-group="method" title="从本地方法与流程列表勾选${verb}">${icon("upload", 13)}${verb}方法</button>
-                   <button class="sm" data-do="${t.isAdmin ? "openNewTeamAsset" : "openSubmitTeamAsset"}" data-tid="${esc(t.id)}" data-kind="skill" title="直接新建方法与流程">＋ 新建</button>`
-                : state.teamAssetKind === "material"
-                  ? `<button class="primary sm ico-btn" data-do="uploadTeamFile" data-tid="${esc(t.id)}" data-sub="${subFlag}" title="选择本地文件直传团队网盘/对象存储">${icon("upload", 13)}${verb}文件</button>
-                     <button class="sm ico-btn" data-do="${t.isAdmin ? "openNewTeamLink" : "openSubmitTeamLink"}" data-tid="${esc(t.id)}" title="添加飞书、腾讯文档或网盘分享外链">${icon("link", 13)}外链</button>
-                     <button class="sm" data-do="${t.isAdmin ? "openNewTeamAsset" : "openSubmitTeamAsset"}" data-tid="${esc(t.id)}" data-kind="doc" title="新建在线文本资料">＋ 文本</button>
-                     <button class="sm plain" data-do="openLocalPickerFromTeam" data-tid="${esc(t.id)}" data-group="material" title="从本地文本资料列表选择${verb}">选本地</button>`
-                  : `<button class="primary sm ico-btn" data-do="openLocalPickerFromTeam" data-tid="${esc(t.id)}" data-group="rule" title="从本地规范列表选择${verb}">${icon("rule", 13)}${verb}规范</button>
-                     <button class="primary sm ico-btn" data-do="openLocalPickerFromTeam" data-tid="${esc(t.id)}" data-group="method" title="从本地方法与流程列表选择${verb}">${icon("method", 13)}${verb}方法</button>
-                     <button class="sm ico-btn" data-do="uploadTeamFile" data-tid="${esc(t.id)}" data-sub="${subFlag}" title="选择本地文件上传到团队存储">${icon("upload", 13)}${verb}文件</button>
-                     <button class="sm ico-btn" data-do="${t.isAdmin ? "openNewTeamLink" : "openSubmitTeamLink"}" data-tid="${esc(t.id)}" title="添加网盘或在线文档外链">${icon("link", 13)}外链</button>`
+              ? `<button class="primary sm ico-btn" data-do="openLocalPickerFromTeam" data-tid="${esc(t.id)}" data-group="rule" title="从本地规范列表选择${verb}">${icon("upload", 13)}${verb}规范</button>`
+              : state.teamAssetKind === "skill"
+                ? `<button class="primary sm ico-btn" data-do="openLocalPickerFromTeam" data-tid="${esc(t.id)}" data-group="skill" title="从本地 Skills 列表选择${verb}">${icon("upload", 13)}${verb} Skill</button>`
+                : state.teamAssetKind === "workflow"
+                  ? `<button class="primary sm ico-btn" data-do="openLocalPickerFromTeam" data-tid="${esc(t.id)}" data-group="workflow" title="从本地工作流列表选择${verb}">${icon("upload", 13)}${verb}工作流</button>`
+                  : state.teamAssetKind === "material"
+                    ? `<button class="primary sm ico-btn" data-do="uploadTeamFile" data-tid="${esc(t.id)}" data-sub="${subFlag}" title="选择本地文件直传团队网盘/对象存储">${icon("upload", 13)}${verb}文件</button>
+                       <button class="sm ico-btn" data-do="${t.isAdmin ? "openNewTeamLink" : "openSubmitTeamLink"}" data-tid="${esc(t.id)}" title="添加飞书、腾讯文档或网盘分享外链">${icon("link", 13)}外链</button>
+                       <button class="sm plain" data-do="openLocalPickerFromTeam" data-tid="${esc(t.id)}" data-group="material" title="从本地文本资料列表选择${verb}">选本地</button>`
+                    : `<button class="primary sm ico-btn" data-do="openLocalPickerFromTeam" data-tid="${esc(t.id)}" data-group="rule" title="从本地规范列表选择${verb}">${icon("rule", 13)}${verb}规范</button>
+                       <button class="primary sm ico-btn" data-do="openLocalPickerFromTeam" data-tid="${esc(t.id)}" data-group="skill" title="从本地 Skills 列表选择${verb}">${icon("skill", 13)}${verb} Skill</button>
+                       <button class="primary sm ico-btn" data-do="openLocalPickerFromTeam" data-tid="${esc(t.id)}" data-group="workflow" title="从本地工作流列表选择${verb}">${icon("workflow", 13)}${verb}工作流</button>
+                       <button class="sm ico-btn" data-do="uploadTeamFile" data-tid="${esc(t.id)}" data-sub="${subFlag}" title="选择本地文件上传到团队存储">${icon("upload", 13)}${verb}文件</button>
+                       <button class="sm ico-btn" data-do="${t.isAdmin ? "openNewTeamLink" : "openSubmitTeamLink"}" data-tid="${esc(t.id)}" title="添加网盘或在线文档外链">${icon("link", 13)}外链</button>`
             : "";
           tabBody = `
             <div class="row wrap" style="margin-bottom:8px">
               <div class="chip-bar grow" style="margin:0">
-                ${["", "rule", "method", "material"]
+                ${["", "rule", "skill", "workflow", "material"]
                   .map(
                     (g) =>
-                      `<button class="chip ${state.teamAssetKind === g ? "active" : ""}" data-do="teamAssetKind" data-kind="${g}">${g ? (g === "rule" ? "规范" : g === "method" ? "方法与流程" : "资料与模板") : "全部"} (${g ? (t.assets || []).filter((a) => matchesGroup(a.kind, g)).length : (t.assets || []).length})</button>`
+                      `<button class="chip ${state.teamAssetKind === g ? "active" : ""}" data-do="teamAssetKind" data-kind="${g}">${g ? GROUP_LABELS[g] : "全部"} (${g ? (t.assets || []).filter((a) => matchesGroup(a.kind, g)).length : (t.assets || []).length})</button>`
                   )
                   .join("")}
               </div>
-              <span class="q-hint" title="规范与方法直接从本地列表勾选上传；资料与模板支持选本地文件直传或添加外链">?</span>
+              <span class="q-hint" title="规范、Skills 与工作流请在工作区对话中创建打磨后，从本地列表选择上传；资料支持直接选本地文件或添加外链">?</span>
             </div>
             ${actionBtns ? `<div class="row wrap" style="margin:6px 0 10px">${actionBtns}</div>` : ""}
             ${
@@ -1091,7 +1127,7 @@
           const subs = t.submissions || [];
           tabBody = `
             <div class="row wrap" style="margin-bottom:10px">
-              ${!t.archived ? `<button class="primary sm ico-btn" data-do="openLocalPickerFromTeam" data-tid="${esc(t.id)}" data-group="" title="从本地列表选择投稿">${icon("upload", 13)}选择投稿</button><button class="sm" data-do="openSubmitTeamAsset" data-tid="${esc(t.id)}" title="现场新建并投稿">＋ 新建</button>` : ""}
+              ${!t.archived ? `<button class="primary sm ico-btn" data-do="openLocalPickerFromTeam" data-tid="${esc(t.id)}" data-group="" title="从本地列表选择投稿">${icon("upload", 13)}选择投稿</button>` : ""}
               <div class="grow"></div>
               <span class="q-hint" title="审阅或跟踪成员投稿、修订建议与归档建议；修改类自动标出红删绿增对比">?</span>
             </div>
@@ -1456,7 +1492,7 @@
             ${allSchools.map((sc) => { const cnt = schools.find((x) => x.name === sc)?.count; return `<button class="chip ${state.hubSchool === sc ? "active" : ""}" data-do="hubSchool" data-school="${esc(sc)}">${esc(sc)}${cnt != null ? ` (${cnt})` : ""}</button>`; }).join("")}
           </div>
           <div class="chip-bar">
-            ${["", "rule", "method", "material"].map((g) => `<button class="chip ${state.hubKind === g ? "active" : ""}" data-do="hubKind" data-kind="${g}">${g ? (g === "rule" ? "规范" : g === "method" ? "方法与流程" : "资料与模板") : "全部"}</button>`).join("")}
+            ${["", "rule", "skill", "workflow", "material"].map((g) => `<button class="chip ${state.hubKind === g ? "active" : ""}" data-do="hubKind" data-kind="${g}">${g ? GROUP_LABELS[g] : "全部"}</button>`).join("")}
             <span style="width:8px"></span>
             <button class="chip ${state.hubSort === "latest" ? "active" : ""}" data-do="hubSort" data-sort="latest">最新</button>
             <button class="chip ${state.hubSort === "popular" ? "active" : ""}" data-do="hubSort" data-sort="popular">热门</button>
@@ -1534,11 +1570,12 @@
             const canLink = ["team_direct", "team_submit", "resubmit"].includes(ed.mode);
             const initCarrier = a.kind === "link" ? "link" : "doc";
             return `
-          <label class="field">分类（按 AI 与团队使用方式）
+          <label class="field">分类
             <select id="edCategory" ${a.id || ed.mode === "resubmit" ? "disabled" : ""}>
-              <option value="rule" ${initCat === "rule" ? "selected" : ""}>规范与要求 — 每次对话都要遵守的规矩（始终生效）</option>
-              <option value="method" ${initCat === "method" ? "selected" : ""}>方法与流程 — 做某类任务的步骤与套路（AI 按需调用）</option>
-              <option value="material" ${initCat === "material" ? "selected" : ""}>资料与模板 — 供查阅或套用的文档 / 网盘外链</option>
+              <option value="rule" ${initCat === "rule" ? "selected" : ""}>规范（每次对话始终遵守）</option>
+              <option value="skill" ${initCat === "skill" ? "selected" : ""}>Skill（专业能力模块）</option>
+              <option value="workflow" ${initCat === "workflow" ? "selected" : ""}>工作流（固定多步流程）</option>
+              <option value="material" ${initCat === "material" ? "selected" : ""}>资料（参考文档 / 外链）</option>
             </select>
           </label>
           ${
@@ -1628,22 +1665,29 @@
       const pkHead =
         pk.filterGroup === "rule"
           ? `${verb}规范`
-          : pk.filterGroup === "method"
-            ? `${verb}方法与流程`
-            : pk.filterGroup === "material"
-              ? `${verb}文本资料`
-              : `选择${verb}`;
+          : pk.filterGroup === "skill"
+            ? `${verb} Skill`
+            : pk.filterGroup === "workflow"
+              ? `${verb}工作流`
+              : pk.filterGroup === "material"
+                ? `${verb}文本资料`
+                : `选择${verb}`;
       const pkTip =
-        "从本地工作区与全局列表勾选上传；若检测到格式不符（如缺少 YAML 头、简介或含隐私字段），可点「AI 规范化」一键转换后再提交。";
+        "从本地工作区与全局列表勾选上传；新建规范、Skill 或工作流请在对话中由 AI 按标准流程引导创建。格式不符可点「AI 规范化」一键转换。";
+      const isChatCreatable = pk.filterGroup !== "material";
       area.innerHTML = `
-        ${topBar}
-        <div class="row wrap" style="margin-top:8px">
-          <button class="plain sm" data-do="closePicker">← 返回</button>
+        <div class="row wrap">
+          <button class="plain sm" data-do="closePicker" title="返回上一页">← 返回</button>
           <h1 style="margin:0;font-size:21px">${esc(pkHead)}</h1>
           <span class="q-hint" title="${esc(pkTip)}">?</span>
           <div class="grow"></div>
-          <button class="sm" data-do="pickerCreateNewInCategory" title="不从列表选，现场新建一条直接${verb}">＋ 新建</button>
-          ${pk.filterGroup === "material" && targetTeam ? `<button class="sm ico-btn" data-do="uploadTeamFile" data-tid="${esc(targetTeam.id)}" data-sub="${targetTeam.isAdmin ? "0" : "1"}" title="选择本地文件上传到团队存储">${icon("upload", 13)}选文件</button>` : ""}
+          ${
+            isChatCreatable
+              ? `<button class="sm pill-ai ico-btn" data-do="pickerCreateInChat" title="跳转到工作区对话，由 AI 按标准流程引导创建并持续优化">${icon("sparkle", 13)}对话创建</button>`
+              : targetTeam
+                ? `<button class="sm ico-btn" data-do="uploadTeamFile" data-tid="${esc(targetTeam.id)}" data-sub="${targetTeam.isAdmin ? "0" : "1"}" title="选择本地文件上传到团队存储">${icon("upload", 13)}选文件</button>`
+                : ""
+          }
         </div>
         <div class="card compact" style="margin-top:12px">
           <div class="grid2">
@@ -1664,8 +1708,8 @@
           </div>
           <div class="row wrap" style="margin-top:10px">
             <div class="chip-bar grow" style="margin:0">
-              ${["rule", "method", "material", ""]
-                .map((g) => `<button class="chip ${pk.filterGroup === g ? "active" : ""}" data-do="pickerFilter" data-group="${g}">${g ? (g === "rule" ? "规范" : g === "method" ? "方法与流程" : "文本") : "全部"} (${g ? (pk.items || []).filter((x) => matchesGroup(x.kind, g)).length : (pk.items || []).length})</button>`)
+              ${["rule", "skill", "workflow", "material", ""]
+                .map((g) => `<button class="chip ${pk.filterGroup === g ? "active" : ""}" data-do="pickerFilter" data-group="${g}">${g ? (g === "material" ? "文本" : GROUP_LABELS[g]) : "全部"} (${g ? (pk.items || []).filter((x) => matchesGroup(x.kind, g)).length : (pk.items || []).length})</button>`)
                 .join("")}
             </div>
             <button class="sm ico-btn" data-do="pickerRefresh" title="重新扫描本地文件">${icon("sync", 13)}刷新</button>
@@ -1679,8 +1723,13 @@
             : filtered.length === 0
               ? `<div class="note row wrap">
                    <span class="grow">当前分类暂无本地条目</span>
-                   <button class="primary sm" data-do="pickerCreateNewLocal" title="先保存到本地列表">＋ 新建本地</button>
-                   <button class="sm" data-do="pickerCreateNewInCategory" title="直接新建并${verb}">＋ 直接${verb}</button>
+                   ${
+                     isChatCreatable
+                       ? `<button class="primary sm ico-btn" data-do="pickerCreateInChat" title="跳转到工作区对话，由 AI 按标准流程引导创建">${icon("sparkle", 13)}去对话创建</button>`
+                       : targetTeam
+                         ? `<button class="primary sm ico-btn" data-do="uploadTeamFile" data-tid="${esc(targetTeam.id)}" data-sub="${targetTeam.isAdmin ? "0" : "1"}" title="选择本地文件直传团队存储">${icon("upload", 13)}选本地文件</button>`
+                         : ""
+                   }
                  </div>`
               : filtered
                   .map((it) => {
@@ -2192,9 +2241,28 @@
           notice("已提交归档建议给导师/管理员");
           state.teamTab = "submissions"; await loadTeamDetail(b.dataset.tid); return;
         }
+        case "createInChat": {
+          const ws = state.workspaces.find((w) => w.id === b.dataset.wid) || activeWorkspace();
+          await startChatAssetWorkflow(ws, b.dataset.kind || "skill", null);
+          return;
+        }
+        case "refineInChat": {
+          const ws = state.workspaces.find((w) => w.id === b.dataset.wid) || activeWorkspace();
+          const ref = b.dataset.aid;
+          const item = state.wsAssetsList.find((x) => x.key === ref || x.id === ref);
+          await startChatAssetWorkflow(ws, item?.kind || "skill", item || null);
+          return;
+        }
+        case "pickerCreateInChat": {
+          const pk = state.uploadPicker;
+          const ws = state.workspaces.find((w) => w.id === pk?.sourceWsId) || activeWorkspace();
+          const kind = pk?.filterGroup === "rule" ? "rule" : pk?.filterGroup === "workflow" ? "workflow" : "skill";
+          await startChatAssetWorkflow(ws, kind, null);
+          return;
+        }
         case "openNewPersonalAsset":
         case "openNewLocalAsset":
-          state.editor = { mode: "local", workspaceId: b.dataset.wid, asset: { kind: b.dataset.kind || "skill" } }; showPage("assetEditor"); return;
+          state.editor = { mode: "local", workspaceId: b.dataset.wid, asset: { kind: b.dataset.kind || "doc" } }; showPage("assetEditor"); return;
         case "editPersonalAsset":
         case "editLocalAsset": {
           const ref = b.dataset.aid;
@@ -2509,13 +2577,13 @@
           const kind =
             cat === "rule"
               ? "rule"
-              : cat === "method"
-                ? ed.asset?.kind === "workflow"
+              : cat === "skill"
+                ? "skill"
+                : cat === "workflow"
                   ? "workflow"
-                  : "skill"
-                : carrier === "link"
-                  ? "link"
-                  : "doc";
+                  : carrier === "link"
+                    ? "link"
+                    : "doc";
           const title = area.querySelector("#edTitle")?.value.trim() || "";
           const description = area.querySelector("#edDesc")?.value.trim() || "";
           const tags = area.querySelector("#edTags")?.value.trim() || "";
@@ -2686,7 +2754,7 @@
       } else {
         await initData();
         const aw = activeWorkspace();
-        menu.innerHTML = `<small>${esc(aw ? (aw.scope === "team" ? `团队 · ${aw.teamName} / ${aw.name}` : `个人 · ${aw.name}`) : "工作区")}</small><button data-act="wsRule">本地规范列表</button><button data-act="wsMethod">本地方法与流程列表</button><button data-act="wsMaterial">工作区资料与模板</button>${aw?.scope === "team" ? '<button data-act="syncNow">立即同步团队最新资料</button>' : ""}<button data-act="hub">逛逛全校公共资源区</button><button data-act="teams">创建或加入团队</button><hr><small>默认生图模型</small><select aria-label="默认生图模型">${p.models.map(([v, l]) => `<option value="${esc(v)}" ${v === p.image ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+        menu.innerHTML = `<small>${esc(aw ? (aw.scope === "team" ? `团队 · ${aw.teamName} / ${aw.name}` : `个人 · ${aw.name}`) : "工作区")}</small><button data-act="wsRule">规范</button><button data-act="wsSkill">Skills</button><button data-act="wsWorkflow">工作流</button><button data-act="wsMaterial">资料</button>${aw?.scope === "team" ? '<button data-act="syncNow">同步团队</button>' : ""}<button data-act="hub">学校公共区</button><button data-act="teams">加入 / 创建团队</button><hr><small>默认生图模型</small><select aria-label="默认生图模型">${p.models.map(([v, l]) => `<option value="${esc(v)}" ${v === p.image ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
         menu.querySelector("select").onchange = (ev) => { if (ev.isTrusted) call("image", { model: ev.target.value }); };
       }
       menu.onclick = async (ev) => {
@@ -2697,10 +2765,10 @@
         if (act === "profile") return showPage("profile");
         if (act === "hub") { state.hubDetail = null; showPage("hub"); return loadHub(); }
         if (act === "teams") { state.joinTab = "code"; return showPage("teamsJoin"); }
-        if (act === "wsRule" || act === "wsMethod" || act === "wsMaterial" || act === "wsAssets") {
+        if (act === "wsRule" || act === "wsSkill" || act === "wsWorkflow" || act === "wsMaterial" || act === "wsAssets") {
           const aw = activeWorkspace();
           if (aw) {
-            state.wsAssetsKind = act === "wsMethod" ? "method" : act === "wsMaterial" ? "material" : "rule";
+            state.wsAssetsKind = act === "wsSkill" ? "skill" : act === "wsWorkflow" ? "workflow" : act === "wsMaterial" ? "material" : "rule";
             state.wsAssetsWsId = aw.id;
             showPage("wsAssets");
             return loadWorkspaceAssets(aw.id);
