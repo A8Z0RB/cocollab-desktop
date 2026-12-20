@@ -32,9 +32,88 @@
     return n + " B";
   };
 
-  const KIND_LABELS = { skill: "方法 Skill", workflow: "工作流", rule: "规范", doc: "文档", file: "专业文件" };
-  const KIND_BADGE = { skill: "badge", workflow: "badge ok", rule: "badge warn", doc: "badge muted", file: "badge" };
+  const KIND_LABELS = { skill: "方法 Skill", workflow: "工作流", rule: "规范", doc: "文档", link: "外链资料", file: "专业文件" };
+  const KIND_BADGE = { skill: "badge", workflow: "badge ok", rule: "badge warn", doc: "badge muted", link: "badge ok", file: "badge" };
   const ROLE_LABELS = { owner: "负责人 / 导师", admin: "管理员", member: "成员" };
+
+  const STORAGE_PRESETS = {
+    jianguoyun: {
+      mode: "webdav",
+      label: "坚果云 WebDAV（推荐·最简单免费免绑卡）",
+      endpoint: "https://dav.jianguoyun.com/dav",
+      tip: "网页登录坚果云 → 右上角账户信息 → 安全选项 → 第三方应用管理 → 添加应用，把生成的「应用密码」填在下方（不是登录密码）。免费版免绑卡、国内极速。",
+    },
+    bitiful: {
+      mode: "s3",
+      label: "缤纷云 Bitiful S4（推荐·50GB免费免绑卡）",
+      endpoint: "https://s3.bitiful.net",
+      region: "cn-east-1",
+      pathStyle: true,
+      tip: "访问 bitiful.com 手机号+支付宝实名即可开通，常态免费 50 GiB 存储 + 10 GB/月流量，免信用卡、免自购域名。",
+    },
+    qiniu: {
+      mode: "s3",
+      label: "七牛云 Kodo（10GB免费·免域名）",
+      endpoint: "https://s3.cn-east-1.qiniucs.com",
+      region: "cn-east-1",
+      pathStyle: true,
+      tip: "支付宝实名即享 10 GB 存储 + 10 GB/月流量。华东用 s3.cn-east-1.qiniucs.com，华北 cn-north-1，华南 cn-south-1；在「密钥管理」取 AK/SK，无需绑定域名。",
+    },
+    supabase: {
+      mode: "s3",
+      label: "Supabase Storage（1GB免费·GitHub免实名）",
+      endpoint: "",
+      region: "ap-southeast-1",
+      pathStyle: true,
+      tip: "GitHub 账号一键登录，免绑卡免实名。Endpoint 填 https://<项目ID>.supabase.co/storage/v1/s3，在 Storage → Settings 生成 S3 Access Key。",
+    },
+    cos: {
+      mode: "s3",
+      label: "腾讯云 COS（微信实名·新人50GB）",
+      endpoint: "https://cos.ap-shanghai.myqcloud.com",
+      region: "ap-shanghai",
+      pathStyle: false,
+      tip: "微信/支付宝实名即可，新人有 50 GB（6个月）免费存储包；Endpoint 与 Region 按实际地域填写（如 ap-beijing / ap-guangzhou）。",
+    },
+    oss: {
+      mode: "s3",
+      label: "阿里云 OSS（支付宝实名）",
+      endpoint: "https://oss-cn-hangzhou.aliyuncs.com",
+      region: "cn-hangzhou",
+      pathStyle: false,
+      tip: "支付宝实名即可，Endpoint 与 Region 按实际地域填写（如 oss-cn-beijing.aliyuncs.com / cn-beijing）。",
+    },
+    webdav: {
+      mode: "webdav",
+      label: "通用 WebDAV（Alist / Nextcloud / 学校网盘）",
+      endpoint: "",
+      tip: "支持任意公网 HTTPS WebDAV 服务（如实验室自建 Nextcloud、Alist 或支持 WebDAV 的校园网盘）。",
+    },
+    r2: {
+      mode: "s3",
+      label: "Cloudflare R2（10GB免费·需绑卡）",
+      endpoint: "",
+      region: "auto",
+      pathStyle: true,
+      tip: "Endpoint 填 https://<AccountID>.r2.cloudflarestorage.com，Region 填 auto。",
+    },
+    b2: {
+      mode: "s3",
+      label: "Backblaze B2（10GB免费）",
+      endpoint: "",
+      region: "us-west-004",
+      pathStyle: true,
+      tip: "在 B2 Bucket 详情复制 S3 Endpoint（https://s3.xxx.backblazeb2.com）与 Application Key。",
+    },
+    minio: {
+      mode: "s3",
+      label: "实验室自建 MinIO / 自定义 S3",
+      endpoint: "",
+      region: "us-east-1",
+      pathStyle: true,
+      tip: "填写学校或实验室公网 HTTPS MinIO 地址与访问密钥。",
+    },
+  };
 
   // Compact zero-dependency LCS line diff with context collapsing
   function renderDiffHtml(oldText, newText) {
@@ -502,9 +581,12 @@
     return assets
       .map((a) => {
         const isFile = a.kind === "file";
+        const isLink = a.kind === "link";
+        const lm = a.linkMeta || {};
         return `<div class="card white">
           <div class="row wrap">
             <span class="${KIND_BADGE[a.kind] || "badge"}">${KIND_LABELS[a.kind] || a.kind}</span>
+            ${isLink && lm.provider ? `<span class="badge muted">${esc(lm.provider)}</span>` : ""}
             <strong class="grow">${esc(a.title)}</strong>
             <span class="badge muted">第 ${a.version || 1} 版</span>
           </div>
@@ -513,8 +595,15 @@
           ${a.tags?.length ? `<div class="chip-bar" style="margin:6px 0">${a.tags.map((t) => `<span class="tag"># ${esc(t)}</span>`).join("")}</div>` : ""}
           ${
             isFile
-              ? `<div class="row wrap" style="margin-top:6px"><button class="sm" data-do="downloadTeamFile" data-tid="${esc(teamId)}" data-key="${esc(a.fileMeta?.objectKey || "")}" data-fname="${esc(a.fileMeta?.fileName || a.title)}">获取下载链接</button></div>`
-              : `<details><summary style="cursor:pointer;color:#3d6094;font-size:12.5px">查看完整内容</summary><div class="code-box">${esc(a.content)}</div></details>`
+              ? `<div class="row wrap" style="margin-top:6px"><button class="sm primary" data-do="downloadTeamFile" data-tid="${esc(teamId)}" data-key="${esc(a.fileMeta?.objectKey || "")}" data-fname="${esc(a.fileMeta?.fileName || a.title)}">下载到本地</button></div>`
+              : isLink
+                ? `<div class="row wrap" style="margin-top:6px;padding:8px 10px;border-radius:10px;background:#f7faff;border:1px solid var(--border)">
+                     <code class="grow clip" style="font-size:12px;color:#2e4f7e">${esc(lm.url || "")}</code>
+                     ${lm.extractCode ? `<span class="badge warn">提取码：${esc(lm.extractCode)}</span><button class="sm" data-do="copyText" data-text="${esc(lm.extractCode)}" data-label="提取码">复制提取码</button>` : ""}
+                     <button class="sm primary" data-do="openExtLink" data-url="${esc(lm.url || "")}">打开链接</button>
+                   </div>
+                   ${a.content ? `<details style="margin-top:6px"><summary style="cursor:pointer;color:#3d6094;font-size:12.5px">查看使用说明</summary><div class="code-box">${esc(a.content)}</div></details>` : ""}`
+                : `<details><summary style="cursor:pointer;color:#3d6094;font-size:12.5px">查看完整内容</summary><div class="code-box">${esc(a.content)}</div></details>`
           }
           <div class="row wrap" style="margin-top:10px">
             ${editable ? `<button class="sm" data-do="editPersonalAsset" data-wid="${esc(workspaceId)}" data-aid="${esc(a.id)}">编辑</button>` : ""}
@@ -522,10 +611,10 @@
             ${teamId ? `<button class="sm" data-do="openAssetHistory" data-tid="${esc(teamId)}" data-aid="${esc(a.id)}">历史版本</button>` : ""}
             ${isTeamAdmin && !teamArchived && !isFile ? `<button class="sm" data-do="editTeamAsset" data-tid="${esc(teamId)}" data-aid="${esc(a.id)}">更新内容</button>` : ""}
             ${isTeamAdmin && !teamArchived ? `<button class="sm danger" data-do="archiveTeamAsset" data-tid="${esc(teamId)}" data-aid="${esc(a.id)}" data-arch="1">归档下架</button>` : ""}
-            ${canSubmitTeam && !isFile ? `<button class="sm" data-do="submitFromPersonal" data-wid="${esc(workspaceId)}" data-aid="${esc(a.id)}">投稿给团队</button>` : ""}
+            ${canSubmitTeam && !isFile && !isLink ? `<button class="sm" data-do="submitFromPersonal" data-wid="${esc(workspaceId)}" data-aid="${esc(a.id)}">投稿给团队</button>` : ""}
             ${!isTeamAdmin && teamId && !teamArchived && !isFile ? `<button class="sm" data-do="submitUpdateTeamAsset" data-tid="${esc(teamId)}" data-aid="${esc(a.id)}">提修订建议</button>` : ""}
             ${!isTeamAdmin && teamId && !teamArchived ? `<button class="sm plain" data-do="submitArchiveAsset" data-tid="${esc(teamId)}" data-aid="${esc(a.id)}">建议归档</button>` : ""}
-            ${canShareHub && !isFile ? `<button class="sm primary" data-do="shareToHub" data-kind="${esc(a.kind)}" data-title="${esc(a.title)}" data-desc="${esc(a.description || "")}" data-tags="${esc((a.tags || []).join(" "))}" data-aid="${esc(a.id)}" data-src="${teamId ? "team" : "personal"}" data-wid="${esc(workspaceId)}" data-tid="${esc(teamId)}">分享到学校公共区</button>` : ""}
+            ${canShareHub && !isFile && !isLink ? `<button class="sm primary" data-do="shareToHub" data-kind="${esc(a.kind)}" data-title="${esc(a.title)}" data-desc="${esc(a.description || "")}" data-tags="${esc((a.tags || []).join(" "))}" data-aid="${esc(a.id)}" data-src="${teamId ? "team" : "personal"}" data-wid="${esc(workspaceId)}" data-tid="${esc(teamId)}">分享到学校公共区</button>` : ""}
           </div>
         </div>`;
       })
@@ -667,7 +756,7 @@
           tabBody = `
             <div class="row wrap" style="margin-bottom:8px">
               <div class="chip-bar grow" style="margin:0">
-                ${["", "skill", "workflow", "rule", "doc", "file"]
+                ${["", "skill", "workflow", "rule", "doc", "link", "file"]
                   .map(
                     (k) =>
                       `<button class="chip ${state.teamAssetKind === k ? "active" : ""}" data-do="teamAssetKind" data-kind="${k}">${k ? KIND_LABELS[k] : "全部"} (${k ? (t.assets || []).filter((a) => a.kind === k).length : (t.assets || []).length})</button>`
@@ -678,15 +767,17 @@
                 !t.archived
                   ? t.isAdmin
                     ? `<button class="primary" data-do="openNewTeamAsset" data-tid="${esc(t.id)}">＋ 发布文本资料</button>
+                       <button data-do="openNewTeamLink" data-tid="${esc(t.id)}">＋ 添加网盘/文档外链</button>
                        <button data-do="uploadTeamFile" data-tid="${esc(t.id)}" data-sub="0">＋ 上传专业文件</button>`
                     : `<button class="primary" data-do="openSubmitTeamAsset" data-tid="${esc(t.id)}">＋ 投稿文本资料</button>
+                       <button data-do="openSubmitTeamLink" data-tid="${esc(t.id)}">＋ 投稿网盘外链</button>
                        <button data-do="uploadTeamFile" data-tid="${esc(t.id)}" data-sub="1">＋ 投稿专业文件</button>`
                   : ""
               }
             </div>
             ${
               !t.storage?.configured
-                ? `<div class="note">纯文本方法/规范/文档开箱即用。如需同步 PDF、表格、PPT、图纸等各专业大文件，可由管理员在「成员与设置 → 团队自有存储」中接入免费对象存储（Cloudflare R2 / Backblaze B2 / COS / OSS / MinIO）。</div>`
+                ? `<div class="note">纯文本方法/规范/文档与「网盘/文档外链」（飞书、腾讯文档、夸克/百度网盘）均<strong>零配置开箱即用</strong>。如需自动同步 PDF、Word、PPT、图纸等专业文件到本地，可在「成员与设置 → 团队自有存储」接入免费的<strong>坚果云 WebDAV</strong>、<strong>缤纷云（50GB免费）</strong>或<strong>七牛云（10GB免费）</strong>。</div>`
                 : ""
             }
             ${renderAssetCards(list, {
@@ -869,43 +960,57 @@
 
             ${
               t.isAdmin
-                ? `<div class="card" style="margin-top:18px">
+                ? (() => {
+                    const activeProvider = st.provider && STORAGE_PRESETS[st.provider] ? st.provider : st.mode === "webdav" ? "jianguoyun" : "jianguoyun";
+                    const activePreset = STORAGE_PRESETS[activeProvider] || STORAGE_PRESETS.jianguoyun;
+                    const isDav = activePreset.mode === "webdav";
+                    const statusLabel = st.configured
+                      ? `已接入 (${(STORAGE_PRESETS[st.provider]?.label || st.provider || "S3").split("（")[0]})`
+                      : "未接入";
+                    return `<div class="card" style="margin-top:18px">
                     <div class="row wrap">
                       <h3 style="margin:0" class="grow">团队自有文件存储（BYOS · 各专业大文件直传）</h3>
-                      <span class="badge ${st.configured ? "ok" : "muted"}">${st.configured ? `已接入 (${st.provider.toUpperCase()})` : "未接入"}</span>
+                      <span class="badge ${st.configured ? "ok" : "muted"}">${esc(statusLabel)}</span>
                     </div>
-                    <small>由团队自行申请并接入 S3 兼容对象存储（如免费的 Cloudflare R2 / Backblaze B2 / Supabase，或腾讯云 COS / 阿里云 OSS / 实验室 MinIO）。文件直接存放在你们自己的存储桶，密钥经服务端加密保存，绝不暴露给普通成员。</small>
+                    <small>文件直接存放在团队自己的网盘或存储桶，不经平台留存，密钥在服务端加密保存。推荐使用<strong>坚果云 WebDAV</strong>、<strong>缤纷云（50GB 免费）</strong>或<strong>七牛云（10GB 免费）</strong>，均免绑信用卡、国内直连。</small>
                     ${
                       !t.archived
-                        ? `<div class="grid2" style="margin-top:8px">
-                            <label class="field" style="margin:0">服务商预设
-                              <select id="stProvider">
-                                ${[
-                                  ["r2", "Cloudflare R2（10GB 免费·0流量费）"],
-                                  ["b2", "Backblaze B2（10GB 免费·免绑卡）"],
-                                  ["cos", "腾讯云 COS（国内极速）"],
-                                  ["oss", "阿里云 OSS（国内极速）"],
-                                  ["supabase", "Supabase Storage（1GB 免费）"],
-                                  ["minio", "实验室自建 MinIO / 自定义 S3"],
-                                ]
-                                  .map(([v, l]) => `<option value="${v}" ${st.provider === v ? "selected" : ""}>${l}</option>`)
-                                  .join("")}
-                              </select>
-                            </label>
-                            <label class="field" style="margin:0">存储桶名（Bucket）<input id="stBucket" value="${esc(st.bucket || "")}" placeholder="例如：lab-docs"></label>
-                            <label class="field" style="margin:0">Endpoint（https:// 开头）<input id="stEndpoint" value="${esc(st.endpoint || "")}" placeholder="https://<account>.r2.cloudflarestorage.com"></label>
-                            <label class="field" style="margin:0">Region（默认 auto）<input id="stRegion" value="${esc(st.region || "auto")}" placeholder="auto / ap-shanghai"></label>
-                            <label class="field" style="margin:0">Access Key ID<input id="stAk" value="" placeholder="${st.configured ? `当前：${st.accessKeyMasked}（重填可更换）` : "填入 Access Key"}"></label>
-                            <label class="field" style="margin:0">Secret Access Key<input id="stSk" type="password" value="" placeholder="${st.configured ? "留空保持原密钥不变" : "填入 Secret Key（加密保存）"}"></label>
+                        ? `<label class="field">存储方案选择
+                            <select id="stProvider">
+                              ${Object.entries(STORAGE_PRESETS)
+                                .map(([v, p]) => `<option value="${v}" ${activeProvider === v ? "selected" : ""}>${esc(p.label)}</option>`)
+                                .join("")}
+                            </select>
+                          </label>
+                          <div id="stProviderTip" class="note" style="margin-top:6px">${esc(activePreset.tip)}</div>
+                          <div id="stDavFields" style="display:${isDav ? "block" : "none"}">
+                            <div class="grid2" style="margin-top:8px">
+                              <label class="field" style="margin:0">WebDAV 地址（https:// 开头）<input id="stDavEndpoint" value="${esc(st.mode === "webdav" ? st.endpoint || "" : activePreset.endpoint || "")}" placeholder="https://dav.jianguoyun.com/dav"></label>
+                              <label class="field" style="margin:0">同步目录名（选填）<input id="stDavBasePath" value="${esc(st.mode === "webdav" ? st.basePath || "Cocollab" : "Cocollab")}" placeholder="Cocollab"></label>
+                              <label class="field" style="margin:0">账号（坚果云注册邮箱）<input id="stDavUser" value="${esc(st.mode === "webdav" ? st.username || "" : "")}" placeholder="例如：mentor@edu.cn"></label>
+                              <label class="field" style="margin:0">应用密码（非登录密码）<input id="stDavPass" type="password" value="" placeholder="${st.configured && st.mode === "webdav" ? "留空保持原应用密码不变" : "填入坚果云生成的第三方应用密码"}"></label>
+                            </div>
                           </div>
-                          <label class="field">自定义公网下载域名（选填，例如 R2/B2 绑定的 https://files.xxx.top）<input id="stPublicUrl" value="${esc(st.publicBaseUrl || "")}" placeholder="留空则自动使用 5 分钟临时预签名下载链接"></label>
-                          <div class="row wrap" style="margin-top:10px">
+                          <div id="stS3Fields" style="display:${isDav ? "none" : "block"}">
+                            <div class="grid2" style="margin-top:8px">
+                              <label class="field" style="margin:0">存储桶名（Bucket）<input id="stBucket" value="${esc(st.mode !== "webdav" ? st.bucket || "" : "")}" placeholder="例如：lab-docs"></label>
+                              <label class="field" style="margin:0">Endpoint（https:// 开头）<input id="stEndpoint" value="${esc(st.mode !== "webdav" ? st.endpoint || "" : activePreset.endpoint || "")}" placeholder="https://s3.bitiful.net"></label>
+                              <label class="field" style="margin:0">Region（区域代号）<input id="stRegion" value="${esc(st.mode !== "webdav" ? st.region || "cn-east-1" : activePreset.region || "cn-east-1")}" placeholder="cn-east-1 / auto"></label>
+                              <label class="field" style="margin:0">Access Key ID<input id="stAk" value="" placeholder="${st.configured && st.mode !== "webdav" ? `当前：${st.accessKeyMasked}（重填可更换）` : "填入 Access Key"}"></label>
+                              <label class="field" style="margin:0">Secret Access Key<input id="stSk" type="password" value="" placeholder="${st.configured && st.mode !== "webdav" ? "留空保持原密钥不变" : "填入 Secret Key（加密保存）"}"></label>
+                              <label class="field" style="margin:0">自定义下载域名（选填）<input id="stPublicUrl" value="${esc(st.mode !== "webdav" ? st.publicBaseUrl || "" : "")}" placeholder="留空自动使用 5 分钟临时链接"></label>
+                            </div>
+                            <label class="row" style="margin:8px 0 0"><input type="checkbox" id="stPathStyle" ${st.mode !== "webdav" ? (st.pathStyle !== false ? "checked" : "") : activePreset.pathStyle !== false ? "checked" : ""}><span>使用路径风格（Path-Style，缤纷云 / 七牛云 / Supabase / R2 / MinIO 建议勾选；腾讯云 COS / 阿里云 OSS 建议取消）</span></label>
+                          </div>
+                          <div class="row wrap" style="margin-top:12px">
                             <button class="primary sm" data-do="saveTeamStorage" data-tid="${esc(t.id)}">保存存储配置</button>
+                            <button class="sm" data-do="testTeamStorage" data-tid="${esc(t.id)}">测试连接</button>
                             ${st.configured ? `<button class="danger sm" data-do="delTeamStorage" data-tid="${esc(t.id)}">解绑存储</button>` : ""}
                           </div>`
                         : ""
                     }
-                  </div>`
+                  </div>`;
+                  })()
                 : ""
             }
 
@@ -946,6 +1051,30 @@
           </div>
           ${tabBody}
         `;
+        const provSel = area.querySelector("#stProvider");
+        if (provSel) {
+          provSel.onchange = () => {
+            const p = STORAGE_PRESETS[provSel.value] || STORAGE_PRESETS.jianguoyun;
+            const isDav = p.mode === "webdav";
+            const tipEl = area.querySelector("#stProviderTip");
+            if (tipEl) tipEl.textContent = p.tip;
+            const davBox = area.querySelector("#stDavFields");
+            const s3Box = area.querySelector("#stS3Fields");
+            if (davBox) davBox.style.display = isDav ? "block" : "none";
+            if (s3Box) s3Box.style.display = isDav ? "none" : "block";
+            if (isDav) {
+              const ep = area.querySelector("#stDavEndpoint");
+              if (ep && p.endpoint) ep.value = p.endpoint;
+            } else {
+              const ep = area.querySelector("#stEndpoint");
+              const reg = area.querySelector("#stRegion");
+              const ps = area.querySelector("#stPathStyle");
+              if (ep && p.endpoint) ep.value = p.endpoint;
+              if (reg && p.region) reg.value = p.region;
+              if (ps) ps.checked = p.pathStyle !== false;
+            }
+          };
+        }
       }
     } else if (state.page === "teamsJoin") {
       area.innerHTML = `
@@ -1138,13 +1267,20 @@
               <option value="workflow" ${a.kind === "workflow" ? "selected" : ""}>工作流（标准步骤流程）</option>
               <option value="rule" ${a.kind === "rule" ? "selected" : ""}>规范（自动约束工作区对话）</option>
               <option value="doc" ${a.kind === "doc" ? "selected" : ""}>文档（参考指南 / 文本资料）</option>
+              ${["team_direct", "team_submit", "resubmit"].includes(ed.mode) ? `<option value="link" ${a.kind === "link" ? "selected" : ""}>外链资料（飞书/腾讯文档/夸克/百度网盘·零配置）</option>` : ""}
             </select>
           </label>
-          <label class="field">标题<input id="edTitle" maxlength="80" value="${esc(a.title || "")}" placeholder="例如：实验数据误差分析方法 / 课题组论文格式规范"></label>
+          <label class="field">标题<input id="edTitle" maxlength="80" value="${esc(a.title || "")}" placeholder="例如：实验数据误差分析方法 / 2026国赛数据集网盘"></label>
           ${ed.mode === "hub_publish" ? `<label class="field">所属学校<input id="edSchool" maxlength="40" value="${esc(ed.school || state.me?.user?.school || "")}" placeholder="例如：青岛理工大学"></label>` : ""}
+          <div id="edLinkFields" style="display:${a.kind === "link" ? "block" : "none"}">
+            <div class="grid2">
+              <label class="field" style="margin:0">外链网址（https:// 开头）<input id="edLinkUrl" maxlength="1000" value="${esc(a.linkMeta?.url || "")}" placeholder="粘贴飞书、腾讯文档、夸克/百度/校园网盘分享链接"></label>
+              <label class="field" style="margin:0">提取码（选填）<input id="edLinkCode" maxlength="32" value="${esc(a.linkMeta?.extractCode || "")}" placeholder="例如：8888（无提取码可留空）"></label>
+            </div>
+          </div>
           <label class="field">一句话说明（选填）<input id="edDesc" maxlength="240" value="${esc(a.description || "")}" placeholder="简述适用场景与作用"></label>
           <label class="field">标签（选填，空格分隔）<input id="edTags" maxlength="80" value="${esc(Array.isArray(a.tags) ? a.tags.join(" ") : a.tags || "")}" placeholder="例如：实验报告 论文 规范"></label>
-          <label class="field">正文内容<textarea id="edContent" rows="12" placeholder="编写方法指令、流程步骤、规范细则或文档正文…">${esc(a.content || "")}</textarea></label>
+          <label class="field"><span id="edContentLabel">${a.kind === "link" ? "使用说明与备注（选填）" : "正文内容"}</span><textarea id="edContent" rows="${a.kind === "link" ? "5" : "12"}" placeholder="${a.kind === "link" ? "选填：例如解压步骤、目录放置位置或文档阅读提示…" : "编写方法指令、流程步骤、规范细则或文档正文…"}">${esc(a.content || "")}</textarea></label>
           ${
             ed.mode === "team_direct" || ed.mode === "team_submit" || ed.mode === "resubmit"
               ? `<label class="field">${ed.mode === "team_direct" ? "本次变更说明（记入历史版本，选填）" : "给导师/管理员的修改说明（选填）"}<input id="edNote" maxlength="240" value="${esc(ed.note || "")}" placeholder="例如：补充了新款仪器的校准要求"></label>`
@@ -1167,6 +1303,21 @@
           </div>
         </div>
       `;
+      const kindSel = area.querySelector("#edKind");
+      if (kindSel) {
+        kindSel.onchange = () => {
+          const isLk = kindSel.value === "link";
+          const lf = area.querySelector("#edLinkFields");
+          const lbl = area.querySelector("#edContentLabel");
+          const ta = area.querySelector("#edContent");
+          if (lf) lf.style.display = isLk ? "block" : "none";
+          if (lbl) lbl.textContent = isLk ? "使用说明与备注（选填）" : "正文内容";
+          if (ta) {
+            ta.rows = isLk ? 5 : 12;
+            ta.placeholder = isLk ? "选填：例如解压步骤、目录放置位置或文档阅读提示…" : "编写方法指令、流程步骤、规范细则或文档正文…";
+          }
+        };
+      }
     } else if (state.page === "profile") {
       area.innerHTML = `
         ${topBar}
@@ -1369,28 +1520,75 @@
         }
         case "saveTeamStorage": {
           const area = b.closest(".page");
-          const storage = {
-            provider: area.querySelector("#stProvider")?.value || "r2",
-            endpoint: area.querySelector("#stEndpoint")?.value.trim() || "",
-            bucket: area.querySelector("#stBucket")?.value.trim() || "",
-            region: area.querySelector("#stRegion")?.value.trim() || "auto",
-            accessKeyId: area.querySelector("#stAk")?.value.trim() || "",
-            secretAccessKey: area.querySelector("#stSk")?.value.trim() || "",
-            publicBaseUrl: area.querySelector("#stPublicUrl")?.value.trim() || "",
-          };
-          if (!storage.accessKeyId && state.teamDetail?.storage?.configured) {
-            return notice("修改配置时请重新填写 Access Key ID");
+          const provider = area.querySelector("#stProvider")?.value || "jianguoyun";
+          const preset = STORAGE_PRESETS[provider] || STORAGE_PRESETS.jianguoyun;
+          const isDav = preset.mode === "webdav";
+          const storage = isDav
+            ? {
+                mode: "webdav",
+                provider,
+                endpoint: area.querySelector("#stDavEndpoint")?.value.trim() || preset.endpoint || "",
+                basePath: area.querySelector("#stDavBasePath")?.value.trim() || "Cocollab",
+                username: area.querySelector("#stDavUser")?.value.trim() || "",
+                password: area.querySelector("#stDavPass")?.value.trim() || "",
+              }
+            : {
+                mode: "s3",
+                provider,
+                endpoint: area.querySelector("#stEndpoint")?.value.trim() || "",
+                bucket: area.querySelector("#stBucket")?.value.trim() || "",
+                region: area.querySelector("#stRegion")?.value.trim() || preset.region || "auto",
+                accessKeyId: area.querySelector("#stAk")?.value.trim() || "",
+                secretAccessKey: area.querySelector("#stSk")?.value.trim() || "",
+                publicBaseUrl: area.querySelector("#stPublicUrl")?.value.trim() || "",
+                pathStyle: area.querySelector("#stPathStyle")?.checked !== false,
+              };
+          if (!isDav && !storage.accessKeyId && state.teamDetail?.storage?.configured && state.teamDetail.storage.mode !== "webdav") {
+            return notice("修改 S3 配置时请重新填写 Access Key ID");
           }
           b.disabled = true;
           const res = await call("collabSaveStorage", { teamId: b.dataset.tid, storage });
           b.disabled = false;
           if (res?.error) return notice(res.error);
-          notice("团队自有对象存储已保存（密钥已加密），现在可以直接上传各专业大文件");
+          notice(isDav ? "团队 WebDAV 存储已保存（应用密码已加密），现在可直接上传并同步各专业文件" : "团队对象存储已保存（密钥已加密），现在可直接上传各专业文件");
           await loadTeamDetail(b.dataset.tid);
           return;
         }
+        case "testTeamStorage": {
+          const area = b.closest(".page");
+          const provider = area.querySelector("#stProvider")?.value || "jianguoyun";
+          const preset = STORAGE_PRESETS[provider] || STORAGE_PRESETS.jianguoyun;
+          const isDav = preset.mode === "webdav";
+          const storage = isDav
+            ? {
+                mode: "webdav",
+                provider,
+                endpoint: area.querySelector("#stDavEndpoint")?.value.trim() || preset.endpoint || "",
+                basePath: area.querySelector("#stDavBasePath")?.value.trim() || "Cocollab",
+                username: area.querySelector("#stDavUser")?.value.trim() || "",
+                password: area.querySelector("#stDavPass")?.value.trim() || "",
+              }
+            : {
+                mode: "s3",
+                provider,
+                endpoint: area.querySelector("#stEndpoint")?.value.trim() || "",
+                bucket: area.querySelector("#stBucket")?.value.trim() || "",
+                region: area.querySelector("#stRegion")?.value.trim() || preset.region || "auto",
+                accessKeyId: area.querySelector("#stAk")?.value.trim() || "",
+                secretAccessKey: area.querySelector("#stSk")?.value.trim() || "",
+                pathStyle: area.querySelector("#stPathStyle")?.checked !== false,
+              };
+          b.disabled = true;
+          b.textContent = "测试中…";
+          const res = await call("collabTestStorage", { teamId: b.dataset.tid, storage });
+          b.disabled = false;
+          b.textContent = "测试连接";
+          if (res?.error) return notice(res.error);
+          notice(res.data?.message || "连接测试成功！");
+          return;
+        }
         case "delTeamStorage": {
-          if (!confirm("确认解绑团队自有对象存储？不会删除你们桶里已上传的文件。")) return;
+          if (!confirm("确认解绑团队自有存储？不会删除你们网盘或存储桶里已上传的文件。")) return;
           const res = await call("collabDeleteStorage", { teamId: b.dataset.tid });
           if (res?.error) return notice(res.error);
           notice("已解绑团队存储");
@@ -1407,9 +1605,23 @@
           return;
         }
         case "downloadTeamFile": {
-          const res = await call("collabPresignDownload", { teamId: b.dataset.tid, objectKey: b.dataset.key, fileName: b.dataset.fname });
+          b.disabled = true;
+          const res = await call("collabDownloadTeamFile", { teamId: b.dataset.tid, objectKey: b.dataset.key, fileName: b.dataset.fname });
+          b.disabled = false;
+          if (res?.cancelled) return;
           if (res?.error) return notice(res.error);
-          window.open(res.data.downloadUrl, "_blank");
+          if (res?.data?.savedPath) notice("已下载保存到：" + res.data.savedPath);
+          return;
+        }
+        case "openExtLink": {
+          if (!b.dataset.url) return;
+          const res = await call("openExternal", { url: b.dataset.url });
+          if (res?.error) return notice(res.error);
+          return;
+        }
+        case "copyText": {
+          try { await navigator.clipboard.writeText(b.dataset.text || ""); notice(`已复制${b.dataset.label || "内容"}：${b.dataset.text}`); }
+          catch { notice(`${b.dataset.label || "内容"}：${b.dataset.text}`); }
           return;
         }
         case "openTeamsJoin":
@@ -1540,6 +1752,9 @@
         case "openNewTeamAsset":
           state.editor = { mode: "team_direct", teamId: b.dataset.tid, teamName: state.teamDetail?.name || "团队", asset: { kind: "skill" } };
           showPage("assetEditor"); return;
+        case "openNewTeamLink":
+          state.editor = { mode: "team_direct", teamId: b.dataset.tid, teamName: state.teamDetail?.name || "团队", asset: { kind: "link" } };
+          showPage("assetEditor"); return;
         case "editTeamAsset": {
           const a = (state.teamDetail?.assets || []).find((x) => x.id === b.dataset.aid);
           if (a) { state.editor = { mode: "team_direct", teamId: b.dataset.tid, teamName: state.teamDetail?.name || "团队", asset: a }; showPage("assetEditor"); }
@@ -1547,6 +1762,8 @@
         }
         case "openSubmitTeamAsset":
           state.editor = { mode: "team_submit", teamId: b.dataset.tid || "", asset: { kind: "skill" } }; showPage("assetEditor"); return;
+        case "openSubmitTeamLink":
+          state.editor = { mode: "team_submit", teamId: b.dataset.tid || "", asset: { kind: "link" } }; showPage("assetEditor"); return;
         case "submitUpdateTeamAsset": {
           const a = (state.teamDetail?.assets || []).find((x) => x.id === b.dataset.aid);
           if (a) { state.editor = { mode: "team_submit", teamId: b.dataset.tid, asset: { ...a, targetAssetId: a.id, baseVersion: a.version || 1 } }; showPage("assetEditor"); }
@@ -1585,7 +1802,15 @@
           const tags = area.querySelector("#edTags")?.value.trim() || "";
           const content = area.querySelector("#edContent")?.value.trim() || "";
           const note = area.querySelector("#edNote")?.value.trim() || "";
-          if (!title || !content) return notice("请填写标题和正文内容");
+          const linkUrl = area.querySelector("#edLinkUrl")?.value.trim() || "";
+          const linkCode = area.querySelector("#edLinkCode")?.value.trim() || "";
+          const linkMeta = kind === "link" ? { url: linkUrl, extractCode: linkCode } : undefined;
+          if (!title) return notice("请填写标题");
+          if (kind === "link") {
+            if (!linkUrl) return notice("请填写外链网址（https:// 开头）");
+          } else if (!content) {
+            return notice("请填写正文内容");
+          }
           b.disabled = true;
           if (ed.mode === "personal") {
             const res = await call("savePersonalAsset", { workspaceId: ed.workspaceId, asset: { id: ed.asset?.id, kind, title, description, tags, content } });
@@ -1595,7 +1820,7 @@
           } else if (ed.mode === "team_direct") {
             const res = await call("collabSaveTeamAsset", {
               teamId: ed.teamId,
-              asset: { targetAssetId: ed.asset?.id || "", kind, title, description, tags, content, changeNote: note },
+              asset: { targetAssetId: ed.asset?.id || "", kind, title, description, tags, content, linkMeta, changeNote: note },
             });
             b.disabled = false;
             if (res?.error) return notice(res.error);
@@ -1604,7 +1829,7 @@
             const res = await call("collabResubmitSubmission", {
               teamId: ed.teamId,
               subId: ed.subId,
-              update: { title, description, tags, content, note },
+              update: { title, description, tags, content, linkMeta, note },
             });
             b.disabled = false;
             if (res?.error) return notice(res.error);
@@ -1618,7 +1843,7 @@
                 action: ed.asset?.targetAssetId ? "update" : "create",
                 targetAssetId: ed.asset?.targetAssetId || "",
                 baseVersion: ed.asset?.baseVersion || 0,
-                kind, title, description, tags, content, note,
+                kind, title, description, tags, content, linkMeta, note,
               },
             });
             b.disabled = false;

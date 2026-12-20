@@ -21,7 +21,7 @@ const crypto = require("node:crypto");
 
 const MANAGED_START = "<!-- COCOLLAB:MANAGED:START -->";
 const MANAGED_END = "<!-- COCOLLAB:MANAGED:END -->";
-const VALID_KINDS = new Set(["skill", "workflow", "rule", "doc", "file"]);
+const VALID_KINDS = new Set(["skill", "workflow", "rule", "doc", "file", "link"]);
 const MAX_LOCAL_BACKUPS = 5;
 
 function sanitizeSlug(raw, fallback = "item") {
@@ -76,6 +76,7 @@ function buildAgentsManagedBlock(assets, meta = {}) {
   const skills = assets.filter((a) => a.kind === "skill");
   const workflows = assets.filter((a) => a.kind === "workflow");
   const docs = assets.filter((a) => a.kind === "doc");
+  const links = assets.filter((a) => a.kind === "link");
   const files = assets.filter((a) => a.kind === "file");
 
   const lines = [MANAGED_START];
@@ -110,6 +111,17 @@ function buildAgentsManagedBlock(assets, meta = {}) {
     lines.push("以下参考资料已同步到本地目录，需要时直接读取对应文件，不要臆造内容：");
     for (const d of docs) {
       lines.push(`- **${d.title}**（\`.cocollab/docs/${d.slug}.md\`）：${d.description || "团队参考资料"}`);
+    }
+  }
+
+  if (links.length) {
+    lines.push("\n## 共享外链与网盘资料");
+    lines.push("以下外部在线文档与网盘资料已同步索引至 `.cocollab/links/`，需要时可查阅对应链接与提取码：");
+    for (const l of links) {
+      const lm = l.linkMeta || {};
+      const prov = lm.provider ? `[${lm.provider}] ` : "";
+      const code = lm.extractCode ? `（提取码：${lm.extractCode}）` : "";
+      lines.push(`- **${prov}${l.title}**（\`.cocollab/links/${l.slug}.md\`）：${lm.url || ""}${code}${l.description ? ` — ${l.description}` : ""}`);
     }
   }
 
@@ -253,7 +265,8 @@ function syncManagedAssets(workspaceDir, assets = [], meta = {}) {
 
   for (const raw of assets) {
     if (!raw || !VALID_KINDS.has(raw.kind) || !raw.title) continue;
-    if (raw.kind !== "file" && !raw.content) continue;
+    if (raw.kind !== "file" && raw.kind !== "link" && !raw.content) continue;
+    if (raw.kind === "link" && !raw.linkMeta?.url) continue;
     const slug = sanitizeSlug(raw.slug || raw.title, raw.kind);
     const item = { ...raw, slug };
     normalized.push(item);
@@ -277,6 +290,20 @@ function syncManagedAssets(workspaceDir, assets = [], meta = {}) {
     } else if (item.kind === "doc") {
       const rel = path.join(".cocollab", "docs", `${slug}.md`);
       writeAtomic(path.join(workspaceDir, rel), `# ${item.title}\n\n${item.description ? `> ${item.description}\n\n` : ""}${item.content.trim()}\n`);
+      nextFiles.add(rel);
+    } else if (item.kind === "link" && item.linkMeta?.url) {
+      const rel = path.join(".cocollab", "links", `${slug}.md`);
+      const lm = item.linkMeta;
+      const mdLines = [
+        `# ${item.title}`,
+        "",
+        `- **来源**：${lm.provider || "外部链接"}`,
+        `- **链接**：${lm.url}`,
+      ];
+      if (lm.extractCode) mdLines.push(`- **提取码**：\`${lm.extractCode}\``);
+      if (item.description) mdLines.push("", `> ${item.description}`);
+      if (item.content && item.content.trim()) mdLines.push("", item.content.trim());
+      writeAtomic(path.join(workspaceDir, rel), mdLines.join("\n") + "\n");
       nextFiles.add(rel);
     } else if (item.kind === "file" && item.fileMeta?.fileName) {
       const rel = path.join(".cocollab", "files", sanitizeFileName(item.fileMeta.fileName));
@@ -311,6 +338,7 @@ function syncManagedAssets(workspaceDir, assets = [], meta = {}) {
       updatedAt: a.updatedAt || Date.now(),
       content: a.content || "",
       fileMeta: a.fileMeta || null,
+      linkMeta: a.linkMeta || null,
     })),
   };
   writeAtomic(manifestPath, JSON.stringify(manifest, null, 2));
@@ -345,9 +373,11 @@ async function syncTeamBinaryFiles(workspaceDir, assets, getDownloadUrl, fetchIm
       continue;
     }
     try {
-      const url = await getDownloadUrl(asset.fileMeta.objectKey, fname);
+      const target = await getDownloadUrl(asset.fileMeta.objectKey, fname);
+      const url = typeof target === "string" ? target : target?.url;
+      const headers = typeof target === "object" && target?.headers ? target.headers : undefined;
       if (!url) continue;
-      const resp = await fetchImpl(url, { signal: AbortSignal.timeout(45000) });
+      const resp = await fetchImpl(url, { headers, signal: AbortSignal.timeout(45000) });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const buf = Buffer.from(await resp.arrayBuffer());
       const actualHash = crypto.createHash("sha256").update(buf).digest("hex");

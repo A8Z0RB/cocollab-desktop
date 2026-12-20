@@ -115,6 +115,7 @@ function registerStudy({
   workspace,
   workspacesRoot,
   openPath,
+  openExternal,
   dialog,
 }) {
   const getWorkspacesBase = () => {
@@ -170,7 +171,11 @@ function registerStudy({
             method: "POST",
             body: { objectKey, fileName },
           });
-          return r.data?.downloadUrl || "";
+          if (!r.data?.downloadUrl) return "";
+          if (r.data.authHeader) {
+            return { url: r.data.downloadUrl, headers: { Authorization: r.data.authHeader } };
+          }
+          return r.data.downloadUrl;
         });
       }
       ws.teamName = payload.teamName || ws.teamName;
@@ -254,6 +259,12 @@ function registerStudy({
       });
       if (res.canceled || !res.filePaths?.[0]) return { cancelled: true };
       return { dir: res.filePaths[0] };
+    }
+
+    if (action === "openExternal" && typeof payload.url === "string") {
+      if (!/^https?:\/\//i.test(payload.url.trim())) return { error: "仅支持打开 http/https 链接" };
+      if (typeof openExternal === "function") await openExternal(payload.url.trim());
+      return { ok: true };
     }
 
     if (action === "openFolder" && typeof payload.dir === "string") {
@@ -597,6 +608,13 @@ function registerStudy({
         { method: "POST", body: payload.storage }
       );
     }
+    if (action === "collabTestStorage") {
+      return await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/storage/test`,
+        { method: "POST", body: payload.storage || {} }
+      );
+    }
     if (action === "collabDeleteStorage") {
       return await collabRequest(
         account,
@@ -626,14 +644,28 @@ function registerStudy({
       );
       if (signRes.error) return signRes;
       try {
-        const upResp = await fetch(signRes.data.uploadUrl, {
-          method: "PUT",
-          body: buf,
-          signal: AbortSignal.timeout(60000),
-        });
-        if (!upResp.ok) return { error: `直传团队对象存储失败（HTTP ${upResp.status}），请检查桶权限与配置` };
+        if (signRes.data.mode === "webdav") {
+          const davHeaders = { Authorization: signRes.data.authHeader };
+          for (const dirUrl of signRes.data.mkcolUrls || []) {
+            await fetch(dirUrl, { method: "MKCOL", headers: davHeaders, signal: AbortSignal.timeout(15000) }).catch(() => {});
+          }
+          const upResp = await fetch(signRes.data.uploadUrl, {
+            method: "PUT",
+            headers: davHeaders,
+            body: buf,
+            signal: AbortSignal.timeout(60000),
+          });
+          if (!upResp.ok) return { error: `直传团队 WebDAV 失败（HTTP ${upResp.status}），请检查账号应用密码与同步目录权限` };
+        } else {
+          const upResp = await fetch(signRes.data.uploadUrl, {
+            method: "PUT",
+            body: buf,
+            signal: AbortSignal.timeout(60000),
+          });
+          if (!upResp.ok) return { error: `直传团队对象存储失败（HTTP ${upResp.status}），请检查桶权限与配置` };
+        }
       } catch (err) {
-        return { error: `无法连接团队对象存储：${err.message}` };
+        return { error: `无法连接团队存储服务：${err.message}` };
       }
       const fileMeta = {
         fileName: signRes.data.fileName,
@@ -656,6 +688,35 @@ function registerStudy({
       });
       if (!pubRes.error) await syncAllWorkspacesOfTeam(account, state, stateFile, payload.teamId);
       return pubRes;
+    }
+    if (action === "collabDownloadTeamFile") {
+      const signRes = await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/files/presign-download`,
+        { method: "POST", body: { objectKey: payload.objectKey, fileName: payload.fileName } }
+      );
+      if (signRes.error) return signRes;
+      if (signRes.data.mode !== "webdav" && typeof openExternal === "function") {
+        await openExternal(signRes.data.downloadUrl);
+        return { data: { opened: true } };
+      }
+      if (!dialog) return { error: "当前环境不支持文件保存对话框" };
+      const saveRes = await dialog.showSaveDialog(windowOf(), {
+        title: "保存团队专业文件",
+        defaultPath: payload.fileName || "attachment",
+      });
+      if (saveRes.canceled || !saveRes.filePath) return { cancelled: true };
+      try {
+        const headers = signRes.data.authHeader ? { Authorization: signRes.data.authHeader } : undefined;
+        const resp = await fetch(signRes.data.downloadUrl, { headers, signal: AbortSignal.timeout(60000) });
+        if (!resp.ok) return { error: `下载文件失败（HTTP ${resp.status}）` };
+        const buf = Buffer.from(await resp.arrayBuffer());
+        fs.writeFileSync(saveRes.filePath, buf);
+        if (typeof openPath === "function") await openPath(path.dirname(saveRes.filePath));
+        return { data: { savedPath: saveRes.filePath } };
+      } catch (err) {
+        return { error: `下载文件失败：${err.message}` };
+      }
     }
     if (action === "collabPresignDownload") {
       return await collabRequest(

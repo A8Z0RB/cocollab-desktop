@@ -570,6 +570,7 @@ require("./study.cjs").registerStudy({
   workspace: getDefaultWorkspaceDir,
   workspacesRoot: getWorkspacesRootDir,
   openPath: (dir) => shell.openPath(dir),
+  openExternal: (url) => shell.openExternal(url),
   dialog,
   ipcMain,
   directory: path.join(app.getPath("userData"), "collab"),

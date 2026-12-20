@@ -124,6 +124,50 @@ test("rolling local backups cap at 5 lightweight snapshots and restore cleanly w
   assert.equal(fs.readFileSync(path.join(dir, "experiment.csv"), "utf8"), "x,y\n1,2\n");
 });
 
+test("external link assets sync to .cocollab/links and AGENTS.md, and WebDAV auth headers pass through file sync", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ws-link-dav-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const { syncTeamBinaryFiles } = require("../electron/workspace-sync.cjs");
+  const crypto = require("node:crypto");
+
+  syncManagedAssets(
+    dir,
+    [
+      {
+        id: "l1",
+        kind: "link",
+        slug: "dataset-pack",
+        title: "国赛数据集",
+        description: "夸克网盘直链",
+        linkMeta: { url: "https://pan.quark.cn/s/demo", provider: "夸克网盘", extractCode: "6666" },
+        content: "解压到 data/",
+      },
+    ],
+    { scope: "team", workspaceName: "建模区", teamId: "t1", teamName: "建模队", revision: 1 }
+  );
+  const linkMd = fs.readFileSync(path.join(dir, ".cocollab", "links", "dataset-pack.md"), "utf8");
+  assert.match(linkMd, /https:\/\/pan\.quark\.cn\/s\/demo/);
+  assert.match(linkMd, /6666/);
+  const agents = fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8");
+  assert.match(agents, /共享外链与网盘资料/);
+
+  const payload = Buffer.from("hello-webdav-file");
+  const sha = crypto.createHash("sha256").update(payload).digest("hex");
+  let seenAuth = "";
+  const res = await syncTeamBinaryFiles(
+    dir,
+    [{ id: "f1", kind: "file", title: "模板", fileMeta: { fileName: "demo.txt", sha256: sha, objectKey: "cocollab/teams/t1/x/demo.txt" } }],
+    async () => ({ url: "https://dav.jianguoyun.com/dav/Cocollab/demo.txt", headers: { Authorization: "Basic dGVzdDp0ZXN0" } }),
+    async (_url, opts) => {
+      seenAuth = opts?.headers?.Authorization || "";
+      return { ok: true, status: 200, arrayBuffer: async () => payload };
+    }
+  );
+  assert.equal(res.downloaded, 1);
+  assert.equal(seenAuth, "Basic dGVzdDp0ZXN0");
+  assert.equal(fs.readFileSync(path.join(dir, ".cocollab", "files", "demo.txt"), "utf8"), "hello-webdav-file");
+});
+
 test("owner isolates accounts by gateway origin and identity", () => {
   const a = owner({ gatewayOrigin: "https://a.example", username: "alice", apiKey: "k1" });
   const b = owner({ gatewayOrigin: "https://a.example", username: "bob", apiKey: "k2" });
