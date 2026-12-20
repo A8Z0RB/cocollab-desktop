@@ -922,7 +922,18 @@ function registerStudy({
     if (action === "collabSaveProfile") {
       return await collabRequest(account, "/client-api/collab/profile", {
         method: "POST",
-        body: { school: payload.school, displayName: payload.displayName },
+        body: {
+          displayName: payload.displayName,
+          avatarColor: payload.avatarColor,
+          roleTitle: payload.roleTitle,
+          school: payload.school,
+          college: payload.college,
+          major: payload.major,
+          grade: payload.grade,
+          studentNo: payload.studentNo,
+          contact: payload.contact,
+          bio: payload.bio,
+        },
       });
     }
     if (action === "collabDiscoverTeams") {

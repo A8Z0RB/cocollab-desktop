@@ -38,6 +38,67 @@
   const assetGroup = (k) => (k === "rule" ? "rule" : k === "skill" || k === "workflow" ? "skill" : "material");
   const matchesGroup = (k, g) => !g || assetGroup(k) === g || k === g;
   const ROLE_LABELS = { owner: "负责人 / 导师", admin: "管理员", member: "成员" };
+  const AVATAR_COLORS = ["#365d93", "#1b6a4d", "#6d4c9c", "#b55d2b", "#2a7b88", "#9c3d54"];
+  const ROLE_TITLE_PRESETS = ["本科生", "硕士研究生", "博士生", "导师 / 教师", "助教", "课题组成员"];
+  const TIMELINE_ACTION_LABELS = {
+    create: { label: "上传", cls: "badge ok" },
+    update: { label: "更新", cls: "badge" },
+    submission_approved: { label: "采纳贡献", cls: "badge ok" },
+    revert: { label: "版本恢复", cls: "badge warn" },
+    asset_archived: { label: "归档下架", cls: "badge muted" },
+    asset_restored: { label: "恢复启用", cls: "badge ok" },
+    member_joined: { label: "新成员", cls: "badge" },
+    team_rollback: { label: "整组回档", cls: "badge warn" },
+    team_created: { label: "建队", cls: "badge muted" },
+    team_cloned: { label: "传承新届", cls: "badge" },
+    team_archived: { label: "结题归档", cls: "badge warn" },
+    team_unarchived: { label: "解除归档", cls: "badge ok" },
+  };
+  function avatarInitial(name) {
+    const s = String(name || "?").trim();
+    if (!s) return "?";
+    return s.slice(0, 1).toUpperCase();
+  }
+  function avatarColorFor(name, explicit) {
+    if (explicit) return explicit;
+    const s = String(name || "0");
+    let h = 0;
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+    return AVATAR_COLORS[h % AVATAR_COLORS.length];
+  }
+  function avatarHtml(name, color, size = 22) {
+    const bg = avatarColorFor(name, color);
+    const fs = Math.max(10, Math.round(size * 0.48));
+    return `<span class="av" style="width:${size}px;height:${size}px;font-size:${fs}px;background:${esc(bg)}" title="${esc(name || "")}">${esc(avatarInitial(name))}</span>`;
+  }
+  function renderAttributionHtml(a, isFile = false) {
+    const parts = [];
+    const creator = a.authorName || "";
+    const updater = a.updatedByName || "";
+    const reviewer = a.approvedByName || "";
+    const contribs = Array.isArray(a.contributors) ? a.contributors.filter((c) => c && c.name) : [];
+    if (creator) {
+      if (updater && updater !== creator) {
+        parts.push(`<span class="attrib-pill" title="最初上传/创建者">${avatarHtml(creator, a.authorAvatarColor, 16)}首创 ${esc(creator)}</span>`);
+        parts.push(`<span class="attrib-pill" title="最近一次内容更新者">${avatarHtml(updater, a.updatedByAvatarColor, 16)}更新 ${esc(updater)}</span>`);
+      } else {
+        const verb = a.version > 1 ? "上传/更新" : "上传";
+        parts.push(`<span class="attrib-pill" title="由 ${esc(creator)} 上传与维护">${avatarHtml(creator, a.authorAvatarColor, 16)}${verb} ${esc(creator)}</span>`);
+      }
+    }
+    if (reviewer && reviewer !== (updater || creator)) {
+      parts.push(`<span class="badge muted" style="font-size:11px;padding:1px 7px" title="经团队管理员审阅入库">审阅 ${esc(reviewer)}</span>`);
+    }
+    if (contribs.length >= 2) {
+      const tip = contribs.map((c) => `${c.name}（${c.count || 1}次）`).join("、");
+      parts.push(`<span title="全部贡献者：${esc(tip)}">共 ${contribs.length} 人贡献</span>`);
+    }
+    if (a.relPath && !creator) parts.push(`<span>${esc(a.relPath)}</span>`);
+    if (isFile && a.fileMeta) parts.push(`<span>${esc(a.fileMeta.fileName)} (${fmtSize(a.fileMeta.sizeBytes)})</span>`);
+    if (a.updatedAt) parts.push(`<span>${fmtTime(a.updatedAt)}</span>`);
+    if (!parts.length) return "";
+    return `<div class="attrib-bar">${parts.join("")}</div>`;
+  }
 
   const STORAGE_PRESETS = {
     jianguoyun: {
@@ -193,8 +254,10 @@
     wsAssetsKind: "rule",
     selectedTeamId: "",
     teamDetail: null,
-    teamTab: "assets", // "assets" | "workspaces" | "submissions" | "history" | "members"
+    teamTab: "assets", // "assets" | "members" | "workspaces" | "submissions" | "history" | "settings"
     teamAssetKind: "",
+    teamContributorUid: "",
+    profAvatarColor: "",
     assetHistoryData: null, // { teamId, asset, versions, compareVersion }
     joinTab: "code",
     discoverQ: "",
@@ -846,7 +909,18 @@
           : '<small style="padding:2px 10px">暂无对话</small>'
       }
       <div style="margin-top:10px;border-top:1px solid #e6edf6;padding-top:6px">
-        <button class="plain sm wide" style="text-align:left" data-do="openProfile" title="设置显示昵称与所在学校">${esc(state.me?.user?.school || "设置学校")}</button>
+        ${(() => {
+          const u = state.me?.user;
+          const uName = u?.displayName || "个人资料";
+          const uSub = [u?.roleTitle, u?.school, u?.major].filter(Boolean).join(" · ") || "完善学校、专业与简介";
+          return `<button class="prof-btn ${state.page === "profile" ? "selected" : ""}" data-do="openProfile" title="查看并编辑账号个人信息与协作统计">
+            ${avatarHtml(uName, u?.avatarColor, 28)}
+            <div class="prof-meta">
+              <strong class="clip">${esc(uName)}</strong>
+              <span class="clip">${esc(uSub)}</span>
+            </div>
+          </button>`;
+        })()}
       </div>
     `;
   }
@@ -897,7 +971,7 @@
             ${a.version ? `<span class="badge muted">v${a.version}</span>` : ""}
           </div>
           ${a.description ? `<p style="font-size:12.5px;margin:5px 0 2px">${esc(a.description)}</p>` : ""}
-          <small>${[a.relPath || "", a.authorName || "", isFile && a.fileMeta ? `${a.fileMeta.fileName} (${fmtSize(a.fileMeta.sizeBytes)})` : "", a.updatedAt ? fmtTime(a.updatedAt) : ""].filter(Boolean).join(" · ")}</small>
+          ${a.authorName || a.updatedByName ? renderAttributionHtml(a, isFile) : `<small>${[a.relPath || "", isFile && a.fileMeta ? `${a.fileMeta.fileName} (${fmtSize(a.fileMeta.sizeBytes)})` : "", a.updatedAt ? fmtTime(a.updatedAt) : ""].filter(Boolean).join(" · ")}</small>`}
           ${a.tags?.length ? `<div class="chip-bar" style="margin:5px 0 0">${a.tags.map((t) => `<span class="tag"># ${esc(t)}</span>`).join("")}</div>` : ""}
           ${
             isFile
@@ -1135,7 +1209,7 @@
           <span class="${KIND_BADGE[asset.kind] || "badge"}">${KIND_LABELS[asset.kind] || asset.kind}</span>
         </div>
         <h1>历史版本 · ${esc(asset.title)}</h1>
-        <small>当前为第 ${asset.version || 1} 版。每次修改和恢复都会保留完整记录，永远不会覆盖丢失旧版。</small>
+        ${renderAttributionHtml(asset, asset.kind === "file")}
         ${
           cmp && asset.kind !== "file"
             ? `<div class="card">
@@ -1146,15 +1220,17 @@
         }
         ${versions
           .map(
-            (v) => `<div class="card white">
+            (v) => `<div class="card white compact">
               <div class="row wrap">
-                <strong>第 ${v.version} 版</strong>
+                <strong>v${v.version}</strong>
                 ${v.version === asset.version ? '<span class="badge ok">当前启用</span>' : ""}
-                ${v.action === "revert" ? `<span class="badge warn">恢复自第 ${v.revertedFrom || "?"} 版</span>` : ""}
+                ${v.action === "create" ? '<span class="badge ok">首次上传</span>' : v.action === "revert" ? `<span class="badge warn">恢复自 v${v.revertedFrom || "?"}</span>` : '<span class="badge">内容更新</span>'}
+                <span class="attrib-pill">${avatarHtml(v.authorName, v.authorAvatarColor, 16)}${v.action === "create" ? "上传" : "贡献"} ${esc(v.authorName)}</span>
+                ${v.approvedBy && v.approvedBy !== v.authorName ? `<span class="badge muted" title="由管理员审阅采纳入库">审阅 ${esc(v.approvedBy)}</span>` : ""}
                 <span class="grow"></span>
-                <small style="margin:0">${esc(v.authorName)} · ${fmtTime(v.createdAt)}</small>
+                <small style="margin:0">${fmtTime(v.createdAt)}</small>
               </div>
-              ${v.changeNote ? `<p style="font-size:13px;margin:6px 0">变更说明：${esc(v.changeNote)}</p>` : ""}
+              ${v.changeNote ? `<p style="font-size:12.5px;margin:6px 0">${esc(v.changeNote)}</p>` : ""}
               ${
                 v.kind === "file" && v.fileMeta
                   ? `<small>附件：${esc(v.fileMeta.fileName)}（${fmtSize(v.fileMeta.sizeBytes)}）</small>`
@@ -1179,7 +1255,19 @@
         let tabBody = "";
 
         if (state.teamTab === "assets") {
-          const list = (t.assets || []).filter((a) => matchesGroup(a.kind, state.teamAssetKind));
+          const filterUid = state.teamContributorUid || "";
+          const filterMember = filterUid ? (t.members || []).find((m) => String(m.uid) === String(filterUid)) : null;
+          const list = (t.assets || []).filter((a) => {
+            if (!matchesGroup(a.kind, state.teamAssetKind)) return false;
+            if (filterUid) {
+              const hit =
+                String(a.authorUid || "") === String(filterUid) ||
+                String(a.updatedByUid || "") === String(filterUid) ||
+                (Array.isArray(a.contributors) && a.contributors.some((c) => String(c.uid) === String(filterUid)));
+              if (!hit) return false;
+            }
+            return true;
+          });
           const verb = t.isAdmin ? "上传" : "投稿";
           const subFlag = t.isAdmin ? "0" : "1";
           const actionBtns = !t.archived
@@ -1218,7 +1306,16 @@
             </div>
             ${actionBtns ? `<div class="row wrap" style="margin:6px 0 10px">${actionBtns}</div>` : ""}
             ${
-              !t.archived && bestLocalWs && bestLc.total > 0 && list.length === 0
+              filterMember
+                ? `<div class="bar-sub">
+                     ${avatarHtml(filterMember.displayName, filterMember.avatarColor, 20)}
+                     <span class="grow">仅查看 <strong>${esc(filterMember.displayName)}</strong> 上传或参与更新的条目（${list.length} 项）</span>
+                     <button class="sm plain" data-do="clearTeamContributor">显示全部</button>
+                   </div>`
+                : ""
+            }
+            ${
+              !t.archived && bestLocalWs && bestLc.total > 0 && list.length === 0 && !filterMember
                 ? `<div class="bar-sub" style="border-color:rgba(27,106,77,.24);background:#f3fbf7">
                      <span class="s-dot ok"></span>
                      <span class="grow">本机「<strong>${esc(bestLocalWs.name)}</strong>」已有 ${esc(localSummaryParts.join(" · "))}（尚未上传云端）</span>
@@ -1232,7 +1329,7 @@
                 ? `<div class="bar-sub">
                      <span class="s-dot"></span>
                      <span class="grow">外链与文本开箱即用；传本地大文件需先接入团队免费网盘存储</span>
-                     ${t.isAdmin ? '<button class="sm" data-do="teamTab" data-tab="members" title="支持坚果云 WebDAV、缤纷云 50GB、七牛云 10GB（均免绑卡）">去配置</button>' : ""}
+                     ${t.isAdmin ? '<button class="sm" data-do="teamTab" data-tab="settings" title="支持坚果云 WebDAV、缤纷云 50GB、七牛云 10GB（均免绑卡）">去配置</button>' : ""}
                    </div>`
                 : ""
             }
@@ -1339,41 +1436,127 @@
           const tl = t.timeline || [];
           const archivedAssets = t.archivedAssets || [];
           tabBody = `
-            <h3>团队变更记录与整组回档</h3>
-            <small>记录每一次资料更新、采纳、归档与恢复；如批量调整出错，管理员可将整组资料无损恢复到任意历史时间点。</small>
+            <div class="row wrap" style="margin-bottom:8px">
+              <h3 style="margin:0" class="grow">变更与贡献记录</h3>
+              <span class="q-hint" title="记录每一次上传、更新、采纳贡献、成员加入与归档；管理员可一键无损回档到任意历史节点">?</span>
+            </div>
             ${
               tl.length === 0
                 ? '<div class="note">暂无变更记录。</div>'
                 : tl
-                    .map(
-                      (e) => `<div class="tl-item">
+                    .map((e) => {
+                      const actMeta = TIMELINE_ACTION_LABELS[e.action] || { label: "变更", cls: "badge muted" };
+                      const contribName = e.contributorName || e.actorName || "";
+                      const revName = e.reviewerName && e.reviewerName !== contribName ? e.reviewerName : "";
+                      return `<div class="tl-item">
                         <div class="grow">
-                          <div class="row wrap"><strong>#${e.revision} · ${esc(e.summary)}</strong></div>
-                          <small>${esc(e.actorName)} · ${fmtTime(e.createdAt)} · 当时生效资料 ${e.assetCount} 份</small>
+                          <div class="row wrap" style="gap:6px">
+                            <span class="badge muted">#${e.revision}</span>
+                            <span class="${actMeta.cls}">${actMeta.label}</span>
+                            <strong>${esc(e.summary)}</strong>
+                          </div>
+                          <div class="attrib-bar">
+                            ${contribName ? `<span class="attrib-pill">${avatarHtml(contribName, e.actorAvatarColor, 16)}${e.action === "submission_approved" ? "贡献" : "操作"} ${esc(contribName)}</span>` : ""}
+                            ${revName ? `<span class="badge muted" style="font-size:11px;padding:1px 7px">审阅 ${esc(revName)}</span>` : ""}
+                            <span>${fmtTime(e.createdAt)}</span>
+                            <span>当时生效 ${e.assetCount} 项</span>
+                          </div>
                         </div>
-                        ${t.isAdmin && !t.archived && e.revision !== t.revision ? `<button class="sm" data-do="rollbackTeam" data-tid="${esc(t.id)}" data-rev="${e.revision}">整组恢复至此</button>` : e.revision === t.revision ? '<span class="badge ok">当前状态</span>' : ""}
-                      </div>`
-                    )
+                        ${t.isAdmin && !t.archived && e.revision !== t.revision ? `<button class="sm" data-do="rollbackTeam" data-tid="${esc(t.id)}" data-rev="${e.revision}" title="无损恢复整组资料至此节点">回档</button>` : e.revision === t.revision ? '<span class="badge ok">当前</span>' : ""}
+                      </div>`;
+                    })
                     .join("")
             }
             <h3 style="margin-top:22px">已归档资料（${archivedAssets.length}）</h3>
-            <small>已归档资料不会同步到成员工作区，但历史版本完整保留，随时可重新启用。</small>
             ${
               archivedAssets.length === 0
                 ? '<small>暂无已归档资料。</small>'
                 : archivedAssets
                     .map(
-                      (a) => `<div class="card white row wrap">
+                      (a) => `<div class="card white compact row wrap">
                         <span class="${KIND_BADGE[a.kind] || "badge"}">${KIND_LABELS[a.kind] || a.kind}</span>
-                        <div class="grow"><strong>${esc(a.title)}</strong><small>第 ${a.version || 1} 版 · ${fmtTime(a.archivedAt || a.updatedAt)}</small></div>
-                        <button class="sm" data-do="openAssetHistory" data-tid="${esc(t.id)}" data-aid="${esc(a.id)}">历史版本</button>
-                        ${t.isAdmin && !t.archived ? `<button class="primary sm" data-do="archiveTeamAsset" data-tid="${esc(t.id)}" data-aid="${esc(a.id)}" data-arch="0">恢复启用</button>` : ""}
+                        <div class="grow">
+                          <strong>${esc(a.title)}</strong>
+                          <small>v${a.version || 1}${a.authorName ? ` · 上传：${esc(a.authorName)}` : ""}${a.archivedByName ? ` · 归档：${esc(a.archivedByName)}` : ""} · ${fmtTime(a.archivedAt || a.updatedAt)}</small>
+                        </div>
+                        <button class="sm" data-do="openAssetHistory" data-tid="${esc(t.id)}" data-aid="${esc(a.id)}">历史</button>
+                        ${t.isAdmin && !t.archived ? `<button class="primary sm" data-do="archiveTeamAsset" data-tid="${esc(t.id)}" data-aid="${esc(a.id)}" data-arch="0">恢复</button>` : ""}
                       </div>`
                     )
                     .join("")
             }
           `;
         } else if (state.teamTab === "members") {
+          const members = t.members || [];
+          const totalContribs = members.reduce((s, m) => s + (m.contributions?.totalContributions || 0), 0);
+          tabBody = `
+            <div class="row wrap" style="margin-bottom:8px">
+              <strong class="grow">团队成员（${members.length} 人 · 累计贡献 ${totalContribs} 次）</strong>
+              ${t.isAdmin && !t.archived ? `<button class="sm" data-do="copyInvite" data-code="${esc(t.inviteCode || "")}" title="复制 8 位邀请码发给新成员">复制邀请码：${esc(t.inviteCode || "")}</button>` : ""}
+            </div>
+            ${
+              t.isAdmin && !t.archived && pendingJoins.length > 0
+                ? `<div class="card" style="margin-bottom:14px">
+                    <h3 style="margin:0 0 8px">待审核加入申请（${pendingJoins.length}）</h3>
+                    ${pendingJoins
+                      .map((r) => {
+                        const meta = [r.roleTitle, r.school, r.college, r.major, r.grade].filter(Boolean).join(" · ");
+                        return `<div class="card white compact row wrap">
+                          ${avatarHtml(r.displayName, r.avatarColor, 32)}
+                          <div class="grow">
+                            <strong>${esc(r.displayName)}</strong>
+                            ${meta ? `<small style="margin:1px 0">${esc(meta)}</small>` : ""}
+                            <small style="margin:0">${fmtTime(r.createdAt)}${r.message ? ` · 申请说明：${esc(r.message)}` : ""}</small>
+                          </div>
+                          <button class="primary sm" data-do="reviewJoin" data-tid="${esc(t.id)}" data-rid="${esc(r.id)}" data-dec="approve">同意</button>
+                          <button class="danger sm" data-do="reviewJoin" data-tid="${esc(t.id)}" data-rid="${esc(r.id)}" data-dec="reject">拒绝</button>
+                        </div>`;
+                      })
+                      .join("")}
+                  </div>`
+                : ""
+            }
+            ${members
+              .map((m) => {
+                const c = m.contributions || { uploaded: 0, updates: 0, approvedSubs: 0, reviewed: 0, totalContributions: 0 };
+                const eduLine = [m.school, m.college, m.major, m.grade].filter(Boolean).join(" · ");
+                const isSelf = state.me?.user?.uid && String(m.uid) === String(state.me.user.uid);
+                return `<div class="card white compact">
+                  <div class="row wrap" style="align-items:flex-start">
+                    ${avatarHtml(m.displayName, m.avatarColor, 38)}
+                    <div class="grow" style="min-width:180px">
+                      <div class="row wrap" style="gap:6px">
+                        <strong>${esc(m.displayName)}</strong>
+                        ${isSelf ? '<span class="badge muted">我</span>' : ""}
+                        <span class="badge ${m.role === "owner" ? "ok" : m.role === "admin" ? "" : "muted"}">${ROLE_LABELS[m.role] || "成员"}</span>
+                        ${m.roleTitle ? `<span class="tag">${esc(m.roleTitle)}</span>` : ""}
+                      </div>
+                      ${eduLine ? `<small style="margin:3px 0 0;color:#4a5e78">${esc(eduLine)}</small>` : ""}
+                      ${m.bio ? `<p style="font-size:12.5px;margin:4px 0 2px">${esc(m.bio)}</p>` : ""}
+                      <div class="attrib-bar">
+                        <span class="badge ${c.uploaded ? "ok" : "muted"}" title="首次上传并入库的规范/Skills/资料数">上传 ${c.uploaded || 0}</span>
+                        <span class="badge ${c.updates ? "" : "muted"}" title="参与修订更新的版本次数">更新 ${c.updates || 0}</span>
+                        ${c.reviewed ? `<span class="badge muted" title="审阅采纳成员投稿次数">审阅 ${c.reviewed}</span>` : ""}
+                        ${m.studentNo ? `<span title="学号/工号（仅团队内可见）">编号 ${esc(m.studentNo)}</span>` : ""}
+                        ${m.contact ? `<span title="联系方式（仅团队内可见）">联系 ${esc(m.contact)}</span>` : ""}
+                        <span>加入 ${fmtTime(m.joinedAt)}</span>
+                      </div>
+                    </div>
+                    <div class="row wrap">
+                      ${c.totalContributions > 0 ? `<button class="sm" data-do="filterTeamByContributor" data-uid="${esc(m.uid)}" title="在资料库筛选此成员贡献的内容">看贡献</button>` : ""}
+                      ${
+                        t.role === "owner" && !t.archived && m.role !== "owner"
+                          ? `<button class="sm" data-do="setRole" data-tid="${esc(t.id)}" data-uid="${esc(m.uid)}" data-role="${m.role === "admin" ? "member" : "admin"}">${m.role === "admin" ? "撤回管理" : "设为管理"}</button>
+                             <button class="sm danger" data-do="setRole" data-tid="${esc(t.id)}" data-uid="${esc(m.uid)}" data-role="remove">移出</button>`
+                          : ""
+                      }
+                    </div>
+                  </div>
+                </div>`;
+              })
+              .join("")}
+          `;
+        } else if (state.teamTab === "settings") {
           const st = t.storage || { configured: false };
           tabBody = `
             ${
@@ -1385,38 +1568,9 @@
                       <button class="sm primary" data-do="copyInvite" data-code="${esc(t.inviteCode || "")}">复制邀请码</button>
                       <button class="sm" data-do="resetInvite" data-tid="${esc(t.id)}">重置邀请码</button>
                     </div>
-                  </div>
-                  <h3>待审核加入申请（${pendingJoins.length}）</h3>
-                  ${
-                    pendingJoins.length === 0
-                      ? '<small>暂无待处理的加入申请。</small>'
-                      : pendingJoins
-                          .map(
-                            (r) => `<div class="card white row wrap">
-                              <div class="grow"><strong>${esc(r.displayName)}</strong><small>${fmtTime(r.createdAt)}${r.message ? ` · 留言：${esc(r.message)}` : ""}</small></div>
-                              <button class="primary sm" data-do="reviewJoin" data-tid="${esc(t.id)}" data-rid="${esc(r.id)}" data-dec="approve">同意加入</button>
-                              <button class="danger sm" data-do="reviewJoin" data-tid="${esc(t.id)}" data-rid="${esc(r.id)}" data-dec="reject">拒绝</button>
-                            </div>`
-                          )
-                          .join("")
-                  }`
+                  </div>`
                 : ""
             }
-            <h3>团队成员（${(t.members || []).length}）</h3>
-            ${(t.members || [])
-              .map(
-                (m) => `<div class="card white row wrap">
-                  <div class="grow"><strong>${esc(m.displayName)}</strong><small>加入于 ${fmtTime(m.joinedAt)}</small></div>
-                  <span class="badge ${m.role === "owner" ? "ok" : m.role === "admin" ? "" : "muted"}">${ROLE_LABELS[m.role] || "成员"}</span>
-                  ${
-                    t.role === "owner" && !t.archived && m.role !== "owner"
-                      ? `<button class="sm" data-do="setRole" data-tid="${esc(t.id)}" data-uid="${esc(m.uid)}" data-role="${m.role === "admin" ? "member" : "admin"}">${m.role === "admin" ? "撤回管理员" : "设为管理员"}</button>
-                         <button class="sm danger" data-do="setRole" data-tid="${esc(t.id)}" data-uid="${esc(m.uid)}" data-role="remove">移出</button>`
-                      : ""
-                  }
-                </div>`
-              )
-              .join("")}
 
             ${
               t.isAdmin
@@ -1489,6 +1643,7 @@
           `;
         }
 
+        const headerMembers = (t.members || []).slice(0, 6);
         area.innerHTML = `
           ${topBar}
           <div class="row wrap" style="margin-top:8px">
@@ -1498,14 +1653,21 @@
             ${!t.archived ? `<button class="primary sm" data-do="openCreateTeamWs" data-tid="${esc(t.id)}" data-tname="${esc(t.name)}" title="在此团队下新建自动同步的本地工作区">＋ 新工作区</button>` : ""}
             <button class="sm ico-btn" data-do="refreshTeam" data-tid="${esc(t.id)}" title="刷新团队最新资料">${icon("sync", 13)}刷新</button>
           </div>
-          ${t.school || t.description ? `<small>${[t.school, t.description].filter(Boolean).join(" · ")}</small>` : ""}
+          <div class="row wrap" style="margin-top:6px">
+            ${t.school || t.description ? `<small class="grow" style="margin:0">${[t.school, t.description].filter(Boolean).join(" · ")}</small>` : '<span class="grow"></span>'}
+            <button class="av-stack" data-do="teamTab" data-tab="members" title="查看团队全部 ${(t.members || []).length} 位成员与贡献统计">
+              ${headerMembers.map((m) => avatarHtml(m.displayName, m.avatarColor, 22)).join("")}
+              <span class="av-stack-lbl">${(t.members || []).length} 位成员</span>
+            </button>
+          </div>
           ${t.archived ? '<div class="banner-arch">团队已只读封存，历史永久可查，可在「设置」中解档或复用开新届。</div>' : ""}
           <div class="tabs">
             <button class="${state.teamTab === "assets" ? "active" : ""}" data-do="teamTab" data-tab="assets">资料库 (${(t.assets || []).length})</button>
+            <button class="${state.teamTab === "members" ? "active" : ""}" data-do="teamTab" data-tab="members">成员 (${(t.members || []).length}) ${pendingJoins.length ? `<span class="dot-count">${pendingJoins.length}</span>` : ""}</button>
             <button class="${state.teamTab === "workspaces" ? "active" : ""}" data-do="teamTab" data-tab="workspaces">工作区 (${myTeamWs.length})</button>
             <button class="${state.teamTab === "submissions" ? "active" : ""}" data-do="teamTab" data-tab="submissions">投稿 ${pendingSubs.length ? `<span class="dot-count">${pendingSubs.length}</span>` : ""}</button>
             <button class="${state.teamTab === "history" ? "active" : ""}" data-do="teamTab" data-tab="history">历史${(t.archivedAssets || []).length ? ` (${(t.archivedAssets || []).length})` : ""}</button>
-            <button class="${state.teamTab === "members" ? "active" : ""}" data-do="teamTab" data-tab="members">设置 ${pendingJoins.length ? `<span class="dot-count">${pendingJoins.length}</span>` : ""}</button>
+            <button class="${state.teamTab === "settings" ? "active" : ""}" data-do="teamTab" data-tab="settings">设置</button>
           </div>
           ${tabBody}
         `;
@@ -1930,13 +2092,57 @@
         };
       }
     } else if (state.page === "profile") {
+      const u = state.me?.user || {};
+      const st = state.me?.stats || { teamsCount: (state.me?.teams || []).length, uploaded: 0, updates: 0, hubPublished: 0 };
+      const chosenColor = state.profAvatarColor || u.avatarColor || avatarColorFor(u.displayName);
+      const subLine = [u.school, u.college, u.major, u.grade].filter(Boolean).join(" · ") || "完善学校、学院与专业，便于同团队成员识别与协作";
       area.innerHTML = `
         ${topBar}
-        <h1>个人与学校设置</h1>
+        <div class="card white" style="margin-top:10px">
+          <div class="row wrap" style="gap:14px">
+            ${avatarHtml(u.displayName || "我", chosenColor, 52)}
+            <div class="grow">
+              <div class="row wrap" style="gap:8px">
+                <h1 style="margin:0;font-size:21px">${esc(u.displayName || "未设置昵称")}</h1>
+                ${u.roleTitle ? `<span class="badge">${esc(u.roleTitle)}</span>` : ""}
+                ${u.uid ? `<span class="badge muted" title="账号 UID">ID ${esc(u.uid)}</span>` : ""}
+              </div>
+              <small style="margin:4px 0 0">${esc(subLine)}</small>
+              ${u.bio ? `<p style="font-size:12.5px;margin:5px 0 0">${esc(u.bio)}</p>` : ""}
+            </div>
+          </div>
+          <div class="stat-grid">
+            <div class="stat-cell"><strong>${st.teamsCount ?? 0}</strong><span>加入团队</span></div>
+            <div class="stat-cell"><strong>${st.uploaded ?? 0}</strong><span>团队上传</span></div>
+            <div class="stat-cell"><strong>${st.updates ?? 0}</strong><span>参与更新</span></div>
+            <div class="stat-cell"><strong>${st.hubPublished ?? 0}</strong><span>公共区分享</span></div>
+          </div>
+        </div>
         <div class="card white">
-          <label class="field">显示昵称<input id="inpProfName" maxlength="40" value="${esc(state.me?.user?.displayName || "")}"></label>
-          <label class="field">所在学校<input id="inpProfSchool" maxlength="40" value="${esc(state.me?.user?.school || "")}" placeholder="例如：青岛理工大学"></label>
-          <button class="primary" data-do="doSaveProfile">保存设置</button>
+          <h3 style="margin-top:0">个人资料编辑</h3>
+          <div class="field" style="margin-top:4px">头像主题色
+            <div class="color-bar">
+              ${AVATAR_COLORS.map((c) => `<button type="button" class="color-dot ${chosenColor === c ? "active" : ""}" style="background:${c}" data-do="pickAvatarColor" data-color="${c}" title="选择头像配色"></button>`).join("")}
+            </div>
+          </div>
+          <div class="grid2">
+            <label class="field" style="margin:0">显示昵称 / 姓名<input id="inpProfName" maxlength="40" value="${esc(u.displayName || "")}" placeholder="团队内显示的名字"></label>
+            <label class="field" style="margin:0">身份角色
+              <input id="inpProfRoleTitle" list="roleTitleList" maxlength="24" value="${esc(u.roleTitle || "")}" placeholder="如：本科生 / 硕士研究生 / 导师">
+              <datalist id="roleTitleList">${ROLE_TITLE_PRESETS.map((r) => `<option value="${esc(r)}">`).join("")}</datalist>
+            </label>
+            <label class="field" style="margin:0">所在学校<input id="inpProfSchool" maxlength="40" value="${esc(u.school || "")}" placeholder="例如：青岛理工大学"></label>
+            <label class="field" style="margin:0">学院 / 系别<input id="inpProfCollege" maxlength="40" value="${esc(u.college || "")}" placeholder="例如：建筑与城乡规划学院"></label>
+            <label class="field" style="margin:0">专业 / 研究方向<input id="inpProfMajor" maxlength="40" value="${esc(u.major || "")}" placeholder="例如：建筑学 / 城市更新"></label>
+            <label class="field" style="margin:0">年级 / 届别<input id="inpProfGrade" maxlength="20" value="${esc(u.grade || "")}" placeholder="例如：2023级 / 研二 / 教研室"></label>
+            <label class="field" style="margin:0">学号 / 工号 <span style="font-weight:400;color:var(--cc-ink-3)">(选填·仅同团队可见)</span><input id="inpProfStudentNo" maxlength="30" value="${esc(u.studentNo || "")}" placeholder="仅在团队成员列表展示，公共区隐藏"></label>
+            <label class="field" style="margin:0">联系方式 <span style="font-weight:400;color:var(--cc-ink-3)">(选填·仅同团队可见)</span><input id="inpProfContact" maxlength="60" value="${esc(u.contact || "")}" placeholder="邮箱 / 微信 / QQ，便于组内联系"></label>
+          </div>
+          <label class="field">个人简介 / 擅长领域<textarea id="inpProfBio" rows="3" maxlength="200" placeholder="例如：擅长 CAD 施工图、Rhino/Grasshopper 参数化建模、LaTeX 排版…">${esc(u.bio || "")}</textarea></label>
+          <div class="row wrap" style="margin-top:12px">
+            <button class="primary" data-do="doSaveProfile">保存个人资料</button>
+            <button class="plain" data-do="closePage">取消</button>
+          </div>
         </div>
       `;
     }
@@ -2109,14 +2315,24 @@
         }
         case "openTeamDetail":
           state.teamDetail = null;
-          if (!["assets", "workspaces", "submissions", "history", "members"].includes(state.teamTab)) state.teamTab = "assets";
+          if (!["assets", "members", "workspaces", "submissions", "history", "settings"].includes(state.teamTab)) state.teamTab = "assets";
           state.teamAssetKind = "";
+          state.teamContributorUid = "";
           showPage("teamDetail");
           await loadTeamDetail(b.dataset.tid);
           return;
         case "refreshTeam": await loadTeamDetail(b.dataset.tid); await refreshMe(); return;
         case "teamTab": state.teamTab = b.dataset.tab; renderPage(); return;
         case "teamAssetKind": state.teamAssetKind = b.dataset.kind || ""; renderPage(); return;
+        case "filterTeamByContributor":
+          state.teamContributorUid = b.dataset.uid || "";
+          state.teamTab = "assets";
+          renderPage();
+          return;
+        case "clearTeamContributor":
+          state.teamContributorUid = "";
+          renderPage();
+          return;
         case "openAssetHistory": {
           const res = await call("collabAssetHistory", { teamId: b.dataset.tid, assetId: b.dataset.aid });
           if (res?.error) return notice(res.error);
@@ -2875,16 +3091,43 @@
           if (res.data.autoHidden) { state.hubDetail = null; await loadHub(); }
           return;
         }
-        case "openProfile": showPage("profile"); return;
+        case "openProfile":
+          state.profAvatarColor = state.me?.user?.avatarColor || "";
+          showPage("profile");
+          await refreshMe();
+          return;
+        case "pickAvatarColor":
+          state.profAvatarColor = b.dataset.color || "";
+          renderPage();
+          return;
         case "doSaveProfile": {
           const area = b.closest(".page");
           const displayName = area.querySelector("#inpProfName")?.value.trim() || "";
+          const roleTitle = area.querySelector("#inpProfRoleTitle")?.value.trim() || "";
           const school = area.querySelector("#inpProfSchool")?.value.trim() || "";
-          const res = await call("collabSaveProfile", { displayName, school });
+          const college = area.querySelector("#inpProfCollege")?.value.trim() || "";
+          const major = area.querySelector("#inpProfMajor")?.value.trim() || "";
+          const grade = area.querySelector("#inpProfGrade")?.value.trim() || "";
+          const studentNo = area.querySelector("#inpProfStudentNo")?.value.trim() || "";
+          const contact = area.querySelector("#inpProfContact")?.value.trim() || "";
+          const bio = area.querySelector("#inpProfBio")?.value.trim() || "";
+          const avatarColor = state.profAvatarColor || state.me?.user?.avatarColor || "";
+          const res = await call("collabSaveProfile", {
+            displayName,
+            avatarColor,
+            roleTitle,
+            school,
+            college,
+            major,
+            grade,
+            studentNo,
+            contact,
+            bio,
+          });
           if (res?.error) return notice(res.error);
           await refreshMe();
           if (school) state.hubSchool = school;
-          notice("个人与学校设置已保存"); closePage(); return;
+          notice("个人资料已保存，将在所属团队中同步显示"); closePage(); return;
         }
       }
     } catch (err) {

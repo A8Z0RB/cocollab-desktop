@@ -102,12 +102,12 @@ app.whenReady().then(async () => {
     assetCount: 2,
     pendingApprovals: 1,
     members: [
-      { uid: "101", displayName: "Alice", role: "owner", joinedAt: Date.now() },
-      { uid: "202", displayName: "Bob", role: "member", joinedAt: Date.now() },
+      { uid: "101", displayName: "Alice", avatarColor: "#365d93", roleTitle: "导师 / 教师", school: "青岛理工大学", college: "建筑与城乡规划学院", major: "建筑学", grade: "教研室", bio: "指导竞赛与课题组", role: "owner", joinedAt: Date.now(), contributions: { uploaded: 2, updates: 1, reviewed: 1, totalContributions: 3 } },
+      { uid: "202", displayName: "Bob", avatarColor: "#1b6a4d", roleTitle: "本科生", school: "青岛理工大学", college: "建筑与城乡规划学院", major: "建筑学", grade: "2023级", bio: "擅长 CAD 与 Rhino", role: "member", joinedAt: Date.now(), contributions: { uploaded: 0, updates: 2, reviewed: 0, totalContributions: 2 } },
     ],
     assets: [
-      { id: "ta1", kind: "skill", slug: "latex-check", title: "LaTeX 公式核对", description: "检查公式引用", content: "检查全文所有公式引用和三线表。", tags: ["LaTeX"], version: 1, authorName: "Alice", updatedAt: Date.now() },
-      { id: "ta2", kind: "rule", slug: "paper-norm", title: "论文排版规范", description: "国赛标准", content: "所有图表必须居中且带编号。", tags: ["规范"], version: 1, authorName: "Alice", updatedAt: Date.now() },
+      { id: "ta1", kind: "skill", slug: "latex-check", title: "LaTeX 公式核对", description: "检查公式引用", content: "检查全文所有公式引用和三线表。", tags: ["LaTeX"], version: 2, authorUid: "101", authorName: "Alice", authorAvatarColor: "#365d93", updatedByUid: "202", updatedByName: "Bob", updatedByAvatarColor: "#1b6a4d", approvedByName: "Alice", contributors: [{ uid: "101", name: "Alice", count: 1 }, { uid: "202", name: "Bob", count: 1 }], updatedAt: Date.now() },
+      { id: "ta2", kind: "rule", slug: "paper-norm", title: "论文排版规范", description: "国赛标准", content: "所有图表必须居中且带编号。", tags: ["规范"], version: 1, authorUid: "101", authorName: "Alice", authorAvatarColor: "#365d93", updatedByUid: "101", updatedByName: "Alice", contributors: [{ uid: "101", name: "Alice", count: 1 }], updatedAt: Date.now() },
     ],
     joinRequests: [],
     submissions: [
@@ -129,7 +129,8 @@ app.whenReady().then(async () => {
       };
       if (u.pathname === "/client-api/collab/me") {
         return ok({
-          user: { uid: "101", displayName: "Alice", school: "青岛理工大学" },
+          user: { uid: "101", displayName: "Alice", avatarColor: "#365d93", roleTitle: "导师 / 教师", school: "青岛理工大学", college: "建筑与城乡规划学院", major: "建筑学", grade: "教研室", bio: "课题组负责人" },
+          stats: { teamsCount: 1, uploaded: 2, updates: 1, reviewed: 1, totalContributions: 3, hubPublished: 0 },
           teams: [teamData],
           pendingApprovalsCount: 1,
         });
