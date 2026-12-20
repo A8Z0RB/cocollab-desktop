@@ -309,6 +309,13 @@ app.whenReady().then(async () => {
   await delay(500);
   await snap("collab-asset-detail");
 
+  await clickAttr("data-do", "openBranchDetail");
+  await delay(400);
+  await snap("collab-branch-detail");
+
+  await clickAttr("data-do", "backToMainAsset");
+  await delay(300);
+
   await clickAttr("data-do", "openTeamDetail");
   await delay(400);
 

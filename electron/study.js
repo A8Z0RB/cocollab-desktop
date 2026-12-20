@@ -289,7 +289,8 @@
     teamContributorUid: "",
     profAvatarColor: "",
     assetHistoryData: null, // legacy fallback
-    assetDetailData: null, // { teamId, asset, main, branches, pendingMerges, staleDays, filterContributorUid, selectedBranchId, syncPreview, editingMainDraft, compareVersion }
+    assetDetailData: null, // { teamId, asset, main, branches, pendingMerges, staleDays, filterContributorUid, selectedBranchId, viewingBranchId, detailTab, showBranchDiff, syncPreview, editingMainDraft, compareVersion }
+    localDetailData: null, // { workspaceId, assetKey }
     mergePreviewMap: {}, // { [subId]: { loading, preview, editedContent } }
     joinTab: "code",
     discoverQ: "",
@@ -329,6 +330,95 @@
     if (!sticky) noticeTimer = setTimeout(() => n.remove(), 4500);
   }
 
+  // Electron does not support window.prompt(); provide a crisp in-app modal dialog instead.
+  function askInput({
+    title = "请输入",
+    message = "",
+    placeholder = "",
+    defaultValue = "",
+    confirmText = "确定",
+    cancelText = "取消",
+    multiline = false,
+    maxLength = 240,
+  } = {}) {
+    return new Promise((resolve) => {
+      document.querySelectorAll("[data-collab-dialog]").forEach((el) => el.remove());
+      const wrap = document.createElement("div");
+      wrap.dataset.collabDialog = "";
+      wrap.style.cssText = "position:fixed;inset:0;z-index:2147483646;";
+      const root = wrap.attachShadow({ mode: "closed" });
+      const st = document.createElement("style");
+      st.textContent = `
+        :host{font:13.5px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#18283e}
+        *{box-sizing:border-box}
+        .mask{position:fixed;inset:0;background:rgba(16,30,52,.36);backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;padding:20px}
+        .box{width:min(440px,92vw);background:#fff;border:1px solid rgba(46,79,126,.16);border-radius:16px;padding:18px 20px;box-shadow:0 18px 50px rgba(16,32,58,.22)}
+        h3{margin:0 0 6px;font-size:15.5px;font-weight:600;color:#132338}
+        p{margin:0 0 12px;font-size:12.5px;color:#586d88;line-height:1.55}
+        input,textarea{width:100%;font:inherit;color:#18283e;background:#fbfdff;border:1px solid rgba(46,79,126,.22);border-radius:10px;padding:9px 11px;outline:none}
+        input:focus,textarea:focus{border-color:#365d93;background:#fff;box-shadow:0 0 0 3px rgba(54,93,147,.14)}
+        textarea{resize:vertical;min-height:84px;line-height:1.55}
+        .btns{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+        button{font:inherit;font-size:13px;font-weight:500;padding:6px 14px;border-radius:9px;cursor:pointer;border:1px solid rgba(46,79,126,.2);background:#fff;color:#2e4f7e}
+        button:hover{background:#f3f7fd}
+        button.primary{background:#365d93;border-color:#365d93;color:#fff;font-weight:550}
+        button.primary:hover{background:#294b7d}
+      `;
+      const mask = document.createElement("div");
+      mask.className = "mask";
+      mask.innerHTML = `
+        <div class="box" role="dialog" aria-modal="true">
+          <h3>${esc(title)}</h3>
+          ${message ? `<p>${esc(message)}</p>` : ""}
+          ${
+            multiline
+              ? `<textarea id="dlgInp" maxlength="${maxLength}" placeholder="${esc(placeholder)}">${esc(defaultValue)}</textarea>`
+              : `<input id="dlgInp" type="text" maxlength="${maxLength}" value="${esc(defaultValue)}" placeholder="${esc(placeholder)}">`
+          }
+          <div class="btns">
+            <button type="button" data-dlg="cancel">${esc(cancelText)}</button>
+            <button type="button" class="primary" data-dlg="ok">${esc(confirmText)}</button>
+          </div>
+        </div>
+      `;
+      root.append(st, mask);
+      document.body.append(wrap);
+      const inp = root.querySelector("#dlgInp");
+      let settled = false;
+      const done = (val) => {
+        if (settled) return;
+        settled = true;
+        document.removeEventListener("keydown", onKey, true);
+        wrap.remove();
+        resolve(val);
+      };
+      const onKey = (ev) => {
+        if (ev.key === "Escape") {
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+          done(null);
+        } else if (ev.key === "Enter" && (!multiline || ev.ctrlKey || ev.metaKey)) {
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+          done(inp.value);
+        }
+      };
+      document.addEventListener("keydown", onKey, true);
+      mask.addEventListener("click", (ev) => {
+        if (ev.target === mask) return done(null);
+        const btn = ev.target.closest("[data-dlg]");
+        if (!btn) return;
+        done(btn.dataset.dlg === "ok" ? inp.value : null);
+      });
+      setTimeout(() => {
+        try {
+          inp.focus();
+          if (!multiline && inp.select) inp.select();
+        } catch {}
+      }, 20);
+    });
+  }
+
   const icons = {
     user: "M4 20C4 13 20 13 20 20M16 8A4 4 0 1 1 8 8A4 4 0 1 1 16 8",
     folder: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z",
@@ -348,6 +438,10 @@
     sliders: "M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6",
     local: "M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1ZM2 20h20",
     cloud: "M17.5 19H7a5 5 0 0 1-.5-9.98A7 7 0 0 1 20 11a4 4 0 0 1-2.5 8Z",
+    fork: "M7 5a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM17 5a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM12 21a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM7 5v3a4 4 0 0 0 4 4h2a4 4 0 0 0 4-4V5M12 12v5",
+    pr: "M6 5a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM6 21a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM18 21a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM6 5v12M18 17V9a4 4 0 0 0-4-4h-3M13 2l-2 3 2 3",
+    history: "M12 8v4l3 2M3.05 11a9 9 0 1 1 .5 4M3 20v-5h5",
+    chevron: "M9 6l6 6-6 6",
   };
   const icon = (k, size = 16) =>
     `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${icons[k] || icons.folder}"/></svg>`;
@@ -725,6 +819,11 @@
       : prev?.selectedBranchId && branches.some((b) => b.id === prev.selectedBranchId)
         ? prev.selectedBranchId
         : myActive[0]?.id || "";
+    const viewingBranchId = opts.viewingBranchId !== undefined
+      ? opts.viewingBranchId
+      : prev?.viewingBranchId && branches.some((b) => b.id === prev.viewingBranchId)
+        ? prev.viewingBranchId
+        : "";
     state.assetDetailData = {
       teamId,
       asset: res.data.asset,
@@ -734,6 +833,9 @@
       staleDays: res.data.staleDays || 30,
       filterContributorUid: opts.filterContributorUid !== undefined ? opts.filterContributorUid : prev?.filterContributorUid || "",
       selectedBranchId: defaultSel,
+      viewingBranchId,
+      detailTab: opts.detailTab || prev?.detailTab || "content",
+      showBranchDiff: opts.showBranchDiff !== undefined ? opts.showBranchDiff : Boolean(prev?.showBranchDiff),
       syncPreview: opts.syncPreview !== undefined ? opts.syncPreview : null,
       editingMainDraft: opts.editingMainDraft !== undefined ? opts.editingMainDraft : Boolean(prev?.editingMainDraft),
       compareVersion: opts.compareVersion !== undefined ? opts.compareVersion : 0,
@@ -997,98 +1099,66 @@
     `;
   }
 
-  // ---- Reusable Asset Cards ----
-  function renderAssetCards(assets, { editable, allowLocalEdit = false, canShareHub, canSubmitTeam, isTeamAdmin, teamId = "", teamArchived = false, workspaceId = "", workspaceDir = "", fileStatus = null, emptyText = "" }) {
+  // ---- Reusable Slim GitHub-Style Horizontal Asset List ----
+  function renderAssetCards(assets, { isTeamAdmin, teamId = "", workspaceId = "", fileStatus = null, emptyText = "" }) {
     if (!assets.length) {
       return `<div class="note">${esc(emptyText || "暂无条目")}</div>`;
     }
-    const SRC_BADGE = {
-      ai_disk: '<span class="badge ok" title="本地文件或 AI 在工作过程中创建">本地</span>',
-      personal: '<span class="badge ok" title="当前工作区自建">本地</span>',
-      agents_custom: '<span class="badge" title="来自 AGENTS.md 自定义区块">AGENTS.md</span>',
-      global_skill: '<span class="badge muted" title="本机全局已安装方法">全局</span>',
-      global_rule: '<span class="badge muted" title="本机全局规范">全局</span>',
-      team_synced: '<span class="badge muted" title="来自团队资料库同步">团队</span>',
-    };
-    return assets
+    const ws = workspaceId ? state.workspaces.find((w) => w.id === workspaceId) : null;
+    const rowsHtml = assets
       .map((a) => {
         const isFile = a.kind === "file";
         const isLink = a.kind === "link";
         const lm = a.linkMeta || {};
         const fst = isFile && fileStatus ? fileStatus[a.id] : null;
-        const activeTeamWs = teamId ? state.workspaces.find((w) => w.scope === "team" && w.teamId === teamId && !w.archived) : null;
-        const isLocallyOwned = a.source === "personal" || a.source === "ai_disk";
-        const cardEditable = !isFile && !isLink && (allowLocalEdit ? isLocallyOwned : editable && isLocallyOwned);
-        const cardUploadable = Boolean(canSubmitTeam && !isFile && !isLink && a.source !== "team_synced");
-        const cardShareable = Boolean(canShareHub && !isFile && !isLink && (teamId || isLocallyOwned));
         const needsFormat = Boolean(workspaceId && !isFile && !isLink && a.source !== "team_synced" && a.formatCheck && !a.formatCheck.ok);
         const fmtIssues = (a.formatCheck?.issues || []).join("；");
         const assetRef = a.key || a.id;
-        return `<div class="card white compact">
-          <div class="row wrap">
-            <span class="${KIND_BADGE[a.kind] || "badge"}">${KIND_LABELS[a.kind] || a.kind}</span>
-            ${isFile ? '<span class="badge muted">附件</span>' : isLink ? `<span class="badge muted">${esc(lm.provider || "外链")}</span>` : ""}
-            ${workspaceId && a.source && SRC_BADGE[a.source] ? SRC_BADGE[a.source] : ""}
-            ${needsFormat ? `<span class="badge warn" title="格式待整理：${esc(fmtIssues)}">待规范</span>` : ""}
+        const targetTeamId = teamId || (a.source === "team_synced" ? ws?.teamId || "" : "");
+        const openAttr = targetTeamId
+          ? `data-do="openAssetDetail" data-tid="${esc(targetTeamId)}" data-aid="${esc(a.id)}"`
+          : `data-do="openLocalAssetDetail" data-wid="${esc(workspaceId)}" data-aid="${esc(assetRef)}"`;
+        const contribs = getFormalContributors(a);
+        const avHtml = contribs.length
+          ? `<span class="contrib-avs" title="贡献者：${esc(contribs.map((c) => c.name).join("、"))}">${contribs
+              .slice(0, 3)
+              .map((c) => avatarHtml(c.name, c.avatarColor, 18))
+              .join("")}${contribs.length > 3 ? `<span class="av av-more" style="width:18px;height:18px;font-size:9px">+${contribs.length - 3}</span>` : ""}</span>`
+          : "";
+        const subDesc =
+          a.description ||
+          (isFile && a.fileMeta ? `${a.fileMeta.fileName} (${fmtSize(a.fileMeta.sizeBytes)})` : "") ||
+          (isLink && lm.url ? lm.url : "") ||
+          (workspaceId && a.relPath ? a.relPath : "");
+        return `<button type="button" class="gh-row" ${openAttr} title="${esc(a.title)}${subDesc ? ` — ${esc(subDesc)}` : ""}">
+          <div class="gh-row-main">
+            <span class="${KIND_BADGE[a.kind] || "badge"}" style="font-size:11px;padding:1px 7px">${KIND_LABELS[a.kind] || a.kind}</span>
+            ${isFile ? '<span class="badge muted" style="font-size:10.5px;padding:1px 6px">附件</span>' : isLink ? `<span class="badge muted" style="font-size:10.5px;padding:1px 6px">${esc(lm.provider || "外链")}</span>` : ""}
+            <span class="gh-row-title">${esc(a.title)}</span>
+            ${subDesc ? `<span class="gh-row-desc">${esc(subDesc)}</span>` : ""}
+            ${needsFormat ? `<span class="badge warn" style="font-size:10.5px;padding:1px 6px" title="格式待整理：${esc(fmtIssues)}">待规范</span>` : ""}
             ${
               isFile && fst
                 ? fst.downloaded
                   ? fst.outdated
-                    ? '<span class="badge warn" title="云端已有新版">旧版</span>'
-                    : '<span class="badge ok" title="已拉取到本地 .cocollab/files/">已下载</span>'
-                  : '<span class="badge muted" title="仅同步了目录索引，按需点击拉取">未下载</span>'
+                    ? '<span class="badge warn" style="font-size:10.5px;padding:1px 6px">旧版</span>'
+                    : '<span class="badge ok" style="font-size:10.5px;padding:1px 6px">已下载</span>'
+                  : '<span class="badge muted" style="font-size:10.5px;padding:1px 6px">未下载</span>'
                 : ""
             }
-            <strong class="grow clip">${teamId ? `<button type="button" class="asset-title-btn" data-do="openAssetDetail" data-tid="${esc(teamId)}" data-aid="${esc(a.id)}">${esc(a.title)}</button>` : esc(a.title)}</strong>
-            ${
-              teamId
-                ? `<span class="badge muted" title="官方主干版本${a.branchCount ? ` · 当前有 ${a.branchCount} 个活跃衍生分支` : ""}">v${a.version || 1}${a.branchCount ? ` · ${a.branchCount} 分支` : ""}</span>
-                   ${isTeamAdmin && a.pendingMergeCount ? `<span class="badge warn" title="有 ${a.pendingMergeCount} 条分支合并申请待审阅">${a.pendingMergeCount} 待合并</span>` : ""}`
-                : a.version
-                  ? `<span class="badge muted">v${a.version}</span>`
-                  : ""
-            }
+            ${isTeamAdmin && a.pendingMergeCount ? `<span class="badge warn" style="font-size:10.5px;padding:1px 6px">${a.pendingMergeCount} 待合并</span>` : ""}
           </div>
-          ${a.description ? `<p style="font-size:12.5px;margin:5px 0 2px">${esc(a.description)}</p>` : ""}
-          ${a.authorName || a.updatedByName || a.contributors?.length ? renderAttributionHtml(a, isFile, teamId) : `<small>${[a.relPath || "", isFile && a.fileMeta ? `${a.fileMeta.fileName} (${fmtSize(a.fileMeta.sizeBytes)})` : "", a.updatedAt ? fmtTime(a.updatedAt) : ""].filter(Boolean).join(" · ")}</small>`}
-          ${a.tags?.length ? `<div class="chip-bar" style="margin:5px 0 0">${a.tags.map((t) => `<span class="tag"># ${esc(t)}</span>`).join("")}</div>` : ""}
-          ${
-            isFile
-              ? `<div class="row wrap" style="margin-top:8px">
-                   ${
-                     workspaceId
-                       ? fst?.downloaded && !fst?.outdated
-                         ? `<button class="sm" data-do="openFolder" data-dir="${esc(workspaceDir)}" title="打开本地工作区目录">目录</button>`
-                         : `<button class="sm primary" data-do="pullWsFile" data-wid="${esc(workspaceId)}" data-aid="${esc(a.id)}" title="下载到本地工作区 .cocollab/files/">${fst?.outdated ? "更新" : "拉取"}</button>`
-                       : `<button class="sm primary" data-do="downloadTeamFile" data-tid="${esc(teamId)}" data-key="${esc(a.fileMeta?.objectKey || "")}" data-fname="${esc(a.fileMeta?.fileName || a.title)}" title="另存到电脑任意位置">下载</button>
-                          ${activeTeamWs ? `<button class="sm" data-do="pullWsFile" data-wid="${esc(activeTeamWs.id)}" data-aid="${esc(a.id)}" title="拉取到工作区「${esc(activeTeamWs.name)}」">拉取到工作区</button>` : ""}`
-                   }
-                 </div>`
-              : isLink
-                ? `<div class="row wrap" style="margin-top:6px;padding:7px 10px;border-radius:10px;background:#f7faff;border:1px solid var(--cc-hairline)">
-                     <code class="grow clip" style="font-size:12px;color:#2e4f7e">${esc(lm.url || "")}</code>
-                     ${lm.extractCode ? `<button class="sm" data-do="copyText" data-text="${esc(lm.extractCode)}" data-label="提取码" title="点击复制提取码">码: ${esc(lm.extractCode)}</button>` : ""}
-                     <button class="sm primary" data-do="openExtLink" data-url="${esc(lm.url || "")}" title="在浏览器打开链接">打开</button>
-                   </div>
-                   ${a.content ? `<details style="margin-top:4px"><summary>说明</summary><div class="code-box">${esc(a.content)}</div></details>` : ""}`
-                : `<details><summary>正文</summary><div class="code-box">${esc(a.content)}</div></details>`
-          }
-          <div class="row wrap" style="margin-top:8px">
-            ${needsFormat ? `<button class="sm pill-ai ico-btn" data-do="aiNormalizeAsset" data-wid="${esc(workspaceId)}" data-aid="${esc(assetRef)}" title="让 AI 按提交标准转换格式（${esc(fmtIssues)}）">${icon("sparkle", 13)}AI 规范化</button>` : ""}
-            ${cardUploadable ? `<button class="sm primary" data-do="uploadSingleLocalToTeam" data-wid="${esc(workspaceId)}" data-aid="${esc(assetRef)}" title="选择目标团队上传此条目">上传</button>` : ""}
-            ${cardEditable && a.kind !== "doc" ? `<button class="sm ico-btn" data-do="refineInChat" data-wid="${esc(workspaceId)}" data-aid="${esc(assetRef)}" title="跳转到工作区对话，由 AI 协助迭代优化">${icon("sparkle", 13)}对话优化</button>` : ""}
-            ${cardEditable ? `<button class="sm" data-do="editLocalAsset" data-wid="${esc(workspaceId)}" data-aid="${esc(assetRef)}" title="微调文本内容">编辑</button>` : ""}
-            ${cardEditable ? `<button class="sm danger" data-do="delLocalAsset" data-wid="${esc(workspaceId)}" data-aid="${esc(assetRef)}">删除</button>` : ""}
-            ${teamId ? `<button class="sm" data-do="openAssetDetail" data-tid="${esc(teamId)}" data-aid="${esc(a.id)}" title="查看主干历史、衍生分支与完整贡献者">详情与分支</button>` : ""}
-            ${teamId && !teamArchived ? `<button class="sm" data-do="quickForkBranch" data-tid="${esc(teamId)}" data-aid="${esc(a.id)}" title="在官方主干下 Fork 自己的平行分支进行修改（不影响主干，需管理员合并）">Fork 分支</button>` : ""}
-            ${isTeamAdmin && !teamArchived && !isFile ? `<button class="sm" data-do="editTeamAsset" data-tid="${esc(teamId)}" data-aid="${esc(a.id)}">编辑</button>` : ""}
-            ${isTeamAdmin && !teamArchived ? `<button class="sm danger" data-do="archiveTeamAsset" data-tid="${esc(teamId)}" data-aid="${esc(a.id)}" data-arch="1" title="下架并保留历史版本">归档</button>` : ""}
-            ${!isTeamAdmin && teamId && !teamArchived ? `<button class="sm plain" data-do="submitArchiveAsset" data-tid="${esc(teamId)}" data-aid="${esc(a.id)}" title="建议管理员归档此项">建议归档</button>` : ""}
-            ${cardShareable ? `<button class="sm plain" data-do="shareToHub" data-kind="${esc(a.kind)}" data-title="${esc(a.title)}" data-desc="${esc(a.description || "")}" data-tags="${esc((a.tags || []).join(" "))}" data-aid="${esc(assetRef)}" data-src="${teamId ? "team" : "personal"}" data-wid="${esc(workspaceId)}" data-tid="${esc(teamId)}" title="分享到全校公共资源区">分享</button>` : ""}
+          <div class="gh-row-meta">
+            ${avHtml}
+            ${a.branchCount ? `<span class="gh-pill-num" title="${a.branchCount} 个复刻分支">${icon("fork", 11)}${a.branchCount}</span>` : ""}
+            ${a.version ? `<span class="gh-pill-num">v${a.version}</span>` : ""}
+            ${a.updatedAt ? `<span style="white-space:nowrap">${fmtTime(a.updatedAt)}</span>` : ""}
+            <span class="gh-chev">${icon("chevron", 14)}</span>
           </div>
-        </div>`;
+        </button>`;
       })
       .join("");
+    return `<div class="gh-list">${rowsHtml}</div>`;
   }
 
   function renderPage() {
@@ -1276,9 +1346,110 @@
           };
         }
       }
+    } else if (state.page === "localAssetDetail" && state.localDetailData) {
+      const ws = state.workspaces.find((w) => w.id === state.localDetailData.workspaceId) || activeWorkspace();
+      const ref = state.localDetailData.assetKey;
+      const a = (state.wsAssetsList || []).find((x) => x.key === ref || x.id === ref);
+      if (!ws || !a) {
+        area.innerHTML = `${topBar}<h1>条目详情</h1><div class="note">未找到该本地条目，可能已被删除或移动。</div><button class="sm" data-do="openWsAssets" data-wid="${esc(ws?.id || "")}">← 返回列表</button>`;
+      } else {
+        const isFile = a.kind === "file";
+        const isLink = a.kind === "link";
+        const lm = a.linkMeta || {};
+        const teams = (state.me?.teams || []).filter((t) => !t.archived);
+        const isLocallyOwned = a.source === "personal" || a.source === "ai_disk";
+        const needsFormat = Boolean(!isFile && !isLink && a.source !== "team_synced" && a.formatCheck && !a.formatCheck.ok);
+        const fmtIssues = (a.formatCheck?.issues || []).join("；");
+        const assetRef = a.key || a.id;
+        const SRC_ZH = {
+          ai_disk: "本地工作区",
+          personal: "个人工作区",
+          agents_custom: "AGENTS.md 自定义",
+          global_skill: "本机全局",
+          global_rule: "本机全局",
+          team_synced: "团队云端同步",
+        };
+        area.innerHTML = `
+          ${topBar}
+          <div class="row wrap" style="margin-top:6px">
+            <button class="plain sm" data-do="openWsAssets" data-wid="${esc(ws.id)}">← 返回 ${esc(ws.name)}</button>
+            <span class="${KIND_BADGE[a.kind] || "badge"}">${KIND_LABELS[a.kind] || a.kind}</span>
+            <span class="badge ${a.source === "team_synced" ? "muted" : "ok"}">${SRC_ZH[a.source] || "本地"}</span>
+            ${needsFormat ? `<span class="badge warn" title="${esc(fmtIssues)}">格式待规范</span>` : '<span class="badge ok">符合标准</span>'}
+            <div class="grow"></div>
+            ${teams.length && !isFile && !isLink && a.source !== "team_synced" ? `<button class="primary sm ico-btn" data-do="uploadSingleLocalToTeam" data-wid="${esc(ws.id)}" data-aid="${esc(assetRef)}">${icon("upload", 13)}上传到团队</button>` : ""}
+          </div>
+          <h1 style="margin:10px 0 4px">${esc(a.title)}</h1>
+          ${a.description ? `<p style="margin:2px 0 8px">${esc(a.description)}</p>` : ""}
+          ${
+            needsFormat
+              ? `<div class="bar-sub" style="border-color:rgba(138,86,23,.28);background:var(--cc-warn-bg)">
+                   <span class="s-dot warn"></span>
+                   <span class="grow">格式待规范：${esc(fmtIssues)}</span>
+                   <button class="sm pill-ai ico-btn" data-do="aiNormalizeAsset" data-wid="${esc(ws.id)}" data-aid="${esc(assetRef)}">${icon("sparkle", 13)}AI 规范化</button>
+                 </div>`
+              : ""
+          }
+          <div class="gh-detail-grid">
+            <div class="gh-main">
+              <div class="gh-box">
+                <div class="gh-box-head">
+                  <code class="grow clip">${esc(a.relPath || a.slug || a.title)}</code>
+                  ${a.updatedAt ? `<span>更新于 ${fmtTime(a.updatedAt)}</span>` : ""}
+                </div>
+                <div class="gh-box-body">
+                  ${
+                    isLink
+                      ? `<div class="row wrap">
+                           <code class="grow clip">${esc(lm.url || "")}</code>
+                           ${lm.extractCode ? `<button class="sm" data-do="copyText" data-text="${esc(lm.extractCode)}" data-label="提取码">提取码: ${esc(lm.extractCode)}</button>` : ""}
+                           <button class="primary sm" data-do="openExtLink" data-url="${esc(lm.url || "")}">打开外链</button>
+                         </div>
+                         ${a.content ? `<div class="code-box" style="margin-top:10px">${esc(a.content)}</div>` : ""}`
+                      : `<div class="code-box">${esc(a.content || "")}</div>`
+                  }
+                </div>
+              </div>
+            </div>
+            <aside class="gh-aside">
+              <div class="gh-aside-sec">
+                <h4>关于</h4>
+                <small style="margin:0">${esc(a.description || "暂无简介")}</small>
+                ${a.tags?.length ? `<div class="chip-bar" style="margin-top:8px">${a.tags.map((tg) => `<span class="tag"># ${esc(tg)}</span>`).join("")}</div>` : ""}
+              </div>
+              <div class="gh-aside-sec">
+                <h4>操作</h4>
+                <div class="row wrap" style="gap:6px">
+                  ${needsFormat ? `<button class="sm pill-ai ico-btn wide" data-do="aiNormalizeAsset" data-wid="${esc(ws.id)}" data-aid="${esc(assetRef)}">${icon("sparkle", 13)}AI 规范化</button>` : ""}
+                  ${isLocallyOwned && !isFile && !isLink && a.kind !== "doc" ? `<button class="sm ico-btn wide" data-do="refineInChat" data-wid="${esc(ws.id)}" data-aid="${esc(assetRef)}">${icon("sparkle", 13)}在对话中优化</button>` : ""}
+                  ${isLocallyOwned && !isFile && !isLink ? `<button class="sm wide" data-do="editLocalAsset" data-wid="${esc(ws.id)}" data-aid="${esc(assetRef)}">直接编辑文本</button>` : ""}
+                  ${isLocallyOwned && !isFile && !isLink ? `<button class="sm wide" data-do="shareToHub" data-kind="${esc(a.kind)}" data-title="${esc(a.title)}" data-desc="${esc(a.description || "")}" data-tags="${esc((a.tags || []).join(" "))}" data-aid="${esc(assetRef)}" data-src="personal" data-wid="${esc(ws.id)}" data-tid="">分享到全校公共区</button>` : ""}
+                  <button class="sm wide" data-do="openFolder" data-dir="${esc(ws.dir)}">打开所在目录</button>
+                  ${isLocallyOwned ? `<button class="sm danger wide" data-do="delLocalAsset" data-wid="${esc(ws.id)}" data-aid="${esc(assetRef)}">删除本地条目</button>` : ""}
+                </div>
+              </div>
+            </aside>
+          </div>
+        `;
+      }
     } else if (state.page === "assetDetail" && state.assetDetailData) {
       const ad = state.assetDetailData;
-      const { teamId, asset, main, branches = [], pendingMerges = [], staleDays = 30, filterContributorUid = "", selectedBranchId = "", syncPreview = null, editingMainDraft = false, compareVersion = 0 } = ad;
+      const {
+        teamId,
+        asset,
+        main,
+        branches = [],
+        pendingMerges = [],
+        staleDays = 30,
+        filterContributorUid = "",
+        viewingBranchId = "",
+        detailTab = "content",
+        showBranchDiff = false,
+        syncPreview = null,
+        editingMainDraft = false,
+        compareVersion = 0,
+      } = ad;
+      const teamName = state.teamDetail?.name || "团队资料库";
       const isTeamAdmin = Boolean(state.teamDetail?.isAdmin);
       const isTeamArchived = Boolean(state.teamDetail?.archived);
       const isFile = asset.kind === "file";
@@ -1289,321 +1460,484 @@
         ? allRevs.filter((v) => String(v.authorUid || "") === String(filterContributorUid))
         : allRevs;
       const cmp = compareVersion ? allRevs.find((v) => v.version === compareVersion) : null;
-
-      const activeMyBranches = branches.filter((b) => b.isMine && !b.isMerged && !b.isStale30d && b.status !== "closed");
-      const activeOtherBranches = branches.filter((b) => !b.isMine && !b.isMerged && !b.isStale30d && b.status !== "closed");
-      const mergedBranches = branches.filter((b) => b.isMerged);
-      const staleBranches = branches.filter((b) => !b.isMerged && (b.isStale30d || b.status === "closed"));
-      const selBranch = branches.find((b) => b.id === selectedBranchId) || activeMyBranches[0] || null;
-
+      const activeTeamWs = state.workspaces.find((w) => w.scope === "team" && w.teamId === teamId && !w.archived) || null;
       const mainDraft = main?.draft || null;
       const mainEdSrc = mainDraft || asset;
+      const viewingBranch = viewingBranchId ? branches.find((b) => b.id === viewingBranchId) || null : null;
 
-      const renderBranchEditor = (b) => {
-        const d = b.draft || {};
-        const statusLbl = b.hasPendingMerge ? "待管理员合并" : b.draftDirty ? "草稿有未提交改动" : b.revisionCount > 0 ? `已提交 r${b.revisionCount}` : "刚创建（尚无节点）";
-        const statusCls = b.hasPendingMerge ? "warn" : b.draftDirty ? "warn" : b.revisionCount > 0 ? "ok" : "muted";
-        return `<div class="branch-card mine selected">
-          <div class="row wrap" style="gap:6px">
-            <strong>${esc(b.name)}</strong>
-            <span class="badge ${statusCls}">${statusLbl}</span>
-            ${b.behindMain ? `<span class="badge warn" title="主干已推进至 v${asset.version}，可单向同步到本分支">落后主干 (基准 v${b.baseMainVersion || 1})</span>` : '<span class="badge ok">已与主干对齐</span>'}
-            ${b.derivedFromAuthorName ? `<span class="badge muted" title="溯源：参考自 ${esc(b.derivedFromAuthorName)} 的分支节点 ${esc(shortRev(b.derivedFromRevisionId))}">参考自 ${esc(b.derivedFromAuthorName)}</span>` : ""}
+      const branchStatusMeta = (b) =>
+        b.isMerged
+          ? { text: b.promotedAssetId ? "已转为独立条目" : "已合并", cls: "ok" }
+          : b.hasPendingMerge
+            ? { text: "合并请求审核中", cls: "warn" }
+            : b.isStale30d || b.status === "closed"
+              ? { text: "已静置", cls: "muted" }
+              : b.draftDirty
+                ? { text: "草稿未提交", cls: "warn" }
+                : b.revisionCount > 0
+                  ? { text: `已提交 ${b.revisionCount} 次`, cls: "ok" }
+                  : { text: "刚复刻", cls: "muted" };
+
+      const renderForkRow = (b) => {
+        const st = branchStatusMeta(b);
+        const parentBr = b.derivedFromBranchId ? branches.find((x) => x.id === b.derivedFromBranchId) : null;
+        const childCnt = branches.filter((x) => x.derivedFromBranchId === b.id).length;
+        const parentText = parentBr
+          ? `复刻自：${parentBr.name}（${parentBr.ownerName}）`
+          : b.derivedFromAuthorName
+            ? `复刻自：${b.derivedFromAuthorName} 的分支`
+            : `复刻自：主分支 v${b.baseMainVersion || 1}`;
+        return `<button type="button" class="gh-row" data-do="openBranchDetail" data-bid="${esc(b.id)}" title="查看复刻分支「${esc(b.name)}」详情">
+          <div class="gh-row-main">
+            ${avatarHtml(b.ownerName, b.ownerAvatarColor, 20)}
+            <span class="gh-row-title">${esc(b.name)}</span>
+            ${b.isMine ? '<span class="badge" style="font-size:10.5px;padding:1px 6px">我的</span>' : ""}
+            <span class="badge ${st.cls}" style="font-size:10.5px;padding:1px 6px">${st.text}</span>
+            <span class="gh-row-desc">${esc(parentText)}</span>
           </div>
-          ${
-            b.behindMain && !isTeamArchived
-              ? `<div class="bar-sub" style="margin:8px 0">
-                   <span class="s-dot warn"></span>
-                   <span class="grow">官方主干已更新至 v${asset.version}，可单向拉取最新改动到本分支草稿</span>
-                   <button class="sm" data-do="syncBranchFromMain" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-bid="${esc(b.id)}">同步主干最新改动</button>
-                 </div>`
-              : ""
-          }
-          ${
-            syncPreview && syncPreview.branchId === b.id
-              ? `<div class="merge-panel">
-                   <div class="row wrap">
-                     <strong class="grow">${syncPreview.hasConflict ? `同步主干时存在 ${syncPreview.conflicts?.length || 1} 处冲突，请编辑确认后应用到本分支草稿` : "已生成三方合并结果，确认应用到本分支草稿"}</strong>
-                     <button class="sm plain" data-do="clearBranchSyncPreview">取消</button>
-                   </div>
-                   ${
-                     syncPreview.isBinary
-                       ? `<div class="row wrap" style="margin-top:8px">
-                            <button class="primary sm" data-do="applyBranchSyncMain" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-bid="${esc(b.id)}" data-usemain="1">采用主干文件并对齐基准</button>
-                            <button class="sm" data-do="applyBranchSyncMain" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-bid="${esc(b.id)}" data-usemain="0">保留我分支文件仅对齐基准</button>
-                          </div>`
-                       : `<textarea id="brSyncResolved" rows="8">${esc(syncPreview.mergedContent || "")}</textarea>
-                          <div class="row wrap" style="margin-top:8px">
-                            <button class="primary sm" data-do="applyBranchSyncMain" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-bid="${esc(b.id)}">应用到分支草稿</button>
-                          </div>`
-                   }
-                 </div>`
-              : ""
-          }
-          ${
-            !isTeamArchived
-              ? isFile
-                ? `<div style="margin-top:8px">
-                     <small>当前分支文件：${d.fileMeta?.fileName ? `${esc(d.fileMeta.fileName)} (${fmtSize(d.fileMeta.sizeBytes)})` : "沿用主干文件"}</small>
-                     <div class="row wrap" style="margin-top:6px">
-                       <button class="sm" data-do="uploadFileToBranch" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-bid="${esc(b.id)}" data-commit="0">上传文件到草稿</button>
-                       <button class="primary sm" data-do="uploadFileToBranch" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-bid="${esc(b.id)}" data-commit="1">上传并提交分支版本</button>
-                       <button class="sm" data-do="submitBranchMerge" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-bid="${esc(b.id)}" ${b.revisionCount > 0 ? "" : "disabled"} title="将已提交的分支最新版本提交给管理员审核合并">提交合并申请</button>
-                     </div>
-                   </div>`
-                : `<div style="margin-top:8px">
-                     <label class="field" style="margin:6px 0">标题<input id="brTitle" maxlength="80" value="${esc(d.title || asset.title)}"></label>
-                     <label class="field" style="margin:6px 0">简介<input id="brDesc" maxlength="240" value="${esc(d.description || "")}"></label>
-                     ${
-                       isLink
-                         ? `<div class="grid2" style="margin:6px 0">
-                              <label class="field" style="margin:0">外链网址<input id="brLinkUrl" value="${esc(d.linkMeta?.url || "")}"></label>
-                              <label class="field" style="margin:0">提取码<input id="brLinkCode" value="${esc(d.linkMeta?.extractCode || "")}"></label>
-                            </div>`
-                         : ""
-                     }
-                     <label class="field" style="margin:6px 0">分支内容（日常编辑保存仅更新草稿，不生成版本节点）<textarea id="brContent" rows="8">${esc(d.content || "")}</textarea></label>
-                     <label class="field" style="margin:6px 0">本次提交版本说明（点击「提交版本/发布」时写入不可变节点）<input id="brNote" maxlength="240" placeholder="例如：补充了实验误差分析步骤"></label>
-                     <div class="row wrap" style="margin-top:8px">
-                       <button class="sm" data-do="saveBranchDraft" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-bid="${esc(b.id)}" title="仅保存草稿，不长新版本节点">保存草稿</button>
-                       <button class="primary sm" data-do="commitBranchRevision" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-bid="${esc(b.id)}" title="在当前分支上生成一个不可变 Revision 节点">提交版本 / 发布</button>
-                       <button class="sm" data-do="submitBranchMerge" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-bid="${esc(b.id)}" title="向管理员发起合并申请（需至少提交 1 个分支版本）">提交合并申请</button>
-                     </div>
-                   </div>`
-              : ""
-          }
-          ${
-            (b.revisions || []).length
-              ? `<details style="margin-top:8px"><summary>分支版本节点 (${b.revisions.length})</summary>
-                   ${b.revisions
-                     .map(
-                       (r) => `<div class="cmt-item">
-                         <div class="row wrap" style="gap:6px">
-                           <strong>r${r.seq}</strong>
-                           <code>${esc(shortRev(r.revisionId))}</code>
-                           <span class="grow">${esc(r.note || "")}</span>
-                           <span style="color:var(--cc-ink-3);font-size:11px">${fmtTime(r.createdAt)}</span>
-                         </div>
-                       </div>`
-                     )
-                     .join("")}
-                 </details>`
-              : ""
-          }
-        </div>`;
+          <div class="gh-row-meta">
+            ${b.behindMain && !b.isMerged ? '<span class="badge warn" style="font-size:10.5px;padding:1px 6px">落后主分支</span>' : ""}
+            ${childCnt > 0 ? `<span class="gh-pill-num" title="有 ${childCnt} 个复刻从此分支派生">${icon("fork", 11)}${childCnt}</span>` : ""}
+            <span>${esc(b.ownerName)}</span>
+            <span style="white-space:nowrap">${fmtTime(b.updatedAt)}</span>
+            <span class="gh-chev">${icon("chevron", 14)}</span>
+          </div>
+        </button>`;
       };
 
-      area.innerHTML = `
-        ${topBar}
-        <div class="row wrap" style="margin-top:6px">
-          <button class="plain" data-do="openTeamDetail" data-tid="${esc(teamId)}">← 返回团队资料库</button>
-          <span class="${KIND_BADGE[asset.kind] || "badge"}">${KIND_LABELS[asset.kind] || asset.kind}</span>
-          <span class="badge muted">v${asset.version || 1} · ${esc(shortRev(main?.headRevisionId))}</span>
-          ${asset.branchCount ? `<span class="badge">${asset.branchCount} 活跃分支</span>` : ""}
-          ${isTeamAdmin && pendingMerges.length ? `<button class="sm badge warn" style="border:0" data-do="openTeamSubmissions" data-tid="${esc(teamId)}">${pendingMerges.length} 条待合并 →</button>` : ""}
-          <div class="grow"></div>
-          <button class="sm ico-btn" data-do="refreshAssetDetail" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}">${icon("sync", 13)}刷新</button>
-        </div>
-        <h1 style="margin-top:10px">${esc(asset.title)}</h1>
-        ${asset.description ? `<p style="margin-top:2px">${esc(asset.description)}</p>` : ""}
-        ${asset.tags?.length ? `<div class="chip-bar">${asset.tags.map((tg) => `<span class="tag"># ${esc(tg)}</span>`).join("")}</div>` : ""}
+      if (viewingBranch) {
+        // ---- GitHub-Style Dedicated Forked Branch Detail View ----
+        const b = viewingBranch;
+        const d = b.draft || {};
+        const st = branchStatusMeta(b);
+        const parentBr = b.derivedFromBranchId ? branches.find((x) => x.id === b.derivedFromBranchId) : null;
+        const childForks = branches.filter((x) => x.derivedFromBranchId === b.id);
+        const branchContent = b.headRevision?.content || d.content || "";
+        const canEditThisFork = Boolean(b.isMine && !b.isMerged && !isTeamArchived);
 
-        <div class="card white compact" style="margin-top:10px">
-          <div class="row wrap" style="margin-bottom:6px">
-            <strong class="grow">正式贡献者（仅统计合入主干 · ${contribs.length} 人）</strong>
-            ${filterContributorUid ? `<button class="sm plain" data-do="filterAssetContrib" data-uid="">显示全部记录</button>` : '<small style="margin:0">点击贡献者可筛选下方主干记录</small>'}
+        area.innerHTML = `
+          ${topBar}
+          <div class="row wrap" style="margin-top:6px;gap:6px">
+            <button class="plain sm" data-do="backToMainAsset">← 返回主分支 · ${esc(asset.title)}</button>
+            <span class="badge muted">/</span>
+            <span class="badge">复刻分支</span>
+            <div class="grow"></div>
+            ${!isTeamArchived ? `<button class="gh-counter-btn" data-do="forkFromOtherBranch" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-sbid="${esc(b.id)}" data-srid="${esc(b.headRevisionId || "")}" title="从此分支再复刻一条属于你的分支">${icon("fork", 13)}复刻 <span class="cnt">${childForks.length}</span></button>` : ""}
+            ${canEditThisFork ? `<button class="primary sm ico-btn" data-do="submitBranchMerge" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-bid="${esc(b.id)}" title="向管理员发起合并请求">${icon("pr", 13)}发起合并请求</button>` : ""}
+            ${isTeamAdmin && b.pendingSubmissionId ? `<button class="primary sm ico-btn" data-do="openTeamSubmissions" data-tid="${esc(teamId)}">${icon("pr", 13)}审阅合并请求</button>` : ""}
+            <button class="sm ico-btn" data-do="refreshAssetDetail" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}">${icon("sync", 13)}刷新</button>
           </div>
-          <div class="row wrap" style="gap:8px">
-            ${contribs
-              .map((c) => {
-                const active = filterContributorUid && String(filterContributorUid) === String(c.uid);
-                const roleLbl = [ROLE_LABELS[c.role] || "成员", c.roleTitle].filter(Boolean).join(" · ");
-                return `<button type="button" class="contrib-chip ${active ? "active" : ""}" data-do="filterAssetContrib" data-uid="${esc(active ? "" : c.uid)}" title="点击按 ${esc(c.name)} 筛选版本记录">
-                  ${avatarHtml(c.name, c.avatarColor, 26)}
-                  <div>
-                    <div style="font-size:12.5px;font-weight:600;line-height:1.25">${esc(c.name)}</div>
-                    <div style="font-size:11px;color:var(--cc-ink-3);line-height:1.25">${esc(roleLbl)} · 合入 ${c.mergeCount || c.count || 1} 次</div>
-                  </div>
-                </button>`;
-              })
-              .join("")}
-          </div>
-        </div>
 
-        <div class="branch-layout">
-          <div class="branch-col main-col">
-            <div class="row wrap" style="margin-bottom:8px">
-              <strong class="grow">官方主干 (main · v${asset.version || 1})</strong>
-              ${mainDraft && isTeamAdmin ? '<span class="badge warn">含未发布草稿</span>' : ""}
-              ${!isTeamArchived ? `<button class="sm" data-do="createAssetBranch" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" title="从官方主干 Fork 一条平行分支进行安全修改">Fork 我的分支</button>` : ""}
-              ${isTeamAdmin && !isTeamArchived && !isFile ? `<button class="primary sm" data-do="toggleMainDraftEditor">${editingMainDraft ? "收起编辑" : "编辑主干"}</button>` : ""}
-              ${isTeamAdmin && !isTeamArchived && isFile ? `<button class="primary sm" data-do="uploadNewMainFile" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}">上传新版文件</button>` : ""}
-            </div>
+          <div class="row wrap" style="margin-top:10px;gap:8px">
+            ${avatarHtml(b.ownerName, b.ownerAvatarColor, 28)}
+            <h1 style="margin:0;font-size:21px">${esc(b.name)}</h1>
+            <span class="badge ${st.cls}">${st.text}</span>
+            ${!b.isMerged ? (b.behindMain ? `<span class="badge warn">落后主分支（基准 v${b.baseMainVersion || 1}）</span>` : '<span class="badge ok">已与主分支同步</span>') : ""}
+          </div>
+
+          <div class="gh-lineage">
+            <span>${icon("fork", 13)}</span>
+            <span>复刻自</span>
             ${
-              editingMainDraft && isTeamAdmin && !isTeamArchived && !isFile
-                ? `<div class="card compact" style="margin:8px 0">
-                     <label class="field" style="margin:4px 0">标题<input id="mainTitle" maxlength="80" value="${esc(mainEdSrc.title || asset.title)}"></label>
-                     <label class="field" style="margin:4px 0">简介<input id="mainDesc" maxlength="240" value="${esc(mainEdSrc.description || "")}"></label>
-                     <label class="field" style="margin:4px 0">标签（空格分隔）<input id="mainTags" maxlength="80" value="${esc(Array.isArray(mainEdSrc.tags) ? mainEdSrc.tags.join(" ") : "")}"></label>
-                     ${
-                       isLink
-                         ? `<div class="grid2" style="margin:4px 0">
-                              <label class="field" style="margin:0">外链网址<input id="mainLinkUrl" value="${esc(mainEdSrc.linkMeta?.url || "")}"></label>
-                              <label class="field" style="margin:0">提取码<input id="mainLinkCode" value="${esc(mainEdSrc.linkMeta?.extractCode || "")}"></label>
-                            </div>`
-                         : ""
-                     }
-                     <label class="field" style="margin:4px 0">正文内容<textarea id="mainContent" rows="9">${esc(mainEdSrc.content || "")}</textarea></label>
-                     <label class="field" style="margin:4px 0">发布说明（仅点击「保存并发布」时记录）<input id="mainNote" maxlength="240" placeholder="例如：更新了规范条款"></label>
-                     <div class="row wrap" style="margin-top:8px">
-                       <button class="sm" data-do="saveMainDraft" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" title="仅保存草稿，不生成新版本节点也不触发团队同步">保存草稿</button>
-                       <button class="primary sm" data-do="publishMainDraft" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" title="生成一个不可变主干版本节点并同步工作区">保存并发布</button>
-                       ${mainDraft ? `<button class="sm plain danger" data-do="discardMainDraft" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}">清空草稿</button>` : ""}
-                     </div>
-                   </div>`
-                : ""
+              parentBr
+                ? `<button type="button" class="gh-link" data-do="openBranchDetail" data-bid="${esc(parentBr.id)}">${esc(parentBr.ownerName)} / ${esc(parentBr.name)}</button>
+                   <span>· 上游主分支：</span>
+                   <button type="button" class="gh-link" data-do="backToMainAsset">${esc(teamName)} / ${esc(asset.title)} (v${b.baseMainVersion || 1})</button>`
+                : b.derivedFromAuthorName
+                  ? `<span><strong>${esc(b.derivedFromAuthorName)}</strong> 的分支 · 上游主分支：</span>
+                     <button type="button" class="gh-link" data-do="backToMainAsset">${esc(teamName)} / ${esc(asset.title)} (v${b.baseMainVersion || 1})</button>`
+                  : `<button type="button" class="gh-link" data-do="backToMainAsset">主分支 · ${esc(teamName)} / ${esc(asset.title)} (v${b.baseMainVersion || 1})</button>`
             }
-            ${
-              isFile
-                ? `<div class="bar-sub">
-                     <span class="grow">${esc(asset.fileMeta?.fileName || asset.title)} (${fmtSize(asset.fileMeta?.sizeBytes)})</span>
-                     <button class="primary sm" data-do="downloadTeamFile" data-tid="${esc(teamId)}" data-key="${esc(asset.fileMeta?.objectKey || "")}" data-fname="${esc(asset.fileMeta?.fileName || asset.title)}">下载</button>
-                   </div>`
-                : isLink
-                  ? `<div class="bar-sub">
-                       <code class="grow clip">${esc(asset.linkMeta?.url || "")}</code>
-                       ${asset.linkMeta?.extractCode ? `<button class="sm" data-do="copyText" data-text="${esc(asset.linkMeta.extractCode)}" data-label="提取码">码: ${esc(asset.linkMeta.extractCode)}</button>` : ""}
-                       <button class="primary sm" data-do="openExtLink" data-url="${esc(asset.linkMeta?.url || "")}">打开</button>
+          </div>
+
+          <div class="gh-detail-grid">
+            <div class="gh-main">
+              ${
+                canEditThisFork && b.behindMain
+                  ? `<div class="bar-sub" style="margin-top:0;border-color:rgba(138,86,23,.26);background:var(--cc-warn-bg)">
+                       <span class="s-dot warn"></span>
+                       <span class="grow">上游主分支已更新至 v${asset.version}，可一键同步上游最新内容到此分支草稿</span>
+                       <button class="sm primary" data-do="syncBranchFromMain" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-bid="${esc(b.id)}">同步上游更新</button>
                      </div>`
-                  : `<div class="code-box" style="max-height:260px">${esc(asset.content || "")}</div>`
-            }
-            ${
-              cmp && !isFile
-                ? `<div class="card compact" style="margin-top:10px">
-                     <div class="row wrap"><strong>对比：v${cmp.version} → 当前 v${asset.version}</strong><button class="sm plain" data-do="clearDetailCompare">关闭对比</button></div>
-                     ${renderDiffHtml(cmp.content, asset.content)}
-                   </div>`
-                : ""
-            }
-            <h3 style="margin:14px 0 6px">主干版本节点（${filteredRevs.length}${filterContributorUid ? ` / 共 ${allRevs.length}` : ""}）</h3>
-            ${
-              filteredRevs.length === 0
-                ? '<small>该贡献者暂无主干记录。</small>'
-                : filteredRevs
-                    .map(
-                      (v) => `<div class="branch-card" style="padding:9px 11px">
-                        <div class="row wrap" style="gap:6px">
-                          <strong>v${v.version}</strong>
-                          <code>${esc(shortRev(v.revisionId))}</code>
-                          ${v.version === asset.version ? '<span class="badge ok">当前</span>' : ""}
-                          ${v.sourceBranchId ? '<span class="badge">分支合并</span>' : v.action === "create" ? '<span class="badge ok">首次上传</span>' : v.action === "revert" ? `<span class="badge warn">恢复自 v${v.revertedFrom || "?"}</span>` : '<span class="badge muted">更新</span>'}
-                          <span class="attrib-pill">${avatarHtml(v.authorName, v.authorAvatarColor, 16)}${esc(v.authorName)}</span>
-                          ${v.approvedBy && v.approvedBy !== v.authorName ? `<span class="badge muted" style="font-size:11px">合并审阅 ${esc(v.approvedBy)}</span>` : ""}
-                          <span class="grow"></span>
-                          <small style="margin:0">${fmtTime(v.createdAt)}</small>
-                        </div>
-                        ${v.changeNote ? `<p style="font-size:12px;margin:4px 0">${esc(v.changeNote)}</p>` : ""}
-                        <div class="row wrap" style="margin-top:4px">
-                          ${v.version !== asset.version && !isFile ? `<button class="sm" data-do="compareDetailVer" data-ver="${v.version}">对比当前</button>` : ""}
-                          ${isTeamAdmin && !isTeamArchived && v.version !== asset.version ? `<button class="sm" data-do="revertAssetVer" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-ver="${v.version}">恢复此版</button>` : ""}
-                        </div>
-                      </div>`
-                    )
-                    .join("")
-            }
-          </div>
+                  : ""
+              }
+              ${
+                syncPreview && syncPreview.branchId === b.id
+                  ? `<div class="merge-panel" style="margin-bottom:12px">
+                       <div class="row wrap">
+                         <strong class="grow">${syncPreview.hasConflict ? `同步上游时存在 ${syncPreview.conflicts?.length || 1} 处冲突，请编辑确认后应用` : "已生成三方合并结果，确认应用到分支草稿"}</strong>
+                         <button class="sm plain" data-do="clearBranchSyncPreview">取消</button>
+                       </div>
+                       ${
+                         syncPreview.isBinary
+                           ? `<div class="row wrap" style="margin-top:8px">
+                                <button class="primary sm" data-do="applyBranchSyncMain" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-bid="${esc(b.id)}" data-usemain="1">采用主分支文件并对齐</button>
+                                <button class="sm" data-do="applyBranchSyncMain" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-bid="${esc(b.id)}" data-usemain="0">保留本分支文件仅对齐基准</button>
+                              </div>`
+                           : `<textarea id="brSyncResolved" rows="8">${esc(syncPreview.mergedContent || "")}</textarea>
+                              <div class="row wrap" style="margin-top:8px">
+                                <button class="primary sm" data-do="applyBranchSyncMain" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-bid="${esc(b.id)}">应用到草稿</button>
+                              </div>`
+                       }
+                     </div>`
+                  : ""
+              }
 
-          <div class="branch-col fork-col">
-            <div class="row wrap" style="margin-bottom:8px">
-              <strong class="grow">衍生分支（直挂 main · 两层结构）</strong>
-              ${!isTeamArchived ? `<button class="primary sm" data-do="createAssetBranch" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}">＋ 我的分支</button>` : ""}
-            </div>
-            <small style="margin-top:0">普通成员不可直接改写主干；可在自己分支上自由保存草稿、提交节点，最后交由管理员审核合并。</small>
-
-            <h3 style="margin:10px 0 4px">我的分支（${activeMyBranches.length}）</h3>
-            ${
-              activeMyBranches.length === 0
-                ? `<div class="note" style="margin:6px 0">你尚未为此资料创建活跃分支。点击上方「＋ 我的分支」即可从主干安全衍生平行枝。</div>`
-                : `${
-                    activeMyBranches.length > 1
-                      ? `<div class="chip-bar" style="margin:4px 0 8px">
-                           ${activeMyBranches
-                             .map((b) => `<button class="chip ${selBranch?.id === b.id ? "active" : ""}" data-do="selectAssetBranch" data-bid="${esc(b.id)}">${esc(b.name)} (r${b.revisionCount || 0})</button>`)
-                             .join("")}
-                         </div>`
-                      : ""
+              <div class="gh-box">
+                <div class="gh-box-head">
+                  ${avatarHtml(b.ownerName, b.ownerAvatarColor, 18)}
+                  <strong>${esc(b.ownerName)}</strong>
+                  <span class="grow clip">${esc(b.headRevision?.note || (b.revisionCount > 0 ? `最新提交 r${b.revisionCount}` : "尚未创建提交"))}</span>
+                  ${!isFile ? `<button class="sm plain" data-do="toggleBranchDiff">${showBranchDiff ? "查看内容" : "与主分支差异对比"}</button>` : ""}
+                </div>
+                <div class="gh-box-body">
+                  ${
+                    showBranchDiff && !isFile
+                      ? renderDiffHtml(asset.content || "", branchContent)
+                      : canEditThisFork
+                        ? isFile
+                          ? `<p style="margin:0 0 10px">当前分支附件：<strong>${esc(d.fileMeta?.fileName || asset.fileMeta?.fileName || "沿用主分支附件")}</strong>${d.fileMeta?.sizeBytes ? ` (${fmtSize(d.fileMeta.sizeBytes)})` : ""}</p>
+                             <div class="row wrap">
+                               <button class="sm" data-do="uploadFileToBranch" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-bid="${esc(b.id)}" data-commit="0">上传文件到草稿</button>
+                               <button class="primary sm" data-do="uploadFileToBranch" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-bid="${esc(b.id)}" data-commit="1">上传并创建提交</button>
+                               <button class="sm" data-do="submitBranchMerge" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-bid="${esc(b.id)}" ${b.revisionCount > 0 ? "" : "disabled"}>发起合并请求</button>
+                             </div>`
+                          : `<label class="field" style="margin:0 0 8px">标题<input id="brTitle" maxlength="80" value="${esc(d.title || asset.title)}"></label>
+                             <label class="field" style="margin:0 0 8px">简介<input id="brDesc" maxlength="240" value="${esc(d.description || "")}"></label>
+                             ${
+                               isLink
+                                 ? `<div class="grid2" style="margin:0 0 8px">
+                                      <label class="field" style="margin:0">外链网址<input id="brLinkUrl" value="${esc(d.linkMeta?.url || "")}"></label>
+                                      <label class="field" style="margin:0">提取码<input id="brLinkCode" value="${esc(d.linkMeta?.extractCode || "")}"></label>
+                                    </div>`
+                                 : ""
+                             }
+                             <label class="field" style="margin:0 0 8px">内容<textarea id="brContent" rows="11">${esc(d.content || "")}</textarea></label>
+                             <label class="field" style="margin:0 0 10px">提交说明（创建提交时记录）<input id="brNote" maxlength="240" placeholder="例如：优化了第 2 步计算流程"></label>
+                             <div class="row wrap">
+                               <button class="sm" data-do="saveBranchDraft" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-bid="${esc(b.id)}" title="仅保存草稿，不生成新提交">保存草稿</button>
+                               <button class="primary sm" data-do="commitBranchRevision" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-bid="${esc(b.id)}" title="在当前分支上记录一次不可变提交">创建提交</button>
+                               <button class="sm ico-btn" data-do="submitBranchMerge" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-bid="${esc(b.id)}">${icon("pr", 13)}发起合并请求</button>
+                             </div>`
+                        : isFile
+                          ? `<p style="margin:0">分支附件：<strong>${esc(d.fileMeta?.fileName || asset.fileMeta?.fileName || "未替换")}</strong></p>`
+                          : `<div class="code-box">${esc(branchContent || "（暂无内容）")}</div>`
                   }
-                  ${selBranch && selBranch.isMine && !selBranch.isMerged ? renderBranchEditor(selBranch) : ""}`
-            }
+                </div>
+              </div>
 
-            <h3 style="margin:14px 0 4px">其他成员分支（${activeOtherBranches.length}）</h3>
+              <h3 style="margin:16px 0 6px">本分支提交记录（${(b.revisions || []).length}）</h3>
+              ${
+                !(b.revisions || []).length
+                  ? '<div class="note">尚无正式提交记录；编辑后点击「创建提交」即可生成版本快照。</div>'
+                  : `<div class="gh-list">
+                      ${b.revisions
+                        .map(
+                          (r) => `<div class="gh-commit-row">
+                            <span class="badge muted">r${r.seq}</span>
+                            <code>${esc(shortRev(r.revisionId))}</code>
+                            <strong class="grow clip" style="font-size:13px">${esc(r.note || `提交 r${r.seq}`)}</strong>
+                            <small style="margin:0;white-space:nowrap">${fmtTime(r.createdAt)}</small>
+                          </div>`
+                        )
+                        .join("")}
+                    </div>`
+              }
+            </div>
+
+            <aside class="gh-aside">
+              <div class="gh-aside-sec">
+                <h4>父级来源</h4>
+                ${
+                  parentBr
+                    ? `<button type="button" class="gh-mini-item" data-do="openBranchDetail" data-bid="${esc(parentBr.id)}" title="查看父分支详情">
+                         ${icon("fork", 13)}
+                         <span class="grow clip">${esc(parentBr.name)}</span>
+                         <small style="margin:0">${esc(parentBr.ownerName)}</small>
+                       </button>`
+                    : ""
+                }
+                <button type="button" class="gh-mini-item" data-do="backToMainAsset" title="返回上游主分支">
+                  ${icon("cloud", 13)}
+                  <span class="grow clip">主分支 · ${esc(asset.title)}</span>
+                  <span class="badge muted" style="font-size:10.5px;padding:1px 6px">v${b.baseMainVersion || 1}</span>
+                </button>
+              </div>
+              <div class="gh-aside-sec">
+                <h4><span>从此分支复刻</span><span class="badge muted">${childForks.length}</span></h4>
+                ${
+                  childForks.length === 0
+                    ? '<small style="margin:0">暂无从此分支派生的复刻。</small>'
+                    : childForks
+                        .map(
+                          (cf) => `<button type="button" class="gh-mini-item" data-do="openBranchDetail" data-bid="${esc(cf.id)}">
+                            ${avatarHtml(cf.ownerName, cf.ownerAvatarColor, 18)}
+                            <span class="grow clip">${esc(cf.name)}</span>
+                            <small style="margin:0">${esc(cf.ownerName)}</small>
+                          </button>`
+                        )
+                        .join("")
+                }
+              </div>
+              <div class="gh-aside-sec">
+                <h4>分支信息</h4>
+                <small style="margin:2px 0">创建者：${esc(b.ownerName)}</small>
+                <small style="margin:2px 0">基准主分支：v${b.baseMainVersion || 1}</small>
+                <small style="margin:2px 0">提交次数：${b.revisionCount || 0} 次</small>
+                <small style="margin:2px 0">最近更新：${fmtTime(b.updatedAt)}</small>
+              </div>
+            </aside>
+          </div>
+        `;
+      } else {
+        // ---- GitHub-Style Main Asset Detail View ----
+        const activeBranches = branches.filter((b) => !b.isMerged && !b.isStale30d && b.status !== "closed");
+        const mergedBranches = branches.filter((b) => b.isMerged);
+        const staleBranches = branches.filter((b) => !b.isMerged && (b.isStale30d || b.status === "closed"));
+        const latestRev = allRevs[0] || null;
+
+        let tabContent = "";
+        if (detailTab === "forks") {
+          tabContent = `
+            <div class="row wrap" style="margin-bottom:8px">
+              <strong class="grow">全部复刻（${branches.length}）</strong>
+              ${!isTeamArchived ? `<button class="primary sm ico-btn" data-do="createAssetBranch" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}">${icon("fork", 13)}复刻新分支</button>` : ""}
+            </div>
             ${
-              activeOtherBranches.length === 0
-                ? '<small>暂无其他成员的活跃分支。</small>'
-                : activeOtherBranches
-                    .map(
-                      (b) => `<div class="branch-card">
-                        <div class="row wrap" style="gap:6px">
-                          ${avatarHtml(b.ownerName, b.ownerAvatarColor, 20)}
-                          <strong class="grow clip">${esc(b.name)}</strong>
-                          <span class="badge ${b.hasPendingMerge ? "warn" : "muted"}">${b.hasPendingMerge ? "待合并" : `r${b.revisionCount || 0}`}</span>
-                          ${b.derivedFromAuthorName ? `<span class="badge muted" title="溯源参考自 ${esc(b.derivedFromAuthorName)}">参考 ${esc(b.derivedFromAuthorName)}</span>` : ""}
-                        </div>
-                        <small style="margin:3px 0">${esc(b.ownerName)} · 基准 v${b.baseMainVersion || 1} · ${fmtTime(b.updatedAt)}</small>
-                        ${
-                          isFile
-                            ? `<small>文件：${esc(b.draft?.fileMeta?.fileName || asset.fileMeta?.fileName || "未替换")}</small>`
-                            : `<details><summary>预览分支内容</summary><div class="code-box" style="max-height:180px">${esc(b.headRevision?.content || b.draft?.content || "")}</div></details>`
-                        }
-                        <div class="row wrap" style="margin-top:6px">
-                          ${!isTeamArchived ? `<button class="sm" data-do="forkFromOtherBranch" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-sbid="${esc(b.id)}" data-srid="${esc(b.headRevisionId || "")}" title="在 main 下另起一条你自己的平行枝，并自动记录 derived_from 溯源">参考此分支另起我的分支</button>` : ""}
-                          ${isTeamAdmin && b.pendingSubmissionId ? `<button class="primary sm" data-do="openTeamSubmissions" data-tid="${esc(teamId)}">去审阅合并</button>` : ""}
-                        </div>
-                      </div>`
-                    )
-                    .join("")
+              activeBranches.length === 0
+                ? '<div class="note">暂无活跃复刻分支。点击右上角「复刻」即可基于主分支安全修改，再发起合并请求。</div>'
+                : `<div class="gh-list">${activeBranches.map(renderForkRow).join("")}</div>`
             }
-
             ${
               mergedBranches.length > 0
-                ? `<details style="margin-top:12px"><summary>已合并分支（${mergedBranches.length}，自动折叠）</summary>
-                     ${mergedBranches
-                       .map(
-                         (b) => `<div class="branch-card" style="opacity:.82">
-                           <div class="row wrap" style="gap:6px">
-                             ${avatarHtml(b.ownerName, b.ownerAvatarColor, 18)}
-                             <strong class="grow clip">${esc(b.name)}</strong>
-                             <span class="badge ok">${b.promotedAssetId ? "已转正为独立条目" : "已合并"}</span>
-                           </div>
-                           <small>${esc(b.ownerName)} · 合并于 ${fmtTime(b.mergedAt || b.updatedAt)}${b.mergedIntoRevisionId ? ` · 目标 ${esc(shortRev(b.mergedIntoRevisionId))}` : ""}</small>
-                         </div>`
-                       )
-                       .join("")}
+                ? `<details style="margin-top:12px"><summary>已合并复刻（${mergedBranches.length}）</summary>
+                     <div class="gh-list" style="margin-top:6px">${mergedBranches.map(renderForkRow).join("")}</div>
                    </details>`
                 : ""
             }
             ${
               staleBranches.length > 0
-                ? `<details style="margin-top:8px"><summary>超过 ${staleDays} 天未动分支（${staleBranches.length}，自动折叠）</summary>
-                     ${staleBranches
-                       .map(
-                         (b) => `<div class="branch-card" style="opacity:.75">
-                           <div class="row wrap" style="gap:6px">
-                             ${avatarHtml(b.ownerName, b.ownerAvatarColor, 18)}
-                             <strong class="grow clip">${esc(b.name)}</strong>
-                             <span class="badge muted">已静置</span>
-                           </div>
-                           <small>${esc(b.ownerName)} · 最后更新 ${fmtTime(b.updatedAt)}</small>
-                           ${!isTeamArchived ? `<div class="row wrap" style="margin-top:6px"><button class="sm" data-do="forkFromOtherBranch" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-sbid="${esc(b.id)}" data-srid="${esc(b.headRevisionId || "")}">参考此分支另起分支</button></div>` : ""}
-                         </div>`
-                       )
-                       .join("")}
+                ? `<details style="margin-top:8px"><summary>超过 ${staleDays} 天未更新的复刻（${staleBranches.length}）</summary>
+                     <div class="gh-list" style="margin-top:6px">${staleBranches.map(renderForkRow).join("")}</div>
                    </details>`
                 : ""
             }
+          `;
+        } else if (detailTab === "prs") {
+          tabContent = `
+            <div class="row wrap" style="margin-bottom:8px">
+              <strong class="grow">待审阅合并请求（${pendingMerges.length}）</strong>
+              <button class="sm" data-do="openTeamSubmissions" data-tid="${esc(teamId)}">查看团队全部合并请求 →</button>
+            </div>
+            ${
+              pendingMerges.length === 0
+                ? '<div class="note">当前条目暂无待处理的合并请求。</div>'
+                : pendingMerges
+                    .map(
+                      (s) => `<div class="card white compact">
+                        <div class="row wrap">
+                          ${avatarHtml(s.submitterName, s.submitterAvatarColor, 20)}
+                          <strong class="grow clip">${esc(s.title)}</strong>
+                          <span class="badge warn">待审阅</span>
+                          ${s.branchName ? `<span class="badge muted">${icon("fork", 11)} ${esc(s.branchName)}</span>` : ""}
+                        </div>
+                        <small style="margin:4px 0">${esc(s.submitterName)} · ${fmtTime(s.createdAt)}${s.note ? ` · ${esc(s.note)}` : ""}</small>
+                        <div class="row wrap" style="margin-top:6px">
+                          ${s.branchId ? `<button class="sm" data-do="openBranchDetail" data-bid="${esc(s.branchId)}">查看复刻分支</button>` : ""}
+                          <button class="primary sm" data-do="openTeamSubmissions" data-tid="${esc(teamId)}">去审阅与合并</button>
+                        </div>
+                      </div>`
+                    )
+                    .join("")
+            }
+          `;
+        } else if (detailTab === "commits") {
+          tabContent = `
+            <div class="row wrap" style="margin-bottom:8px">
+              <strong class="grow">主分支提交历史（${filteredRevs.length}${filterContributorUid ? ` / 共 ${allRevs.length}` : ""}）</strong>
+              ${filterContributorUid ? '<button class="sm plain" data-do="filterAssetContrib" data-uid="">清除贡献者筛选</button>' : ""}
+            </div>
+            ${
+              cmp && !isFile
+                ? `<div class="card compact" style="margin-bottom:10px">
+                     <div class="row wrap"><strong>差异对比：v${cmp.version} → 当前 v${asset.version}</strong><button class="sm plain" data-do="clearDetailCompare">关闭对比</button></div>
+                     ${renderDiffHtml(cmp.content, asset.content)}
+                   </div>`
+                : ""
+            }
+            ${
+              filteredRevs.length === 0
+                ? '<div class="note">暂无匹配的提交记录。</div>'
+                : `<div class="gh-list">
+                    ${filteredRevs
+                      .map(
+                        (v) => `<div class="gh-commit-row">
+                          <span class="badge ${v.version === asset.version ? "ok" : "muted"}">v${v.version}</span>
+                          <code>${esc(shortRev(v.revisionId))}</code>
+                          <div class="grow" style="min-width:0">
+                            <div class="row wrap" style="gap:6px">
+                              <strong class="clip" style="font-size:13px">${esc(v.changeNote || (v.action === "create" ? "首次上传" : "更新内容"))}</strong>
+                              ${v.sourceBranchId ? '<span class="badge" style="font-size:10.5px;padding:1px 6px">合并请求</span>' : v.action === "revert" ? `<span class="badge warn" style="font-size:10.5px;padding:1px 6px">回退自 v${v.revertedFrom || "?"}</span>` : ""}
+                            </div>
+                            <div class="attrib-bar" style="margin-top:2px">
+                              <span class="attrib-pill">${avatarHtml(v.authorName, v.authorAvatarColor, 15)}${esc(v.authorName)}</span>
+                              ${v.approvedBy && v.approvedBy !== v.authorName ? `<span>审阅合并：${esc(v.approvedBy)}</span>` : ""}
+                              <span>${fmtTime(v.createdAt)}</span>
+                            </div>
+                          </div>
+                          ${v.version !== asset.version && !isFile ? `<button class="sm" data-do="compareDetailVer" data-ver="${v.version}">对比</button>` : ""}
+                          ${isTeamAdmin && !isTeamArchived && v.version !== asset.version ? `<button class="sm" data-do="revertAssetVer" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-ver="${v.version}">回退</button>` : ""}
+                        </div>`
+                      )
+                      .join("")}
+                  </div>`
+            }
+          `;
+        } else {
+          // Default "content" tab: GitHub 2-column Repo + Sidebar layout
+          tabContent = `
+            <div class="gh-detail-grid">
+              <div class="gh-main">
+                ${
+                  editingMainDraft && isTeamAdmin && !isTeamArchived && !isFile
+                    ? `<div class="gh-box" style="margin-bottom:12px">
+                         <div class="gh-box-head">
+                           <strong class="grow">编辑主分支内容</strong>
+                           ${mainDraft ? '<span class="badge warn">含未发布草稿</span>' : ""}
+                           <button class="sm plain" data-do="toggleMainDraftEditor">取消</button>
+                         </div>
+                         <div class="gh-box-body">
+                           <label class="field" style="margin:0 0 8px">标题<input id="mainTitle" maxlength="80" value="${esc(mainEdSrc.title || asset.title)}"></label>
+                           <label class="field" style="margin:0 0 8px">简介<input id="mainDesc" maxlength="240" value="${esc(mainEdSrc.description || "")}"></label>
+                           <label class="field" style="margin:0 0 8px">标签（空格分隔）<input id="mainTags" maxlength="80" value="${esc(Array.isArray(mainEdSrc.tags) ? mainEdSrc.tags.join(" ") : "")}"></label>
+                           ${
+                             isLink
+                               ? `<div class="grid2" style="margin:0 0 8px">
+                                    <label class="field" style="margin:0">外链网址<input id="mainLinkUrl" value="${esc(mainEdSrc.linkMeta?.url || "")}"></label>
+                                    <label class="field" style="margin:0">提取码<input id="mainLinkCode" value="${esc(mainEdSrc.linkMeta?.extractCode || "")}"></label>
+                                  </div>`
+                               : ""
+                           }
+                           <label class="field" style="margin:0 0 8px">正文内容<textarea id="mainContent" rows="11">${esc(mainEdSrc.content || "")}</textarea></label>
+                           <label class="field" style="margin:0 0 10px">提交说明（仅「提交并发布」时写入历史）<input id="mainNote" maxlength="240" placeholder="例如：补充了图层与出图标准"></label>
+                           <div class="row wrap">
+                             <button class="sm" data-do="saveMainDraft" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}">保存草稿</button>
+                             <button class="primary sm" data-do="publishMainDraft" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}">提交并发布</button>
+                             ${mainDraft ? `<button class="sm plain danger" data-do="discardMainDraft" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}">丢弃草稿</button>` : ""}
+                           </div>
+                         </div>
+                       </div>`
+                    : ""
+                }
+                <div class="gh-box">
+                  <div class="gh-box-head">
+                    ${latestRev ? avatarHtml(latestRev.authorName, latestRev.authorAvatarColor, 18) : ""}
+                    <strong>${esc(latestRev?.authorName || asset.updatedByName || asset.authorName || "主分支")}</strong>
+                    <span class="grow clip">${esc(latestRev?.changeNote || `当前版本 v${asset.version || 1}`)}</span>
+                    <code>${esc(shortRev(main?.headRevisionId))}</code>
+                    <span>${fmtTime(asset.updatedAt)}</span>
+                  </div>
+                  <div class="gh-box-body">
+                    ${
+                      isFile
+                        ? `<div class="row wrap">
+                             <div class="grow">
+                               <strong>${esc(asset.fileMeta?.fileName || asset.title)}</strong>
+                               <small style="margin:2px 0 0">${fmtSize(asset.fileMeta?.sizeBytes)}</small>
+                             </div>
+                             <button class="primary sm" data-do="downloadTeamFile" data-tid="${esc(teamId)}" data-key="${esc(asset.fileMeta?.objectKey || "")}" data-fname="${esc(asset.fileMeta?.fileName || asset.title)}">另存下载</button>
+                             ${activeTeamWs ? `<button class="sm" data-do="pullWsFile" data-wid="${esc(activeTeamWs.id)}" data-aid="${esc(asset.id)}">拉取到工作区</button>` : ""}
+                           </div>`
+                        : isLink
+                          ? `<div class="row wrap">
+                               <code class="grow clip">${esc(asset.linkMeta?.url || "")}</code>
+                               ${asset.linkMeta?.extractCode ? `<button class="sm" data-do="copyText" data-text="${esc(asset.linkMeta.extractCode)}" data-label="提取码">提取码: ${esc(asset.linkMeta.extractCode)}</button>` : ""}
+                               <button class="primary sm" data-do="openExtLink" data-url="${esc(asset.linkMeta?.url || "")}">打开外链</button>
+                             </div>
+                             ${asset.content ? `<div class="code-box" style="margin-top:10px">${esc(asset.content)}</div>` : ""}`
+                          : `<div class="code-box">${esc(asset.content || "")}</div>`
+                    }
+                  </div>
+                </div>
+              </div>
+
+              <aside class="gh-aside">
+                <div class="gh-aside-sec">
+                  <h4>关于</h4>
+                  <small style="margin:0;color:var(--cc-ink-2)">${esc(asset.description || "暂无简介")}</small>
+                  ${asset.tags?.length ? `<div class="chip-bar" style="margin-top:8px">${asset.tags.map((tg) => `<span class="tag"># ${esc(tg)}</span>`).join("")}</div>` : ""}
+                </div>
+
+                <div class="gh-aside-sec">
+                  <h4><span>复刻列表</span><span class="badge muted">${branches.length}</span></h4>
+                  ${
+                    branches.length === 0
+                      ? '<small style="margin:0">暂无复刻分支</small>'
+                      : `${branches
+                          .slice(0, 6)
+                          .map((b) => {
+                            const st = branchStatusMeta(b);
+                            return `<button type="button" class="gh-mini-item" data-do="openBranchDetail" data-bid="${esc(b.id)}" title="${esc(b.name)} · ${esc(b.ownerName)}">
+                              ${avatarHtml(b.ownerName, b.ownerAvatarColor, 18)}
+                              <span class="grow clip">${esc(b.name)}</span>
+                              <span class="badge ${st.cls}" style="font-size:10px;padding:0 5px">${b.isMerged ? "已合并" : `r${b.revisionCount || 0}`}</span>
+                            </button>`;
+                          })
+                          .join("")}
+                        ${branches.length > 0 ? `<button type="button" class="gh-link" style="margin-top:4px" data-do="assetDetailTab" data-dtab="forks">查看全部复刻 (${branches.length}) →</button>` : ""}`
+                  }
+                </div>
+
+                <div class="gh-aside-sec">
+                  <h4><span>贡献者</span><span class="badge muted">${contribs.length}</span></h4>
+                  ${contribs
+                    .map(
+                      (c) => `<button type="button" class="gh-mini-item" data-do="filterAssetContrib" data-uid="${esc(c.uid)}" title="按 ${esc(c.name)} 筛选提交历史">
+                        ${avatarHtml(c.name, c.avatarColor, 20)}
+                        <span class="grow clip">${esc(c.name)}</span>
+                        <small style="margin:0">合入 ${c.mergeCount || c.count || 1} 次</small>
+                      </button>`
+                    )
+                    .join("")}
+                </div>
+
+                <div class="gh-aside-sec">
+                  <h4>操作</h4>
+                  <div class="row wrap" style="gap:6px">
+                    ${isTeamAdmin && !isFile && !isLink ? `<button class="sm wide" data-do="shareToHub" data-kind="${esc(asset.kind)}" data-title="${esc(asset.title)}" data-desc="${esc(asset.description || "")}" data-tags="${esc((asset.tags || []).join(" "))}" data-aid="${esc(asset.id)}" data-src="team" data-wid="" data-tid="${esc(teamId)}">分享到全校公共区</button>` : ""}
+                    ${isTeamAdmin && !isTeamArchived ? `<button class="sm danger wide" data-do="archiveTeamAsset" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-arch="1">归档下架</button>` : ""}
+                    ${!isTeamAdmin && !isTeamArchived ? `<button class="sm wide" data-do="submitArchiveAsset" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}">建议归档</button>` : ""}
+                  </div>
+                </div>
+              </aside>
+            </div>
+          `;
+        }
+
+        area.innerHTML = `
+          ${topBar}
+          <div class="row wrap" style="margin-top:6px;gap:6px">
+            <button class="plain sm" data-do="openTeamDetail" data-tid="${esc(teamId)}">← ${esc(teamName)}</button>
+            <span class="badge muted">/</span>
+            <span class="${KIND_BADGE[asset.kind] || "badge"}">${KIND_LABELS[asset.kind] || asset.kind}</span>
+            <span class="badge muted">主分支 · v${asset.version || 1}</span>
+            <div class="grow"></div>
+            ${!isTeamArchived ? `<button class="gh-counter-btn" data-do="createAssetBranch" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" title="复刻一条自己的平行分支进行修改">${icon("fork", 13)}复刻 <span class="cnt">${branches.length}</span></button>` : ""}
+            ${isTeamAdmin && !isTeamArchived && !isFile ? `<button class="primary sm" data-do="toggleMainDraftEditor">${editingMainDraft ? "收起编辑" : "编辑"}</button>` : ""}
+            ${isTeamAdmin && !isTeamArchived && isFile ? `<button class="primary sm" data-do="uploadNewMainFile" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}">上传新版</button>` : ""}
+            <button class="sm ico-btn" data-do="refreshAssetDetail" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}">${icon("sync", 13)}刷新</button>
           </div>
-        </div>
-      `;
+          <h1 style="margin:10px 0 4px">${esc(asset.title)}</h1>
+
+          <div class="tabs" style="margin-top:10px">
+            <button class="${detailTab === "content" ? "active" : ""}" data-do="assetDetailTab" data-dtab="content">${icon("material", 14)}内容</button>
+            <button class="${detailTab === "forks" ? "active" : ""}" data-do="assetDetailTab" data-dtab="forks">${icon("fork", 14)}复刻列表 (${branches.length})</button>
+            <button class="${detailTab === "prs" ? "active" : ""}" data-do="assetDetailTab" data-dtab="prs">${icon("pr", 14)}合并请求 ${pendingMerges.length ? `<span class="dot-count">${pendingMerges.length}</span>` : "(0)"}</button>
+            <button class="${detailTab === "commits" ? "active" : ""}" data-do="assetDetailTab" data-dtab="commits">${icon("history", 14)}提交历史 (${allRevs.length})</button>
+          </div>
+          ${tabContent}
+        `;
+      }
     } else if (state.page === "assetHistory" && state.assetHistoryData) {
       const { teamId, asset, versions, compareVersion } = state.assetHistoryData;
       const isTeamAdmin = Boolean(state.teamDetail?.isAdmin);
@@ -2117,7 +2451,7 @@
             <button class="${state.teamTab === "assets" ? "active" : ""}" data-do="teamTab" data-tab="assets">资料库 (${(t.assets || []).length})</button>
             <button class="${state.teamTab === "members" ? "active" : ""}" data-do="teamTab" data-tab="members">成员 (${(t.members || []).length}) ${pendingJoins.length ? `<span class="dot-count">${pendingJoins.length}</span>` : ""}</button>
             <button class="${state.teamTab === "workspaces" ? "active" : ""}" data-do="teamTab" data-tab="workspaces">工作区 (${myTeamWs.length})</button>
-            <button class="${state.teamTab === "submissions" ? "active" : ""}" data-do="teamTab" data-tab="submissions">投稿 ${pendingSubs.length ? `<span class="dot-count">${pendingSubs.length}</span>` : ""}</button>
+            <button class="${state.teamTab === "submissions" ? "active" : ""}" data-do="teamTab" data-tab="submissions">合并请求 ${pendingSubs.length ? `<span class="dot-count">${pendingSubs.length}</span>` : ""}</button>
             <button class="${state.teamTab === "history" ? "active" : ""}" data-do="teamTab" data-tab="history">历史${(t.archivedAssets || []).length ? ` (${(t.archivedAssets || []).length})` : ""}</button>
             <button class="${state.teamTab === "settings" ? "active" : ""}" data-do="teamTab" data-tab="settings">设置</button>
           </div>
@@ -2785,9 +3119,48 @@
           state.teamContributorUid = "";
           renderPage();
           return;
+        case "openLocalAssetDetail": {
+          state.localDetailData = { workspaceId: b.dataset.wid || state.wsAssetsWsId || activeWorkspace()?.id || "", assetKey: b.dataset.aid || "" };
+          showPage("localAssetDetail");
+          return;
+        }
         case "openAssetDetail":
         case "openAssetHistory": {
-          await loadAssetDetail(b.dataset.tid, b.dataset.aid);
+          await loadAssetDetail(b.dataset.tid, b.dataset.aid, { viewingBranchId: "", detailTab: "content", showBranchDiff: false });
+          return;
+        }
+        case "assetDetailTab": {
+          if (state.assetDetailData) {
+            state.assetDetailData.detailTab = b.dataset.dtab || "content";
+            state.assetDetailData.viewingBranchId = "";
+            renderPage();
+          }
+          return;
+        }
+        case "openBranchDetail": {
+          if (state.assetDetailData) {
+            state.assetDetailData.viewingBranchId = b.dataset.bid || "";
+            state.assetDetailData.selectedBranchId = b.dataset.bid || "";
+            state.assetDetailData.showBranchDiff = false;
+            state.assetDetailData.syncPreview = null;
+            renderPage();
+          }
+          return;
+        }
+        case "backToMainAsset": {
+          if (state.assetDetailData) {
+            state.assetDetailData.viewingBranchId = "";
+            state.assetDetailData.showBranchDiff = false;
+            state.assetDetailData.syncPreview = null;
+            renderPage();
+          }
+          return;
+        }
+        case "toggleBranchDiff": {
+          if (state.assetDetailData) {
+            state.assetDetailData.showBranchDiff = !state.assetDetailData.showBranchDiff;
+            renderPage();
+          }
           return;
         }
         case "refreshAssetDetail": {
@@ -2803,6 +3176,7 @@
         case "filterAssetContrib": {
           if (state.assetDetailData) {
             state.assetDetailData.filterContributorUid = b.dataset.uid || "";
+            if (b.dataset.uid) state.assetDetailData.detailTab = "commits";
             renderPage();
           }
           return;
@@ -2913,20 +3287,34 @@
         }
         case "quickForkBranch":
         case "createAssetBranch": {
-          const defaultName = `${state.me?.user?.displayName || "我"} 的分支`;
-          const name = prompt("为你的平行分支起个名字（直接挂在主干 main 下）：", defaultName);
+          const defaultName = `${state.me?.user?.displayName || "我"}的复刻分支`;
+          const name = await askInput({
+            title: "复刻新分支",
+            message: "将从主分支复刻一条独立分支，你可以自由修改并提交，随后发起合并请求。",
+            placeholder: "输入复刻分支名称",
+            defaultValue: defaultName,
+            confirmText: "创建复刻",
+            maxLength: 60,
+          });
           if (name === null) return;
           b.disabled = true;
           const res = await call("collabCreateBranch", { teamId: b.dataset.tid, assetId: b.dataset.aid, name: name.trim() || defaultName });
           b.disabled = false;
           if (res?.error) return notice(res.error);
-          notice(`已创建分支「${res.data.branch.name}」`);
-          await loadAssetDetail(b.dataset.tid, b.dataset.aid, { selectedBranchId: res.data.branch.id });
+          notice(`已复刻分支「${res.data.branch.name}」`);
+          await loadAssetDetail(b.dataset.tid, b.dataset.aid, { selectedBranchId: res.data.branch.id, viewingBranchId: res.data.branch.id, detailTab: "content" });
           return;
         }
         case "forkFromOtherBranch": {
-          const defaultName = `${state.me?.user?.displayName || "我"} 的衍生分支`;
-          const name = prompt("基于该成员分支另起你自己的平行分支（仍直挂 main，自动记录溯源）：", defaultName);
+          const defaultName = `${state.me?.user?.displayName || "我"}的复刻分支`;
+          const name = await askInput({
+            title: "从此分支复刻",
+            message: "将基于该复刻分支创建属于你的新分支，并自动记录父级复刻来源。",
+            placeholder: "输入新复刻分支名称",
+            defaultValue: defaultName,
+            confirmText: "创建复刻",
+            maxLength: 60,
+          });
           if (name === null) return;
           b.disabled = true;
           const res = await call("collabCreateBranch", {
@@ -2938,8 +3326,8 @@
           });
           b.disabled = false;
           if (res?.error) return notice(res.error);
-          notice(`已创建平行分支「${res.data.branch.name}」（已记录来源溯源）`);
-          await loadAssetDetail(b.dataset.tid, b.dataset.aid, { selectedBranchId: res.data.branch.id });
+          notice(`已复刻分支「${res.data.branch.name}」（已关联父级分支）`);
+          await loadAssetDetail(b.dataset.tid, b.dataset.aid, { selectedBranchId: res.data.branch.id, viewingBranchId: res.data.branch.id, detailTab: "content" });
           return;
         }
         case "selectAssetBranch": {
@@ -3002,7 +3390,18 @@
         case "uploadFileToBranch": {
           const ad = state.assetDetailData;
           const commitBranch = b.dataset.commit === "1";
-          const note = commitBranch ? (prompt("填写本次文件版本说明（选填）：", "") ?? "") : "";
+          let note = "";
+          if (commitBranch) {
+            const inp = await askInput({
+              title: "文件提交说明",
+              message: "为本次文件提交填写一句变更说明（选填）：",
+              placeholder: "例如：更新第 3 版平面图纸",
+              defaultValue: "",
+              confirmText: "继续选择文件",
+            });
+            if (inp === null) return;
+            note = inp.trim();
+          }
           b.disabled = true;
           const res = await call("collabPickAndUploadTeamFile", {
             teamId: b.dataset.tid,
@@ -3070,7 +3469,15 @@
           if (br && br.revisionCount === 0) {
             if (!confirm("当前分支还没有已提交的不可变版本节点，是否将当前草稿直接提交为 r1 并发起合并申请？")) return;
           }
-          const note = prompt("给管理员的合并说明（选填）：", br?.headRevision?.note || "") ?? "";
+          const inp = await askInput({
+            title: "发起合并请求",
+            message: "向团队管理员简要说明本次复刻分支的改动要点（选填）：",
+            placeholder: "例如：补充了图层命名规则与线宽要求",
+            defaultValue: br?.headRevision?.note || "",
+            confirmText: "发起合并请求",
+          });
+          if (inp === null) return;
+          const note = inp.trim();
           b.disabled = true;
           const res = await call("collabSubmitBranchMerge", {
             teamId: b.dataset.tid,
@@ -3166,11 +3573,22 @@
           let reviewNote = "";
           if (strategy === "promote_new") {
             const sub = (state.teamDetail?.submissions || []).find((x) => x.id === sid);
-            const inp = prompt("请输入转正后的新独立条目标题：", `${sub?.title || "独立文件"}（新条目）`);
+            const inp = await askInput({
+              title: "转为独立新条目",
+              message: "请输入转正后的新条目标题：",
+              defaultValue: `${sub?.title || "独立文件"}（新条目）`,
+              confirmText: "确认转正",
+              maxLength: 80,
+            });
             if (inp === null) return;
             promoteTitle = inp.trim();
           } else if (strategy === "keep_main") {
-            const inp = prompt("填写保留主干的说明（选填）：", "保留现有主干版本");
+            const inp = await askInput({
+              title: "保留主分支版本",
+              message: "填写保留现有主分支版本的说明（选填）：",
+              defaultValue: "保留现有主分支版本",
+              confirmText: "确认保留",
+            });
             if (inp === null) return;
             reviewNote = inp.trim();
           } else if (strategy === "overwrite_main") {
@@ -3233,6 +3651,7 @@
           if (res?.error) return notice(res.error);
           applyReconciledWorkspaces(res);
           notice(arch ? "已归档下架，当前工作区已同步更新" : "已恢复启用并同步当前工作区");
+          if (state.page === "assetDetail") showPage("teamDetail");
           await loadTeamDetail(b.dataset.tid);
           return;
         }
@@ -3248,7 +3667,14 @@
           return;
         }
         case "cloneTeam": {
-          const nextName = prompt("请输入新届团队名称：", `${b.dataset.tname}（新届）`);
+          const nextName = await askInput({
+            title: "复用资料创建新届团队",
+            message: "将复制本组所有活跃规范、Skills 与文档，建立新一届团队。",
+            placeholder: "输入新届团队名称",
+            defaultValue: `${b.dataset.tname}（新届）`,
+            confirmText: "创建团队",
+            maxLength: 60,
+          });
           if (!nextName || !nextName.trim()) return;
           const res = await call("collabCloneTeam", { teamId: b.dataset.tid, name: nextName.trim() });
           if (res?.error) return notice(res.error);
@@ -3389,8 +3815,16 @@
           return;
         }
         case "doJoinReq": {
-          const msg = prompt("填写申请理由（选填）：", "") ?? "";
-          const res = await call("collabJoinRequest", { teamId: b.dataset.tid, message: msg });
+          const msg = await askInput({
+            title: "申请加入团队",
+            message: "填写简短申请说明，方便导师或管理员核实身份（选填）：",
+            placeholder: "例如：建筑23级，负责建模与出图",
+            defaultValue: "",
+            confirmText: "提交申请",
+            maxLength: 200,
+          });
+          if (msg === null) return;
+          const res = await call("collabJoinRequest", { teamId: b.dataset.tid, message: msg.trim() });
           if (res?.error) return notice(res.error);
           notice("已提交加入申请，等待导师/管理员审核");
           await loadDiscoverTeams(); return;
@@ -3440,8 +3874,20 @@
         }
         case "reviewSub": {
           const isConflict = b.dataset.conflict === "1";
-          if (b.dataset.dec === "approve" && isConflict && !confirm("该资料在提交后已有更新版本，确认直接用本建议覆盖当前版本？")) return;
-          const reviewNote = b.dataset.dec === "reject" ? (prompt("填写退回评语（选填）：", "") ?? "") : "";
+          if (b.dataset.dec === "approve" && isConflict && !confirm("该资料在提交后已有更新版本，确认直接用本合并请求覆盖主分支？")) return;
+          let reviewNote = "";
+          if (b.dataset.dec === "reject") {
+            const inp = await askInput({
+              title: "退回合并请求",
+              message: "填写退回评语，方便成员修改后重新发起（选填）：",
+              placeholder: "说明需要补充或修改的地方…",
+              defaultValue: "",
+              confirmText: "确认退回",
+              multiline: true,
+            });
+            if (inp === null) return;
+            reviewNote = inp.trim();
+          }
           b.disabled = true;
           const res = await call("collabReviewSubmission", {
             teamId: b.dataset.tid,
@@ -3457,7 +3903,16 @@
           await loadTeamDetail(b.dataset.tid); await refreshMe(); return;
         }
         case "commentSub": {
-          const text = (prompt("填写留言或评审意见：", "") || "").trim();
+          const inp = await askInput({
+            title: "添加评审留言",
+            message: "输入留言或评审意见：",
+            placeholder: "写下你的评审建议…",
+            defaultValue: "",
+            confirmText: "发送留言",
+            multiline: true,
+            maxLength: 500,
+          });
+          const text = (inp || "").trim();
           if (!text) return;
           const res = await call("collabCommentSubmission", { teamId: b.dataset.tid, subId: b.dataset.sid, text });
           if (res?.error) return notice(res.error);
@@ -3470,7 +3925,12 @@
           showPage("assetEditor"); return;
         }
         case "submitArchiveAsset": {
-          const note = prompt("请简要说明为什么建议归档这份资料：", "已过时，建议归档") ?? "";
+          const note = await askInput({
+            title: "建议归档条目",
+            message: "请简要说明为什么建议归档这份资料：",
+            defaultValue: "已过时，建议归档",
+            confirmText: "提交归档建议",
+          });
           if (note === null) return;
           const res = await call("collabSubmitAsset", {
             teamId: b.dataset.tid,
@@ -3519,7 +3979,10 @@
             if (res.data?.counts) state.activeWsCounts = res.data.counts;
             if (res.data?.localCounts) state.activeWsLocalCounts = res.data.localCounts;
           }
-          notice("已删除"); await loadWorkspaceAssets(b.dataset.wid); return;
+          notice("已删除");
+          if (state.page === "localAssetDetail") showPage("wsAssets");
+          await loadWorkspaceAssets(b.dataset.wid);
+          return;
         }
         case "aiNormalizeAsset": {
           const orig = b.innerHTML;
@@ -3536,6 +3999,10 @@
           }
           notice(`已由 AI 转换为标准格式：「${res.data?.item?.title || "已完成"}」`);
           await loadWorkspaceAssets(b.dataset.wid);
+          if (state.page === "localAssetDetail" && state.localDetailData) {
+            if (res.data?.item?.key) state.localDetailData.assetKey = res.data.item.key;
+            renderPage();
+          }
           return;
         }
         case "pickerAiNormalize": {
@@ -3949,7 +4416,16 @@
           state.hubDetail = null; await loadHub(); return;
         }
         case "hubReport": {
-          const reason = (prompt("请填写举报原因：", "") || "").trim();
+          const inp = await askInput({
+            title: "举报公共区资源",
+            message: "请填写举报原因：",
+            placeholder: "说明违规、失效或侵权情况…",
+            defaultValue: "",
+            confirmText: "提交举报",
+            multiline: true,
+            maxLength: 300,
+          });
+          const reason = (inp || "").trim();
           if (!reason) return;
           const res = await call("collabHubReport", { hubId: b.dataset.hid, reason });
           if (res?.error) return notice(res.error);
