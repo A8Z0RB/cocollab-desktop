@@ -29,6 +29,9 @@ const {
   scanLocalWorkspaceAssets,
   saveLocalAiAsset,
   deleteLocalAiAsset,
+  validateAssetSubmissionFormat,
+  buildAssetFormatPrompt,
+  parseNormalizedAssetJson,
 } = require("./workspace-sync.cjs");
 
 function owner(account) {
@@ -142,14 +145,24 @@ function registerStudy({
     let backups = [];
     let manifest = null;
     if (ws.scope === "personal") {
-      const personal = readPersonalAssets(ws.dir).map((a) => ({ ...a, source: "personal" }));
-      const personalKeys = new Set(personal.map((a) => `${a.kind}:${sanitizeSlug(a.slug || a.title, a.kind)}`));
+      const personal = readPersonalAssets(ws.dir).map((a) => ({
+        ...a,
+        key: `${a.kind}:${sanitizeSlug(a.slug || a.title, a.kind)}`,
+        source: "personal",
+        formatCheck: validateAssetSubmissionFormat(a),
+      }));
+      const personalKeys = new Set(personal.map((a) => a.key));
       const extras = scannedDisk.filter((x) => !personalKeys.has(x.key));
       combined = [...extras, ...personal];
     } else {
       manifest = readWorkspaceManifest(ws.dir);
-      const manifestAssets = (manifest?.assets || []).map((a) => ({ ...a, source: "team_synced" }));
-      const manifestKeys = new Set(manifestAssets.map((a) => `${a.kind}:${sanitizeSlug(a.slug || a.title, a.kind)}`));
+      const manifestAssets = (manifest?.assets || []).map((a) => ({
+        ...a,
+        key: `${a.kind}:${sanitizeSlug(a.slug || a.title, a.kind)}`,
+        source: "team_synced",
+        formatCheck: { ok: true, issues: [] },
+      }));
+      const manifestKeys = new Set(manifestAssets.map((a) => a.key));
       const extras = scannedDisk.filter((x) => x.source !== "team_synced" && !manifestKeys.has(x.key));
       combined = [...extras, ...manifestAssets];
       fileStatus = getLocalFileSyncStatus(ws.dir, manifestAssets);
@@ -652,6 +665,87 @@ function registerStudy({
         return { data: { ...res, counts: collectWorkspaceAssets(ws).counts } };
       } catch (err) {
         return { error: err.message || "删除本地内容失败" };
+      }
+    }
+
+    if (action === "aiNormalizeLocalAsset") {
+      const ws =
+        state.workspaces.find((w) => w.id === payload.workspaceId) ||
+        state.workspaces.find((w) => w.id === state.activeWorkspaceId) ||
+        state.workspaces[0];
+      if (!ws) return { error: "工作区不存在" };
+      const ref = String(payload.assetKey || payload.assetId || "").trim();
+      const scanned = scanLocalWorkspaceAssets(ws.dir, { globalAgentsDir: getGlobalAgentsDir() });
+      const target = scanned.find((x) => x.key === ref || x.id === ref || x.slug === ref);
+      if (!target) return { error: "未找到需要转换的本地条目" };
+
+      const origin = String(account?.gatewayOrigin || "").replace(/\/+$/, "");
+      if (!origin) return { error: "未配置网关地址" };
+      const prompt = buildAssetFormatPrompt(target);
+      const attempts = [];
+      if (account?.groupKeys?.["free-auto"]) {
+        attempts.push({ key: account.groupKeys["free-auto"], model: "free-auto" });
+      }
+      if (account?.apiKey) {
+        attempts.push({ key: account.apiKey, model: "deepseek-flash" });
+      }
+      if (!attempts.length) return { error: "请先登录账号后再使用 AI 格式转换" };
+
+      let lastErr = "AI 转换服务暂时不可用";
+      let normalized = null;
+      for (const att of attempts) {
+        try {
+          const resp = await fetch(`${origin}/v1/chat/completions`, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${att.key}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              model: att.model,
+              temperature: 0.2,
+              messages: [
+                { role: "system", content: prompt.system },
+                { role: "user", content: prompt.user },
+              ],
+            }),
+            signal: AbortSignal.timeout(45000),
+          });
+          const json = await resp.json().catch(() => null);
+          const rawOut = json?.choices?.[0]?.message?.content;
+          if (!resp.ok || !rawOut) {
+            lastErr = json?.error?.message || `模型返回异常（HTTP ${resp.status}）`;
+            continue;
+          }
+          normalized = parseNormalizedAssetJson(rawOut, target);
+          break;
+        } catch (err) {
+          lastErr = err?.message || "网络超时";
+        }
+      }
+      if (!normalized) return { error: `AI 转标准格式失败：${lastErr}` };
+
+      try {
+        const saved = saveLocalAiAsset(ws.dir, {
+          id: target.source === "personal" ? target.id : undefined,
+          category: normalized.kind === "rule" ? "rule" : normalized.kind === "doc" ? "material" : "method",
+          slug: normalized.slug,
+          title: normalized.title,
+          description: normalized.description,
+          tags: normalized.tags,
+          content: normalized.content,
+        });
+        const refreshed = scanLocalWorkspaceAssets(ws.dir, { globalAgentsDir: getGlobalAgentsDir() });
+        const nextItem = refreshed.find((x) => x.slug === saved.asset.slug && x.kind === saved.asset.kind) || saved.asset;
+        return {
+          data: {
+            saved,
+            item: nextItem,
+            counts: collectWorkspaceAssets(ws).counts,
+          },
+        };
+      } catch (err) {
+        return { error: err.message || "写入标准格式文件失败" };
       }
     }
 

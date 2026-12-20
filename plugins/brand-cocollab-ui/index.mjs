@@ -559,8 +559,11 @@ export function apply(ctx) {
               lines.push("- （暂无；可使用 collab_save_local_asset 创建）");
             } else {
               for (const item of bucket) {
+                const fmtTag = item.formatCheck?.ok
+                  ? "✓标准"
+                  : `⚠待整理:${(item.formatCheck?.issues || []).join("/")}`;
                 lines.push(
-                  `- [${SRC_ZH[item.source] || item.source}] ${item.title}（标识: ${item.slug}，路径: ${item.relPath}）${item.description ? ` — ${item.description}` : ""}`
+                  `- [${SRC_ZH[item.source] || item.source} | ${fmtTag}] ${item.title}（标识: ${item.slug}，路径: ${item.relPath}）${item.description ? ` — ${item.description}` : ""}`
                 );
               }
             }
@@ -611,8 +614,10 @@ export function apply(ctx) {
         async execute(args, exec) {
           const wsDir = resolveSessionWsDir(exec);
           const saved = workspaceSync.saveLocalAiAsset(wsDir, args || {});
+          const check = workspaceSync.validateAssetSubmissionFormat(saved.asset);
+          const warn = check.ok ? "格式检查已通过，可直接上传到团队。" : `提示：当前仍有待完善项（${check.issues.join("；")}），建议补全后再提交。`;
           return {
-            summary: `已保存「${saved.asset.title}」（标识: ${saved.asset.slug}，路径: ${saved.relPath}）。现在你可以在工作区资料中查看，或让我/点击界面将其上传到团队。`,
+            summary: `已按标准格式保存「${saved.asset.title}」（标识: ${saved.asset.slug}，路径: ${saved.relPath}）。${warn}`,
           };
         },
       })
@@ -699,6 +704,13 @@ export function apply(ctx) {
             if (!found) {
               failMsgs.push(`${q}（本工作区未找到该条目）`);
               continue;
+            }
+            if (found.formatCheck && !found.formatCheck.ok) {
+              const hasBlocker = found.formatCheck.issues.some((x) => /密钥|隐私|过短|超过|缺少清晰标题/.test(x));
+              if (hasBlocker) {
+                failMsgs.push(`${found.title}（格式不符：${found.formatCheck.issues.join("；")}，请先用 collab_save_local_asset 转换为标准格式后再上传）`);
+                continue;
+              }
             }
             try {
               if (targetTeam.isAdmin) {
@@ -821,9 +833,10 @@ export function apply(ctx) {
         "- When the user explicitly asks to skip testing or verification, do not run exploratory environment or test commands; create the requested deliverable directly.",
         "",
         "Cocollab Workspace & Team Collaboration Tools:",
-        "- You can use `collab_list_assets`, `collab_save_local_asset`, `collab_delete_local_asset`, `collab_upload_to_team`, and `collab_sync_team_workspace` to help the user manage rules (规范与要求), methods/workflows (方法与流程), and reference materials (资料与模板).",
-        "- Whenever the user asks to save a reusable method/workflow or rule, prefer `collab_save_local_asset` so it follows Cocollab's standard layout and immediately appears in the workspace & team upload picker.",
-        "- Before calling `collab_upload_to_team`, always confirm the target team and items with the user unless they explicitly named them in their instruction; never upload secrets or personal privacy data.",
+        "- You can use `collab_list_assets`, `collab_save_local_asset`, `collab_delete_local_asset`, `collab_upload_to_team`, and `collab_sync_team_workspace` to manage rules (规范与要求), methods/workflows (方法与流程), and reference materials (资料与模板).",
+        "- **Strict Creation Standard**: Whenever you create or refine a reusable Skill / method / workflow or Rule during work, ALWAYS use `collab_save_local_asset` (or write strictly compliant files): concise Chinese title (≤80 chars), clear one-line trigger description (≤240 chars, required for skills), structured Markdown body (for skills: YAML frontmatter `name` + `description`, `# 标题`, `## 适用场景`, `## 执行步骤`, `## 输出要求`; for rules: `# 标题`, `> 一句话说明`, bulleted concrete rules), and ZERO secrets/API keys/personal IDs.",
+        "- **Format Conversion**: When `collab_list_assets` shows `⚠待整理` or the user asks to convert an existing non-standard skill/rule/AGENTS.md snippet to submission format, read its content, restructure and sanitize it to strict Cocollab standard, and save it via `collab_save_local_asset` before uploading.",
+        "- Before calling `collab_upload_to_team`, confirm the target team and items with the user unless explicitly named; never upload secrets or personal privacy data.",
       ].join("\n"),
     });
     scope.effect(() => disposePrompt, "brand-cocollab-ui: output efficiency prompt");

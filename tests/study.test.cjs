@@ -349,6 +349,45 @@ test("local rules in team workspace sync into AGENTS.md LOCAL_RULES block, survi
   assert.equal(agents.includes(LOCAL_RULES_START), false);
 });
 
+test("validateAssetSubmissionFormat flags missing frontmatter & secrets; parseNormalizedAssetJson extracts clean standard asset", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ws-format-check-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const {
+    scanLocalWorkspaceAssets,
+    validateAssetSubmissionFormat,
+    buildAssetFormatPrompt,
+    parseNormalizedAssetJson,
+  } = require("../electron/workspace-sync.cjs");
+
+  // Raw non-standard skill file written manually without YAML frontmatter and leaking an API key
+  const badSkillDir = path.join(dir, ".agents", "skills", "my-draft-skill");
+  fs.mkdirSync(badSkillDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(badSkillDir, "SKILL.md"),
+    "随便写的草稿，测试用 key: sk-1234567890abcdefghijklmnop123456\n",
+    "utf8"
+  );
+
+  const items = scanLocalWorkspaceAssets(dir);
+  const bad = items.find((x) => x.slug === "my-draft-skill");
+  assert.ok(bad);
+  assert.equal(bad.formatCheck.ok, false);
+  assert.ok(bad.formatCheck.issues.some((m) => m.includes("YAML")));
+  assert.ok(bad.formatCheck.issues.some((m) => m.includes("密钥")));
+
+  const prompt = buildAssetFormatPrompt(bad);
+  assert.match(prompt.system, /Cocollab/);
+  assert.match(prompt.user, /my-draft-skill/);
+
+  const normalized = parseNormalizedAssetJson(
+    '```json\n{"title":"实验数据清洗三步法","description":"清洗缺失值与异常值并输出标准表格","tags":["实验","清洗"],"content":"## 适用场景\\n实验原始数据存在空值与噪声时使用。\\n\\n## 执行步骤\\n1. 去空值\\n2. 盒须图剔除离群点\\n3. 导出 CSV"}\n```',
+    bad
+  );
+  assert.equal(normalized.title, "实验数据清洗三步法");
+  assert.equal(normalized.kind, "skill");
+  assert.equal(validateAssetSubmissionFormat(normalized).ok, true);
+});
+
 test("owner isolates accounts by gateway origin and identity", () => {
   const a = owner({ gatewayOrigin: "https://a.example", username: "alice", apiKey: "k1" });
   const b = owner({ gatewayOrigin: "https://a.example", username: "bob", apiKey: "k2" });

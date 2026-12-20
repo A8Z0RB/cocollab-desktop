@@ -776,6 +776,124 @@ function deletePersonalAsset(workspaceDir, assetId, meta = {}) {
   return { assets: list };
 }
 
+function detectSecretLeak(text) {
+  const s = String(text || "");
+  if (!s) return false;
+  if (/-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----/.test(s)) return true;
+  if (/\b(?:sk-[a-zA-Z0-9_-]{24,}|ghp_[a-zA-Z0-9]{24,}|AKIA[0-9A-Z]{16})\b/.test(s)) return true;
+  const kv = s.match(/(?:^|\n)\s*(?:api[_-]?key|secret[_-]?key|access[_-]?token|password|passwd)\s*[:=]\s*["']?([^\s"'`<>]{10,})["']?/i);
+  if (kv && !/^(?:your|example|placeholder|changeme|xxxx|\*+|\$\{)/i.test(kv[1])) return true;
+  return false;
+}
+
+function validateAssetSubmissionFormat(item = {}, rawText = null) {
+  const issues = [];
+  const kind = String(item.kind || "");
+  if (kind === "file" || kind === "link") return { ok: true, issues: [] };
+
+  const title = String(item.title || "").trim();
+  const desc = String(item.description || "").trim();
+  const content = String(item.content || "").trim();
+  const slug = String(item.slug || "").trim();
+
+  if (!title || title.length < 2) {
+    issues.push("缺少清晰标题");
+  } else if (title.length > 80) {
+    issues.push("标题超过 80 字上限");
+  } else if (title === slug && /^[a-z0-9_-]+$/.test(title) && title.includes("-")) {
+    issues.push("标题仍为英文文件名，建议改为易读标题");
+  }
+
+  if (desc.length > 240) {
+    issues.push("简介超过 240 字上限");
+  } else if ((kind === "skill" || kind === "workflow") && !desc) {
+    issues.push("缺少一句话触发说明（description）");
+  }
+
+  if (!content || content.length < 15) {
+    issues.push("正文内容过短（至少 15 字）");
+  } else if (content.length > 40000) {
+    issues.push("正文超过 40,000 字上限");
+  }
+
+  if (kind === "skill" && typeof rawText === "string") {
+    const fm = rawText.replace(/\r\n/g, "\n").match(/^---\n([\s\S]*?)\n---/);
+    if (!fm) {
+      issues.push("SKILL.md 缺少标准 YAML Frontmatter 头");
+    } else {
+      if (!/^name:\s*\S+/m.test(fm[1])) issues.push("YAML 头缺少 name 字段");
+      if (!/^description:\s*\S+/m.test(fm[1])) issues.push("YAML 头缺少 description 字段");
+    }
+  }
+
+  if (item.source === "agents_custom") {
+    issues.push("来自 AGENTS.md 自由片段，建议转为独立标准规范");
+  }
+
+  if (detectSecretLeak(content) || detectSecretLeak(desc)) {
+    issues.push("疑似包含密钥或私密凭证，提交前需脱敏");
+  }
+
+  return { ok: issues.length === 0, issues };
+}
+
+function buildAssetFormatPrompt(item = {}) {
+  const kind = String(item.kind || "skill");
+  const catLabel = kind === "rule" ? "规范与要求（rule）" : kind === "doc" ? "资料与模板（doc）" : "方法与流程（skill）";
+  const bodyGuide =
+    kind === "rule"
+      ? "正文用清晰的分点条款写出每次对话必须遵守的规范要求（如 ## 核心要求 / ## 禁忌与格式），保留原意且可直接约束 AI。"
+      : kind === "doc"
+        ? "正文整理为结构清晰的 Markdown 参考文档（含标题、要点、模板或示例），保留全部有效信息。"
+        : "正文整理为标准的 Cocollab Skill 执行指南（建议包含 ## 适用场景、## 执行步骤、## 输出与检查标准），不要在正文中手写 YAML 头（系统会自动生成标准 Frontmatter）。";
+  return {
+    system: [
+      "你是 Cocollab 协作资产格式化助手。你的任务是把用户或 AI 在工作中产出的原始草稿/非标准文件，转换为严格符合 Cocollab 提交标准的 JSON。",
+      "严格要求：",
+      "1. 仅输出纯 JSON 对象，不要附加任何解释或代码块外文字。",
+      '2. 字段格式：{"title":"4-30字清晰中文标题（≤80字）","description":"一句话适用场景与触发说明（10-80字，≤240字）","tags":["标签1","标签2"],"content":"规范化后的完整 Markdown 正文"}。',
+      "3. 完整保留原始内容的专业知识、参数、公式、步骤与要求，不要凭空删减关键细节。",
+      "4. 若原文包含真实 API Key、密码、Token、私密手机号或学号，必须脱敏替换为 <已脱敏占位符>。",
+      `5. 当前类型：${catLabel}。${bodyGuide}`,
+    ].join("\n"),
+    user: [
+      `原始类型：${catLabel}`,
+      `原始标题：${item.title || ""}`,
+      `原始简介：${item.description || ""}`,
+      `原始路径：${item.relPath || ""}`,
+      `检测到的格式问题：${(item.formatCheck?.issues || []).join("；") || "需按标准结构整理"}`,
+      "",
+      "原始内容：",
+      String(item.content || "").slice(0, 18000),
+    ].join("\n"),
+  };
+}
+
+function parseNormalizedAssetJson(rawText, fallback = {}) {
+  let s = String(rawText || "").trim();
+  const fence = s.match(/```(?:json)?\s*\n?([\s\S]*?)```/i);
+  if (fence) s = fence[1].trim();
+  const start = s.indexOf("{");
+  const end = s.lastIndexOf("}");
+  if (start >= 0 && end > start) s = s.slice(start, end + 1);
+  const parsed = JSON.parse(s);
+  const title = String(parsed.title || fallback.title || "").trim().slice(0, 80);
+  const description = String(parsed.description || fallback.description || "").trim().slice(0, 240);
+  const content = String(parsed.content || "").trim().slice(0, 40000);
+  const tags = Array.isArray(parsed.tags)
+    ? parsed.tags.map((t) => String(t || "").trim().slice(0, 20)).filter(Boolean).slice(0, 5)
+    : [];
+  if (!title || !content) throw new Error("AI 返回内容缺少标题或正文");
+  return {
+    kind: fallback.kind === "rule" ? "rule" : fallback.kind === "doc" ? "doc" : "skill",
+    slug: fallback.source === "agents_custom" ? sanitizeSlug(title, "rule") : sanitizeSlug(fallback.slug || title, fallback.kind || "skill"),
+    title,
+    description,
+    tags,
+    content,
+  };
+}
+
 function parseMarkdownFile(raw) {
   const text = String(raw || "").replace(/\r\n/g, "\n").trim();
   let name = "";
@@ -849,7 +967,7 @@ function scanLocalWorkspaceAssets(workspaceDir, opts = {}) {
     }
     if (onlyIfAbsent) return;
     // Prefer richer metadata while preserving disk content if newer
-    byKey.set(k, {
+    const merged = {
       ...prev,
       ...item,
       id: prev.id || item.id,
@@ -857,14 +975,31 @@ function scanLocalWorkspaceAssets(workspaceDir, opts = {}) {
       description: item.description || prev.description || "",
       linkMeta: item.linkMeta || prev.linkMeta || null,
       source: prev.source === "team_synced" ? "team_synced" : prev.source === "personal" ? "personal" : item.source,
-    });
+    };
+    merged.formatCheck = item._rawText !== undefined
+      ? validateAssetSubmissionFormat(merged, item._rawText)
+      : prev.formatCheck || validateAssetSubmissionFormat(merged);
+    delete merged._rawText;
+    byKey.set(k, merged);
   };
 
+  const putNormalized = (item, rawText = null, opts2 = {}) => {
+    const entry = { ...item, formatCheck: validateAssetSubmissionFormat(item, rawText) };
+    if (rawText !== null) entry._rawText = rawText;
+    const k = `${entry.kind}:${entry.slug}`;
+    const prev = byKey.get(k);
+    if (!prev) {
+      delete entry._rawText;
+      byKey.set(k, entry);
+      return;
+    }
+    put(entry, opts2);
+  };
   // 1. Seed from manifest & personal-assets.json
   for (const a of manifest?.assets || []) {
     if (!a || !VALID_KINDS.has(a.kind) || a.kind === "file") continue;
     const slug = sanitizeSlug(a.slug || a.title, a.kind);
-    put({
+    putNormalized({
       key: `${a.kind}:${slug}`,
       id: a.id || `${a.kind}:${slug}`,
       kind: a.kind,
@@ -892,7 +1027,7 @@ function scanLocalWorkspaceAssets(workspaceDir, opts = {}) {
   for (const a of personal) {
     if (!a || !VALID_KINDS.has(a.kind) || a.kind === "file") continue;
     const slug = sanitizeSlug(a.slug || a.title, a.kind);
-    put({
+    putNormalized({
       key: `${a.kind}:${slug}`,
       id: a.id || `${a.kind}:${slug}`,
       kind: a.kind,
@@ -931,21 +1066,24 @@ function scanLocalWorkspaceAssets(workspaceDir, opts = {}) {
         const slug = sanitizeSlug(entry.name.replace(/\.md$/i, ""), kind);
         if (kind === "workflow") workflowSlugs.add(slug);
         if (!parsed.body) continue;
-        put({
-          key: `${kind}:${slug}`,
-          id: `${kind}:${slug}`,
-          kind,
-          group: groupOf(kind),
-          slug,
-          title: parsed.name || slug,
-          description: parsed.description || "",
-          content: parsed.body,
-          tags: [],
-          linkMeta: null,
-          source: "ai_disk",
-          relPath: [...subDir, entry.name].join("/"),
-          updatedAt: st.mtimeMs || Date.now(),
-        });
+        putNormalized(
+          {
+            key: `${kind}:${slug}`,
+            id: `${kind}:${slug}`,
+            kind,
+            group: groupOf(kind),
+            slug,
+            title: parsed.name || slug,
+            description: parsed.description || "",
+            content: parsed.body,
+            tags: [],
+            linkMeta: null,
+            source: "ai_disk",
+            relPath: [...subDir, entry.name].join("/"),
+            updatedAt: st.mtimeMs || Date.now(),
+          },
+          raw
+        );
       } catch {}
     }
   };
@@ -968,21 +1106,24 @@ function scanLocalWorkspaceAssets(workspaceDir, opts = {}) {
         const parsed = parseMarkdownFile(raw);
         const slug = sanitizeSlug(entry.name, "skill");
         if (!parsed.body) continue;
-        put({
-          key: `skill:${slug}`,
-          id: `skill:${slug}`,
-          kind: "skill",
-          group: "method",
-          slug,
-          title: parsed.name || slug,
-          description: parsed.description || "",
-          content: parsed.body,
-          tags: [],
-          linkMeta: null,
-          source: "ai_disk",
-          relPath: `.agents/skills/${entry.name}/SKILL.md`,
-          updatedAt: st.mtimeMs || Date.now(),
-        });
+        putNormalized(
+          {
+            key: `skill:${slug}`,
+            id: `skill:${slug}`,
+            kind: "skill",
+            group: "method",
+            slug,
+            title: parsed.name || slug,
+            description: parsed.description || "",
+            content: parsed.body,
+            tags: [],
+            linkMeta: null,
+            source: "ai_disk",
+            relPath: `.agents/skills/${entry.name}/SKILL.md`,
+            updatedAt: st.mtimeMs || Date.now(),
+          },
+          raw
+        );
       } catch {}
     }
   }
@@ -990,21 +1131,24 @@ function scanLocalWorkspaceAssets(workspaceDir, opts = {}) {
   // 3. Custom rules written outside managed block in AGENTS.md
   const customAgents = extractCustomAgentsMd(workspaceDir);
   if (customAgents) {
-    put({
-      key: "rule:workspace-agents-custom",
-      id: "rule:workspace-agents-custom",
-      kind: "rule",
-      group: "rule",
-      slug: "workspace-agents-custom",
-      title: "本工作区 AGENTS.md 自定义规范",
-      description: "你在本工作区 AGENTS.md 受管区块外编写的自定义指令",
-      content: customAgents,
-      tags: ["AGENTS.md"],
-      linkMeta: null,
-      source: "agents_custom",
-      relPath: "AGENTS.md",
-      updatedAt: fs.statSync(path.join(workspaceDir, "AGENTS.md")).mtimeMs || Date.now(),
-    });
+    putNormalized(
+      {
+        key: "rule:workspace-agents-custom",
+        id: "rule:workspace-agents-custom",
+        kind: "rule",
+        group: "rule",
+        slug: "workspace-agents-custom",
+        title: "本工作区 AGENTS.md 自定义规范",
+        description: "你在本工作区 AGENTS.md 受管区块外编写的自定义指令",
+        content: customAgents,
+        tags: ["AGENTS.md"],
+        linkMeta: null,
+        source: "agents_custom",
+        relPath: "AGENTS.md",
+        updatedAt: fs.statSync(path.join(workspaceDir, "AGENTS.md")).mtimeMs || Date.now(),
+      },
+      customAgents
+    );
   }
 
   // 4. Optional global Cocollab user skills & rules (e.g. %APPDATA%/Cocollab/cocollab-home/agents)
@@ -1022,7 +1166,7 @@ function scanLocalWorkspaceAssets(workspaceDir, opts = {}) {
           const parsed = parseMarkdownFile(raw);
           const slug = sanitizeSlug(entry.name, "skill");
           if (!parsed.body) continue;
-          put(
+          putNormalized(
             {
               key: `skill:${slug}`,
               id: `global:skill:${slug}`,
@@ -1038,6 +1182,7 @@ function scanLocalWorkspaceAssets(workspaceDir, opts = {}) {
               relPath: `本机全局方法 / ${entry.name}/SKILL.md`,
               updatedAt: st.mtimeMs || Date.now(),
             },
+            raw,
             { onlyIfAbsent: true }
           );
         } catch {}
@@ -1054,7 +1199,7 @@ function scanLocalWorkspaceAssets(workspaceDir, opts = {}) {
           const parsed = parseMarkdownFile(raw);
           const slug = sanitizeSlug(entry.name.replace(/\.md$/i, ""), "rule");
           if (!parsed.body) continue;
-          put(
+          putNormalized(
             {
               key: `rule:${slug}`,
               id: `global:rule:${slug}`,
@@ -1070,6 +1215,7 @@ function scanLocalWorkspaceAssets(workspaceDir, opts = {}) {
               relPath: `本机全局规范 / ${entry.name}`,
               updatedAt: st.mtimeMs || Date.now(),
             },
+            raw,
             { onlyIfAbsent: true }
           );
         } catch {}
@@ -1192,6 +1338,9 @@ module.exports = {
   scanLocalWorkspaceAssets,
   saveLocalAiAsset,
   deleteLocalAiAsset,
+  validateAssetSubmissionFormat,
+  buildAssetFormatPrompt,
+  parseNormalizedAssetJson,
   MANAGED_START,
   MANAGED_END,
   NOTICE_START,
