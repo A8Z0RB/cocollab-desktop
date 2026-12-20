@@ -180,6 +180,7 @@
     page: "",
     wsAssetsWsId: "",
     wsAssetsList: [],
+    wsFileStatus: {},
     wsAssetsBackups: [],
     wsAssetsKind: "",
     selectedTeamId: "",
@@ -262,20 +263,109 @@
     "position:fixed;top:0;bottom:0;right:0;z-index:15;background:#fff;overflow:auto;border-left:1px solid #e1e8f2";
   const surfaceRoot = host(surface);
 
-  function fitSurface() {
+  const updateBar = document.createElement("div");
+  updateBar.dataset.collabUpdateBar = "";
+  updateBar.style.cssText =
+    "position:fixed;top:10px;right:18px;z-index:14;pointer-events:auto;max-width:860px";
+  const updateBarRoot = host(updateBar);
+
+  function getSurfaceLeftPx() {
     const bounds = document.querySelector("[data-course-library]")?.getBoundingClientRect();
-    surface.style.left = (bounds?.right ? Math.round(bounds.right + 8) : 56) + "px";
+    return bounds?.right ? Math.round(bounds.right + 8) : 56;
+  }
+
+  function fitSurface() {
+    const leftPx = getSurfaceLeftPx();
+    surface.style.left = leftPx + "px";
+    updateBar.style.left = (leftPx + 14) + "px";
   }
   window.addEventListener("resize", fitSurface);
+
+  function renderUpdateBar() {
+    const aw = activeWorkspace();
+    const u = aw && aw.scope === "team" && !aw.pinned && !aw.archived ? aw.pendingUpdate : null;
+    if (state.page || !u || !u.hasChanges) {
+      updateBar.remove();
+      return;
+    }
+    fitSurface();
+    if (!updateBar.isConnected) document.body.append(updateBar);
+    updateBarRoot.replaceChildren();
+    sheet(
+      updateBarRoot,
+      `
+      :host{font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#18283e}
+      *{box-sizing:border-box}
+      .bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 13px;border-radius:12px;background:rgba(255,255,255,.96);backdrop-filter:blur(10px);border:1px solid rgba(54,93,147,.22);box-shadow:0 8px 26px rgba(24,42,68,.09)}
+      .tag{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:600;background:#edf3fc;color:#365d93;white-space:nowrap}
+      .txt{flex:1;min-width:180px;font-size:13px;color:#223856;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .btns{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+      button{font:inherit;font-size:12.5px;font-weight:500;padding:5px 10px;border-radius:8px;cursor:pointer;border:1px solid rgba(46,79,126,.2);background:#fff;color:#2e4f7e;transition:background-color .15s}
+      button:hover:not(:disabled){background:#f3f7fd}
+      button.primary{background:#365d93;color:#fff;border-color:#365d93}
+      button.primary:hover:not(:disabled){background:#294b7d}
+      button.ghost{border-color:transparent;color:#5e7390}
+      button.ghost:hover:not(:disabled){background:rgba(54,93,147,.06);color:#18283e}
+      button:disabled{opacity:.5;cursor:not-allowed}
+      `
+    );
+    const hasFiles = (u.fileChanges || []).length > 0;
+    const bar = document.createElement("div");
+    bar.className = "bar";
+    bar.innerHTML = `
+      <span class="tag">团队有更新</span>
+      <span class="txt" title="${esc(u.summaryText || "")}"><strong>${esc(aw.teamName)}</strong>：${esc(u.summaryText || "")}</span>
+      <div class="btns">
+        <button class="primary" data-ub="syncText">同步规范与索引</button>
+        ${hasFiles ? '<button data-ub="syncAll">同步全部（含文件）</button>' : ""}
+        <button data-ub="detail">查看明细</button>
+        <button class="ghost" data-ub="dismiss">暂不同步</button>
+      </div>
+    `;
+    bar.onclick = async (ev) => {
+      const btn = ev.target.closest("[data-ub]");
+      if (!btn) return;
+      const act = btn.dataset.ub;
+      if (act === "detail") {
+        state.wsAssetsKind = "";
+        state.wsAssetsWsId = aw.id;
+        showPage("wsAssets");
+        await loadWorkspaceAssets(aw.id);
+        return;
+      }
+      if (act === "dismiss") {
+        btn.disabled = true;
+        const r = await call("dismissTeamUpdate", { workspaceId: aw.id, revision: u.revision });
+        if (!r?.error && r?.data?.workspaces) state.workspaces = r.data.workspaces;
+        renderUpdateBar();
+        renderNav();
+        notice("已暂缓本次更新，AI 将不再提醒；随时可在工作区资料中手动同步");
+        return;
+      }
+      btn.disabled = true;
+      const includeFiles = act === "syncAll";
+      const r = await call("syncTeamWorkspace", { workspaceId: aw.id, force: true, includeFiles });
+      btn.disabled = false;
+      if (r?.error) return notice(r.error);
+      if (r?.data?.workspaces) state.workspaces = r.data.workspaces;
+      renderUpdateBar();
+      renderNav();
+      const extra = includeFiles && r.data?.fileSync?.downloaded ? `，已拉取 ${r.data.fileSync.downloaded} 份专业文件` : "";
+      notice(`已同步团队「${aw.teamName}」最新资料（共 ${r.data?.assetCount ?? ""} 份${extra}）`);
+    };
+    updateBarRoot.append(bar);
+  }
 
   function closePage() {
     state.page = "";
     surface.remove();
     surfaceRoot.replaceChildren();
     renderNav();
+    renderUpdateBar();
   }
   function showPage(name) {
     state.page = name;
+    updateBar.remove();
     renderNav();
     renderPage();
   }
@@ -304,6 +394,17 @@
           if (state.me?.user?.school && !state.hubSchool) state.hubSchool = state.me.user.school;
           renderNav();
           if (state.page) renderPage();
+          renderUpdateBar();
+          const aw = activeWorkspace();
+          if (aw && aw.scope === "team" && aw.teamId && !aw.pinned && !aw.archived) {
+            call("checkTeamUpdate", { workspaceId: aw.id })
+              .then((r) => {
+                if (r?.data?.workspaces) state.workspaces = r.data.workspaces;
+                renderNav();
+                renderUpdateBar();
+              })
+              .catch(() => {});
+          }
         })
         .finally(() => { loading = null; });
     }
@@ -340,15 +441,15 @@
     closePage();
     openDshWorkspace(ws, forceNewSession);
     if (ws.scope === "team" && ws.teamId && !ws.pinned && !ws.archived) {
-      const syncRes = await call("syncTeamWorkspace", { workspaceId: ws.id, force: false });
-      if (syncRes?.data?.workspace) {
-        const idx = state.workspaces.findIndex((x) => x.id === ws.id);
-        if (idx >= 0) state.workspaces[idx] = syncRes.data.workspace;
-        if (!syncRes.data.unchanged) {
-          notice(`已自动同步团队「${ws.teamName}」最新资料（共 ${syncRes.data.assetCount} 份）`);
-        }
-        renderNav();
+      const checkRes = await call("checkTeamUpdate", { workspaceId: ws.id });
+      if (checkRes?.data?.workspaces) state.workspaces = checkRes.data.workspaces;
+      if (checkRes?.data?.autoSynced && checkRes.data.diff?.summaryText) {
+        notice(`已自动同步团队「${ws.teamName}」最新规范与索引：${checkRes.data.diff.summaryText}`);
       }
+      renderNav();
+      renderUpdateBar();
+    } else {
+      renderUpdateBar();
     }
     updateHeroBadge();
   }
@@ -358,6 +459,7 @@
     const res = await call("getWorkspaceAssets", { workspaceId });
     if (res?.error) return notice(res.error);
     state.wsAssetsList = res.data.assets || [];
+    state.wsFileStatus = res.data.fileStatus || {};
     state.wsAssetsBackups = res.data.backups || [];
     if (state.page === "wsAssets") renderPage();
   }
@@ -406,6 +508,7 @@
       const matched = state.workspaces.find((w) => normPath(w.dir) === normPath(state.dshState.activeWorkspacePath));
       if (matched && matched.id !== state.activeWorkspaceId) state.activeWorkspaceId = matched.id;
       renderNav();
+      renderUpdateBar();
       updateHeroBadge();
     } catch {}
   });
@@ -574,7 +677,7 @@
   }
 
   // ---- Reusable Asset Cards ----
-  function renderAssetCards(assets, { editable, canShareHub, canSubmitTeam, isTeamAdmin, teamId = "", teamArchived = false, workspaceId = "" }) {
+  function renderAssetCards(assets, { editable, canShareHub, canSubmitTeam, isTeamAdmin, teamId = "", teamArchived = false, workspaceId = "", workspaceDir = "", fileStatus = null }) {
     if (!assets.length) {
       return '<div class="note">当前分类下还没有资料。你可以新建一条，或去「全校公共资源区」一键下载。</div>';
     }
@@ -583,10 +686,21 @@
         const isFile = a.kind === "file";
         const isLink = a.kind === "link";
         const lm = a.linkMeta || {};
+        const fst = isFile && fileStatus ? fileStatus[a.id] : null;
+        const activeTeamWs = teamId ? state.workspaces.find((w) => w.scope === "team" && w.teamId === teamId && !w.archived) : null;
         return `<div class="card white">
           <div class="row wrap">
             <span class="${KIND_BADGE[a.kind] || "badge"}">${KIND_LABELS[a.kind] || a.kind}</span>
             ${isLink && lm.provider ? `<span class="badge muted">${esc(lm.provider)}</span>` : ""}
+            ${
+              isFile && fst
+                ? fst.downloaded
+                  ? fst.outdated
+                    ? '<span class="badge warn">本地为旧版</span>'
+                    : '<span class="badge ok">已同步到本地</span>'
+                  : '<span class="badge muted">云端索引 · 未下载</span>'
+                : ""
+            }
             <strong class="grow">${esc(a.title)}</strong>
             <span class="badge muted">第 ${a.version || 1} 版</span>
           </div>
@@ -595,7 +709,16 @@
           ${a.tags?.length ? `<div class="chip-bar" style="margin:6px 0">${a.tags.map((t) => `<span class="tag"># ${esc(t)}</span>`).join("")}</div>` : ""}
           ${
             isFile
-              ? `<div class="row wrap" style="margin-top:6px"><button class="sm primary" data-do="downloadTeamFile" data-tid="${esc(teamId)}" data-key="${esc(a.fileMeta?.objectKey || "")}" data-fname="${esc(a.fileMeta?.fileName || a.title)}">下载到本地</button></div>`
+              ? `<div class="row wrap" style="margin-top:6px">
+                   ${
+                     workspaceId
+                       ? fst?.downloaded && !fst?.outdated
+                         ? `<button class="sm" data-do="openFolder" data-dir="${esc(workspaceDir)}">打开工作区目录</button>`
+                         : `<button class="sm primary" data-do="pullWsFile" data-wid="${esc(workspaceId)}" data-aid="${esc(a.id)}">${fst?.outdated ? "更新本地文件" : "拉取到本工作区"}</button>`
+                       : `<button class="sm primary" data-do="downloadTeamFile" data-tid="${esc(teamId)}" data-key="${esc(a.fileMeta?.objectKey || "")}" data-fname="${esc(a.fileMeta?.fileName || a.title)}">另存到本地</button>
+                          ${activeTeamWs ? `<button class="sm" data-do="pullWsFile" data-wid="${esc(activeTeamWs.id)}" data-aid="${esc(a.id)}">拉取到工作区「${esc(activeTeamWs.name)}」</button>` : ""}`
+                   }
+                 </div>`
               : isLink
                 ? `<div class="row wrap" style="margin-top:6px;padding:8px 10px;border-radius:10px;background:#f7faff;border:1px solid var(--border)">
                      <code class="grow clip" style="font-size:12px;color:#2e4f7e">${esc(lm.url || "")}</code>
@@ -642,28 +765,60 @@
         const isTeam = ws.scope === "team";
         const filtered = state.wsAssetsList.filter((a) => !state.wsAssetsKind || a.kind === state.wsAssetsKind);
         const teams = (state.me?.teams || []).filter((t) => !t.archived);
+        const fileAssets = state.wsAssetsList.filter((a) => a.kind === "file");
+        const unpulledCount = fileAssets.filter((a) => !state.wsFileStatus[a.id]?.downloaded || state.wsFileStatus[a.id]?.outdated).length;
+        const pu = isTeam && !ws.pinned && !ws.archived ? ws.pendingUpdate : null;
         area.innerHTML = `
           ${topBar}
           <div class="row wrap">
             <h1 class="grow" style="margin-bottom:4px">${esc(ws.name)}</h1>
             <span class="badge ${isTeam ? "ok" : ""}">${isTeam ? `团队工作区 · ${esc(ws.teamName)}` : "个人工作区"}</span>
-            ${ws.pinned ? '<span class="badge warn">已锁定当前版本（暂停自动同步）</span>' : ""}
+            ${ws.pinned ? '<span class="badge warn">已锁定当前版本（暂停更新）</span>' : isTeam ? `<span class="badge muted">${ws.autoSyncText ? "规范/Skills 自动同步" : "更新前先询问我"}</span>` : ""}
             ${ws.archived ? '<span class="badge muted">已归档</span>' : ""}
           </div>
           <small>本地目录：<code>${esc(ws.dir)}</code>${isTeam ? ` · 已同步至第 ${ws.syncedRevision || 0} 次变更${ws.syncedAt ? `（${fmtTime(ws.syncedAt)}）` : ""}` : ""}</small>
+          ${
+            pu?.hasChanges
+              ? `<div class="card" style="border-color:rgba(54,93,147,.28);background:#f5f9ff">
+                  <div class="row wrap">
+                    <span class="badge">待确认更新 · 第 ${pu.revision} 次变更</span>
+                    <strong class="grow" style="font-size:13.5px">${esc(pu.summaryText)}</strong>
+                  </div>
+                  <small style="margin-top:6px">
+                    ${[
+                      ...(pu.added || []).map((x) => `＋ 新增：${x.title}${x.sizeBytes ? ` (${fmtSize(x.sizeBytes)})` : ""}`),
+                      ...(pu.updated || []).map((x) => `↻ 更新：${x.title} (v${x.fromVersion}→v${x.toVersion})`),
+                      ...(pu.removed || []).map((x) => `− 归档：${x.title}`),
+                    ].map((line) => esc(line)).join("　|　")}
+                  </small>
+                  <div class="row wrap" style="margin-top:10px">
+                    <button class="primary sm" data-do="forceSyncWs" data-wid="${esc(ws.id)}" data-files="0">同步规范与索引（推荐）</button>
+                    ${(pu.fileChanges || []).length ? `<button class="sm" data-do="forceSyncWs" data-wid="${esc(ws.id)}" data-files="1">同步全部（含专业文件）</button>` : ""}
+                    <button class="plain sm" data-do="dismissWsUpdate" data-wid="${esc(ws.id)}" data-rev="${pu.revision}">暂不同步（关闭提醒）</button>
+                  </div>
+                </div>`
+              : ""
+          }
           <div class="row wrap" style="margin:12px 0">
             ${!ws.archived ? `<button class="primary" data-do="switchWs" data-wid="${esc(ws.id)}">进入此工作区对话</button>` : ""}
             <button data-do="openFolder" data-dir="${esc(ws.dir)}">打开本地文件夹</button>
             ${
               isTeam
-                ? `<button data-do="forceSyncWs" data-wid="${esc(ws.id)}">立即同步团队最新资料</button>
-                   <button data-do="toggleWsPin" data-wid="${esc(ws.id)}">${ws.pinned ? "解除版本锁定" : "锁定当前版本（暂停同步）"}</button>
+                ? `<button data-do="forceSyncWs" data-wid="${esc(ws.id)}" data-files="0">同步规范与索引</button>
+                   ${unpulledCount > 0 ? `<button data-do="forceSyncWs" data-wid="${esc(ws.id)}" data-files="1">拉取全部专业文件 (${unpulledCount})</button>` : ""}
+                   <button data-do="toggleWsAutoSync" data-wid="${esc(ws.id)}">${ws.autoSyncText ? "改为：更新前先询问我" : "开启：规范/Skills 自动同步"}</button>
+                   <button data-do="toggleWsPin" data-wid="${esc(ws.id)}">${ws.pinned ? "解除版本锁定" : "锁定当前版本"}</button>
                    <button data-do="openTeamDetail" data-tid="${esc(ws.teamId)}">打开所属团队</button>`
                 : `<button class="primary" data-do="openNewPersonalAsset" data-wid="${esc(ws.id)}">＋ 新建方法 / 流程 / 规范 / 文档</button>
                    <button data-do="openHub">从学校公共区下载</button>`
             }
             <button class="plain" data-do="archiveWs" data-wid="${esc(ws.id)}" data-arch="${ws.archived ? "0" : "1"}">${ws.archived ? "恢复此工作区" : "归档工作区（保留本地文件）"}</button>
           </div>
+          ${
+            isTeam
+              ? `<div class="note"><strong>两层同步说明</strong>：方法（Skills）、工作流、规范、文档与外链属于「AI 协作层」，轻量且可随时回档；专业大文件默认只同步目录索引（AI 可知晓位置，不占网盘流量），需要哪份就在下方点「拉取到本工作区」。</div>`
+              : ""
+          }
           ${
             isTeam && state.wsAssetsBackups.length
               ? `<div class="card">
@@ -680,7 +835,7 @@
               : ""
           }
           <div class="chip-bar">
-            ${["", "skill", "workflow", "rule", "doc", "file"]
+            ${["", "skill", "workflow", "rule", "doc", "link", "file"]
               .map(
                 (k) =>
                   `<button class="chip ${state.wsAssetsKind === k ? "active" : ""}" data-do="wsKind" data-kind="${k}">${k ? KIND_LABELS[k] : "全部"} (${k ? state.wsAssetsList.filter((a) => a.kind === k).length : state.wsAssetsList.length})</button>`
@@ -693,6 +848,8 @@
             canSubmitTeam: !isTeam && teams.length > 0,
             isTeamAdmin: false,
             workspaceId: ws.id,
+            workspaceDir: ws.dir,
+            fileStatus: isTeam ? state.wsFileStatus : null,
           })}
         `;
       }
@@ -1366,25 +1523,66 @@
         case "wsKind": state.wsAssetsKind = b.dataset.kind || ""; renderPage(); return;
         case "openFolder": await call("openFolder", { dir: b.dataset.dir }); return;
         case "forceSyncWs": {
+          const includeFiles = b.dataset.files === "1";
           b.disabled = true;
-          const res = await call("syncTeamWorkspace", { workspaceId: b.dataset.wid, force: true });
+          const res = await call("syncTeamWorkspace", { workspaceId: b.dataset.wid, force: true, includeFiles });
           b.disabled = false;
           if (res?.error) return notice(res.error);
-          const idx = state.workspaces.findIndex((w) => w.id === b.dataset.wid);
-          if (idx >= 0 && res.data?.workspace) state.workspaces[idx] = res.data.workspace;
-          notice(`同步完成（共 ${res.data.assetCount ?? ""} 份资料，本地备份已自动保留）`);
+          if (res.data?.workspaces) state.workspaces = res.data.workspaces;
+          else {
+            const idx = state.workspaces.findIndex((w) => w.id === b.dataset.wid);
+            if (idx >= 0 && res.data?.workspace) state.workspaces[idx] = res.data.workspace;
+          }
+          const extra = includeFiles && res.data?.fileSync?.downloaded ? `，已拉取 ${res.data.fileSync.downloaded} 份专业文件` : "";
+          notice(`同步完成（共 ${res.data.assetCount ?? ""} 份资料${extra}，本地备份已自动保留）`);
           renderNav();
+          renderUpdateBar();
           if (state.page === "wsAssets") await loadWorkspaceAssets(b.dataset.wid);
           if (state.page === "teamDetail") renderPage();
+          return;
+        }
+        case "dismissWsUpdate": {
+          const res = await call("dismissTeamUpdate", { workspaceId: b.dataset.wid, revision: Number(b.dataset.rev || 0) });
+          if (res?.error) return notice(res.error);
+          if (res.data?.workspaces) state.workspaces = res.data.workspaces;
+          notice("已暂缓本次更新，AI 将不再提醒");
+          renderNav();
+          renderUpdateBar();
+          if (state.page === "wsAssets") renderPage();
+          return;
+        }
+        case "toggleWsAutoSync": {
+          const res = await call("toggleWorkspaceAutoSync", { workspaceId: b.dataset.wid });
+          if (res?.error) return notice(res.error);
+          if (res.data?.workspaces) state.workspaces = res.data.workspaces;
+          const on = Boolean(res.data?.workspace?.autoSyncText);
+          notice(on ? "已开启：团队规范与 Skills 更新时自动同步（专业大文件仍保持按需拉取）" : "已切换为：团队有更新时先提示变更清单，由你确认再同步");
+          renderNav();
+          renderUpdateBar();
+          if (state.page === "wsAssets") await loadWorkspaceAssets(b.dataset.wid);
+          return;
+        }
+        case "pullWsFile": {
+          const prevLabel = b.textContent;
+          b.disabled = true;
+          b.textContent = "拉取中…";
+          const res = await call("pullTeamFile", { workspaceId: b.dataset.wid, assetId: b.dataset.aid });
+          b.disabled = false;
+          b.textContent = prevLabel;
+          if (res?.error) return notice(res.error);
+          if (res.data?.fileStatus && state.wsAssetsWsId === b.dataset.wid) state.wsFileStatus = res.data.fileStatus;
+          notice(res.data?.alreadyLatest ? `「${res.data.fileName}」已是最新，无需重复下载` : `已拉取「${res.data.fileName}」到本地工作区 .cocollab/files/`);
+          if (state.page === "wsAssets") await loadWorkspaceAssets(b.dataset.wid);
           return;
         }
         case "toggleWsPin": {
           const res = await call("toggleWorkspacePin", { workspaceId: b.dataset.wid });
           if (res?.error) return notice(res.error);
           state.workspaces = res.data.workspaces;
-          notice(res.data.workspace.pinned ? "已锁定当前版本，团队更新时暂不自动覆盖本工作区" : "已解除锁定，恢复自动同步团队更新");
+          notice(res.data.workspace.pinned ? "已锁定当前版本，团队更新时暂不提醒和覆盖本工作区" : "已解除锁定，恢复检测团队更新");
           renderNav();
           renderPage();
+          renderUpdateBar();
           updateHeroBadge();
           return;
         }

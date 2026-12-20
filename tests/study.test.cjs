@@ -168,6 +168,84 @@ test("external link assets sync to .cocollab/links and AGENTS.md, and WebDAV aut
   assert.equal(fs.readFileSync(path.join(dir, ".cocollab", "files", "demo.txt"), "utf8"), "hello-webdav-file");
 });
 
+test("computeTeamUpdateDiff, restrained AGENTS.md update notice, and on-demand single binary file pull", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ws-smart-sync-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const crypto = require("node:crypto");
+  const {
+    computeTeamUpdateDiff,
+    writePendingUpdateNotice,
+    clearPendingUpdateNotice,
+    syncSingleBinaryFile,
+    getLocalFileSyncStatus,
+    NOTICE_START,
+  } = require("../electron/workspace-sync.cjs");
+
+  fs.writeFileSync(path.join(dir, "AGENTS.md"), "# 我的个人实验笔记\n必须保留。\n");
+  const payload = Buffer.from("slides-template-v1");
+  const sha = crypto.createHash("sha256").update(payload).digest("hex");
+
+  // Initial sync writes text + file index (NOT downloading binary yet)
+  syncManagedAssets(
+    dir,
+    [
+      { id: "r1", kind: "rule", slug: "paper", title: "论文规范", version: 1, content: "v1 规则" },
+      { id: "f1", kind: "file", slug: "ppt", title: "答辩PPT模板", version: 1, fileMeta: { fileName: "defense.pptx", sizeBytes: payload.length, sha256: sha, objectKey: "cocollab/teams/t1/x/defense.pptx" } },
+    ],
+    { scope: "team", workspaceName: "毕设区", teamId: "t1", teamName: "课题组", revision: 1 }
+  );
+
+  // Confirm file is indexed as undownloaded in AGENTS.md and status
+  let agents = fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8");
+  assert.match(agents, /尚未下载到本地/);
+  assert.match(agents, /我的个人实验笔记/);
+  let st = getLocalFileSyncStatus(dir, [{ id: "f1", kind: "file", fileMeta: { fileName: "defense.pptx", sha256: sha } }]);
+  assert.equal(st.f1.downloaded, false);
+
+  // Remote team updates rule to v2 and adds a new skill
+  const diff = computeTeamUpdateDiff(
+    dir,
+    [
+      { id: "r1", kind: "rule", slug: "paper", title: "论文规范", version: 2, content: "v2 新规则" },
+      { id: "s1", kind: "skill", slug: "plot", title: "科研作图", version: 1, content: "使用 matplotlib" },
+      { id: "f1", kind: "file", slug: "ppt", title: "答辩PPT模板", version: 1, fileMeta: { fileName: "defense.pptx", sizeBytes: payload.length, sha256: sha, objectKey: "cocollab/teams/t1/x/defense.pptx" } },
+    ],
+    2,
+    "课题组"
+  );
+  assert.equal(diff.hasChanges, true);
+  assert.equal(diff.updated.length, 1);
+  assert.equal(diff.added.length, 1);
+  assert.match(diff.summaryText, /论文规范/);
+
+  // Write restrained AI notice without touching user notes
+  writePendingUpdateNotice(dir, diff);
+  agents = fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8");
+  assert.ok(agents.includes(NOTICE_START));
+  assert.match(agents, /切勿每轮重复提醒/);
+  assert.match(agents, /我的个人实验笔记/);
+
+  // Dismissing clears notice cleanly while keeping user notes intact
+  clearPendingUpdateNotice(dir);
+  agents = fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8");
+  assert.equal(agents.includes(NOTICE_START), false);
+  assert.match(agents, /我的个人实验笔记/);
+
+  // On-demand single binary file pull flips AGENTS.md to synced locally
+  const pullRes = await syncSingleBinaryFile(
+    dir,
+    { id: "f1", kind: "file", title: "答辩PPT模板", fileMeta: { fileName: "defense.pptx", sha256: sha, objectKey: "cocollab/teams/t1/x/defense.pptx" } },
+    async () => "https://example.com/defense.pptx",
+    async () => ({ ok: true, status: 200, arrayBuffer: async () => payload })
+  );
+  assert.equal(pullRes.downloaded, true);
+  st = getLocalFileSyncStatus(dir, [{ id: "f1", kind: "file", fileMeta: { fileName: "defense.pptx", sha256: sha } }]);
+  assert.equal(st.f1.downloaded, true);
+  assert.equal(st.f1.outdated, false);
+  agents = fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8");
+  assert.match(agents, /已同步本地/);
+});
+
 test("owner isolates accounts by gateway origin and identity", () => {
   const a = owner({ gatewayOrigin: "https://a.example", username: "alice", apiKey: "k1" });
   const b = owner({ gatewayOrigin: "https://a.example", username: "bob", apiKey: "k2" });

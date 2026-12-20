@@ -21,8 +21,18 @@ const crypto = require("node:crypto");
 
 const MANAGED_START = "<!-- COCOLLAB:MANAGED:START -->";
 const MANAGED_END = "<!-- COCOLLAB:MANAGED:END -->";
+const NOTICE_START = "<!-- COCOLLAB:UPDATE_NOTICE:START -->";
+const NOTICE_END = "<!-- COCOLLAB:UPDATE_NOTICE:END -->";
 const VALID_KINDS = new Set(["skill", "workflow", "rule", "doc", "file", "link"]);
 const MAX_LOCAL_BACKUPS = 5;
+const KIND_ZH = { skill: "方法", workflow: "工作流", rule: "规范", doc: "文档", link: "外链", file: "专业文件" };
+
+function fmtBytesShort(n) {
+  if (!n) return "";
+  if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + " MB";
+  if (n >= 1024) return Math.round(n / 1024) + " KB";
+  return n + " B";
+}
 
 function sanitizeSlug(raw, fallback = "item") {
   const cleaned = String(raw || "")
@@ -126,11 +136,19 @@ function buildAgentsManagedBlock(assets, meta = {}) {
   }
 
   if (files.length) {
-    lines.push("\n## 共享专业文件与模板");
-    lines.push("以下模板与专业附件已从团队自有存储同步至本地目录，需要时可直接查看或基于其副本加工：");
+    lines.push("\n## 共享专业文件与模板（支持按需拉取）");
+    lines.push("以下专业附件已索引到本工作区；已同步到本地的可直接查看或加工，未下载的可提示用户在工作区资料中一键拉取（切勿臆造未下载文件的内容）：");
+    const statusMap = meta.fileStatus || {};
     for (const f of files) {
       const fname = sanitizeFileName(f.fileMeta?.fileName || f.title);
-      lines.push(`- **${f.title}**（\`.cocollab/files/${fname}\`）：${f.description || "专业附件文件"}`);
+      const st = statusMap[f.id];
+      const sizeStr = f.fileMeta?.sizeBytes ? `，${fmtBytesShort(f.fileMeta.sizeBytes)}` : "";
+      const stateTag = st?.downloaded
+        ? st.outdated
+          ? `本地为旧版 \`.cocollab/files/${fname}\`，云端有新版`
+          : `已同步本地 \`.cocollab/files/${fname}\``
+        : `云端索引，尚未下载到本地${sizeStr}`;
+      lines.push(`- **${f.title}**（${stateTag}）：${f.description || "专业附件文件"}`);
     }
   }
 
@@ -164,6 +182,182 @@ function updateAgentsMd(workspaceDir, managedBlock) {
     next = `${managedBlock}\n`;
   }
   writeAtomic(agentsPath, next);
+}
+
+function stripNoticeBlock(text) {
+  const s = text.indexOf(NOTICE_START);
+  const e = text.indexOf(NOTICE_END);
+  if (s >= 0 && e > s) {
+    const before = text.slice(0, s).replace(/\n+$/, "");
+    const after = text.slice(e + NOTICE_END.length).replace(/^\n+/, "");
+    return [before, after].filter(Boolean).join("\n\n") + (before || after ? "\n" : "");
+  }
+  return text;
+}
+
+function writePendingUpdateNotice(workspaceDir, diff) {
+  if (!diff || !diff.hasChanges) return clearPendingUpdateNotice(workspaceDir);
+  const agentsPath = path.join(workspaceDir, "AGENTS.md");
+  let existing = "";
+  try {
+    if (fs.existsSync(agentsPath)) existing = fs.readFileSync(agentsPath, "utf8");
+  } catch {
+    existing = "";
+  }
+  const clean = stripNoticeBlock(existing);
+  const detailLines = [];
+  for (const x of (diff.added || []).slice(0, 6)) {
+    detailLines.push(`  - 新增${KIND_ZH[x.kind] || "资料"}：《${x.title}》${x.sizeBytes ? `（${fmtBytesShort(x.sizeBytes)}）` : ""}`);
+  }
+  for (const x of (diff.updated || []).slice(0, 6)) {
+    detailLines.push(`  - 更新${KIND_ZH[x.kind] || "资料"}：《${x.title}》（第 ${x.fromVersion} 版 → 第 ${x.toVersion} 版）`);
+  }
+  for (const x of (diff.removed || []).slice(0, 4)) {
+    detailLines.push(`  - 归档下架${KIND_ZH[x.kind] || "资料"}：《${x.title}》`);
+  }
+  const block = [
+    NOTICE_START,
+    `> **【Cocollab 团队更新提醒 · 待用户确认】**`,
+    `> 团队「${diff.teamName || "当前团队"}」有新变更（第 ${diff.revision || "?"} 次变更）：${diff.summaryText || ""}`,
+    ...detailLines,
+    `> - 提醒原则：请仅在**新对话首轮**或**用户任务直接涉及上述资料**时，简短顺带告知用户有哪些更新，并询问是否点击界面顶部提示条同步；**切勿每轮重复提醒**，也切勿在未同步前臆造新版内容。`,
+    NOTICE_END,
+  ].join("\n");
+
+  const managedEndIdx = clean.indexOf(MANAGED_END);
+  let next;
+  if (managedEndIdx >= 0) {
+    const pos = managedEndIdx + MANAGED_END.length;
+    const before = clean.slice(0, pos);
+    const after = clean.slice(pos).replace(/^\n+/, "");
+    next = after ? `${before}\n\n${block}\n\n${after}` : `${before}\n\n${block}\n`;
+  } else {
+    next = clean.trim() ? `${block}\n\n${clean.trim()}\n` : `${block}\n`;
+  }
+  writeAtomic(agentsPath, next);
+}
+
+function clearPendingUpdateNotice(workspaceDir) {
+  const agentsPath = path.join(workspaceDir, "AGENTS.md");
+  try {
+    if (!fs.existsSync(agentsPath)) return;
+    const existing = fs.readFileSync(agentsPath, "utf8");
+    const stripped = stripNoticeBlock(existing);
+    if (stripped !== existing) writeAtomic(agentsPath, stripped);
+  } catch {}
+}
+
+function readLocalFileHashes(workspaceDir) {
+  const hashMapPath = path.join(workspaceDir, ".cocollab", "file-hashes.json");
+  try {
+    if (fs.existsSync(hashMapPath)) return JSON.parse(fs.readFileSync(hashMapPath, "utf8")) || {};
+  } catch {}
+  return {};
+}
+
+function getLocalFileSyncStatus(workspaceDir, assets = []) {
+  const hashes = readLocalFileHashes(workspaceDir);
+  const filesDir = path.join(workspaceDir, ".cocollab", "files");
+  const status = {};
+  for (const a of assets || []) {
+    if (!a || a.kind !== "file" || !a.fileMeta?.fileName) continue;
+    const fname = sanitizeFileName(a.fileMeta.fileName);
+    const full = path.join(filesDir, fname);
+    const exists = fs.existsSync(full);
+    const matchesHash = Boolean(exists && a.fileMeta.sha256 && hashes[fname] === a.fileMeta.sha256);
+    status[a.id] = {
+      fileName: fname,
+      localPath: full,
+      downloaded: exists,
+      outdated: Boolean(exists && a.fileMeta.sha256 && !matchesHash),
+    };
+  }
+  return status;
+}
+
+function computeTeamUpdateDiff(workspaceDir, remoteAssets = [], remoteRevision = 0, teamName = "") {
+  const manifest = readWorkspaceManifest(workspaceDir);
+  const localAssets = Array.isArray(manifest?.assets) ? manifest.assets : [];
+  const localById = new Map(localAssets.map((a) => [a.id, a]));
+  const remoteById = new Map((remoteAssets || []).map((a) => [a.id, a]));
+
+  const added = [];
+  const updated = [];
+  const removed = [];
+
+  for (const r of remoteAssets || []) {
+    if (!r || !VALID_KINDS.has(r.kind)) continue;
+    const prev = localById.get(r.id);
+    if (!prev) {
+      added.push({
+        id: r.id,
+        kind: r.kind,
+        title: r.title,
+        version: r.version || 1,
+        sizeBytes: r.fileMeta?.sizeBytes || 0,
+      });
+    } else if (
+      (r.version || 1) !== (prev.version || 1) ||
+      (r.content || "") !== (prev.content || "") ||
+      (r.fileMeta?.sha256 || "") !== (prev.fileMeta?.sha256 || "") ||
+      (r.linkMeta?.url || "") !== (prev.linkMeta?.url || "") ||
+      (r.linkMeta?.extractCode || "") !== (prev.linkMeta?.extractCode || "")
+    ) {
+      updated.push({
+        id: r.id,
+        kind: r.kind,
+        title: r.title,
+        fromVersion: prev.version || 1,
+        toVersion: r.version || 1,
+        sizeBytes: r.fileMeta?.sizeBytes || 0,
+      });
+    }
+  }
+
+  for (const l of localAssets) {
+    if (!remoteById.has(l.id)) {
+      removed.push({ id: l.id, kind: l.kind, title: l.title });
+    }
+  }
+
+  const aiChanges = [
+    ...added.filter((x) => x.kind !== "file").map((x) => ({ op: "add", ...x })),
+    ...updated.filter((x) => x.kind !== "file").map((x) => ({ op: "update", ...x })),
+    ...removed.filter((x) => x.kind !== "file").map((x) => ({ op: "remove", ...x })),
+  ];
+  const fileChanges = [
+    ...added.filter((x) => x.kind === "file").map((x) => ({ op: "add", ...x })),
+    ...updated.filter((x) => x.kind === "file").map((x) => ({ op: "update", ...x })),
+    ...removed.filter((x) => x.kind === "file").map((x) => ({ op: "remove", ...x })),
+  ];
+
+  const pieces = [];
+  for (const x of updated.slice(0, 2)) {
+    pieces.push(`更新${KIND_ZH[x.kind] || "资料"}《${x.title}》(v${x.fromVersion}→v${x.toVersion})`);
+  }
+  for (const x of added.slice(0, 2)) {
+    pieces.push(`新增${KIND_ZH[x.kind] || "资料"}《${x.title}》${x.sizeBytes ? `(${fmtBytesShort(x.sizeBytes)})` : ""}`);
+  }
+  if (removed.length) {
+    pieces.push(`归档 ${removed.length} 份资料`);
+  }
+  const totalCount = added.length + updated.length + removed.length;
+  const shown = Math.min(2, updated.length) + Math.min(2, added.length) + (removed.length ? 1 : 0);
+  if (totalCount > shown) pieces.push(`等共 ${totalCount} 项`);
+
+  return {
+    hasChanges: totalCount > 0,
+    totalCount,
+    revision: remoteRevision,
+    teamName,
+    added,
+    updated,
+    removed,
+    aiChanges,
+    fileChanges,
+    summaryText: pieces.join("、") || `团队资料已更新至第 ${remoteRevision} 次变更`,
+    checkedAt: Date.now(),
+  };
 }
 
 // ---- Rolling Lightweight Local Snapshots (JSON only, max 5, never duplicates binaries) ----
@@ -317,7 +511,9 @@ function syncManagedAssets(workspaceDir, assets = [], meta = {}) {
     }
   }
 
-  updateAgentsMd(workspaceDir, buildAgentsManagedBlock(normalized, meta));
+  const fileStatus = getLocalFileSyncStatus(workspaceDir, normalized);
+  updateAgentsMd(workspaceDir, buildAgentsManagedBlock(normalized, { ...meta, fileStatus }));
+  clearPendingUpdateNotice(workspaceDir);
 
   const manifest = {
     scope: meta.scope || "personal",
@@ -395,7 +591,56 @@ async function syncTeamBinaryFiles(workspaceDir, assets, getDownloadUrl, fetchIm
   }
 
   writeAtomic(hashMapPath, JSON.stringify(nextHashes, null, 2));
+  // Refresh AGENTS.md file synced indicators cleanly
+  const manifest = readWorkspaceManifest(workspaceDir);
+  if (manifest?.assets) {
+    const fileStatus = getLocalFileSyncStatus(workspaceDir, manifest.assets);
+    updateAgentsMd(workspaceDir, buildAgentsManagedBlock(manifest.assets, { ...manifest, fileStatus }));
+  }
   return { downloaded, skipped, errors };
+}
+
+/**
+ * On-demand single binary file pull into .cocollab/files/<fileName>.
+ */
+async function syncSingleBinaryFile(workspaceDir, asset, getDownloadUrl, fetchImpl = fetch) {
+  if (!asset || asset.kind !== "file" || !asset.fileMeta?.objectKey || !asset.fileMeta?.sha256) {
+    throw new Error("无效的专业文件资料");
+  }
+  const filesDir = path.join(workspaceDir, ".cocollab", "files");
+  const hashMapPath = path.join(workspaceDir, ".cocollab", "file-hashes.json");
+  const localHashes = readLocalFileHashes(workspaceDir);
+  const fname = sanitizeFileName(asset.fileMeta.fileName || asset.title);
+  const dest = path.join(filesDir, fname);
+
+  if (fs.existsSync(dest) && localHashes[fname] === asset.fileMeta.sha256) {
+    return { downloaded: false, alreadyLatest: true, fileName: fname, localPath: dest };
+  }
+
+  fs.mkdirSync(filesDir, { recursive: true });
+  const target = await getDownloadUrl(asset.fileMeta.objectKey, fname);
+  const url = typeof target === "string" ? target : target?.url;
+  const headers = typeof target === "object" && target?.headers ? target.headers : undefined;
+  if (!url) throw new Error("无法获取文件下载地址");
+  const resp = await fetchImpl(url, { headers, signal: AbortSignal.timeout(60000) });
+  if (!resp.ok) throw new Error(`下载失败（HTTP ${resp.status}）`);
+  const buf = Buffer.from(await resp.arrayBuffer());
+  const actualHash = crypto.createHash("sha256").update(buf).digest("hex");
+  if (actualHash !== asset.fileMeta.sha256) {
+    throw new Error("文件完整性校验不一致");
+  }
+  const tmp = `${dest}.tmp.${process.pid}`;
+  fs.writeFileSync(tmp, buf);
+  fs.renameSync(tmp, dest);
+  localHashes[fname] = actualHash;
+  writeAtomic(hashMapPath, JSON.stringify(localHashes, null, 2));
+
+  const manifest = readWorkspaceManifest(workspaceDir);
+  if (manifest?.assets) {
+    const fileStatus = getLocalFileSyncStatus(workspaceDir, manifest.assets);
+    updateAgentsMd(workspaceDir, buildAgentsManagedBlock(manifest.assets, { ...manifest, fileStatus }));
+  }
+  return { downloaded: true, alreadyLatest: false, fileName: fname, localPath: dest };
 }
 
 function readWorkspaceManifest(workspaceDir) {
@@ -473,6 +718,11 @@ module.exports = {
   sanitizeSlug,
   syncManagedAssets,
   syncTeamBinaryFiles,
+  syncSingleBinaryFile,
+  getLocalFileSyncStatus,
+  computeTeamUpdateDiff,
+  writePendingUpdateNotice,
+  clearPendingUpdateNotice,
   listLocalBackups,
   restoreLocalBackup,
   readWorkspaceManifest,
@@ -482,5 +732,7 @@ module.exports = {
   deletePersonalAsset,
   MANAGED_START,
   MANAGED_END,
+  NOTICE_START,
+  NOTICE_END,
   MAX_LOCAL_BACKUPS,
 };

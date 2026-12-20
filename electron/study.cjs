@@ -15,6 +15,11 @@ const {
   sanitizeSlug,
   syncManagedAssets,
   syncTeamBinaryFiles,
+  syncSingleBinaryFile,
+  getLocalFileSyncStatus,
+  computeTeamUpdateDiff,
+  writePendingUpdateNotice,
+  clearPendingUpdateNotice,
   listLocalBackups,
   restoreLocalBackup,
   readWorkspaceManifest,
@@ -134,13 +139,30 @@ function registerStudy({
     return candidate;
   }
 
-  async function syncSingleTeamWorkspace(account, state, stateFile, ws, force = false) {
+  function makeFileDownloadResolver(account, teamId) {
+    return async (objectKey, fileName) => {
+      const r = await collabRequest(account, `/client-api/collab/teams/${encodeURIComponent(teamId)}/files/presign-download`, {
+        method: "POST",
+        body: { objectKey, fileName },
+      });
+      if (!r.data?.downloadUrl) return "";
+      if (r.data.authHeader) {
+        return { url: r.data.downloadUrl, headers: { Authorization: r.data.authHeader } };
+      }
+      return r.data.downloadUrl;
+    };
+  }
+
+  async function syncSingleTeamWorkspace(account, state, stateFile, ws, opts = {}) {
+    const force = typeof opts === "boolean" ? opts : Boolean(opts.force);
+    const includeFiles = typeof opts === "object" && Boolean(opts.includeFiles);
     if (!ws || ws.scope !== "team" || !ws.teamId) return { error: "不是有效的团队工作区" };
     if (ws.pinned && !force) {
-      return { data: { workspace: ws, unchanged: true, pinned: true, revision: ws.syncedRevision || 0 } };
+      clearPendingUpdateNotice(ws.dir);
+      return { data: { workspace: ws, workspaces: state.workspaces, unchanged: true, pinned: true, revision: ws.syncedRevision || 0 } };
     }
     if (ws.archived && !force) {
-      return { data: { workspace: ws, unchanged: true, archived: true, revision: ws.syncedRevision || 0 } };
+      return { data: { workspace: ws, workspaces: state.workspaces, unchanged: true, archived: true, revision: ws.syncedRevision || 0 } };
     }
     const since = force ? 0 : ws.syncedRevision || 0;
     const res = await collabRequest(
@@ -149,7 +171,7 @@ function registerStudy({
     );
     if (res.error) return res;
     const data = res.data;
-    if (!data.unchanged || force || !fs.existsSync(path.join(ws.dir, ".cocollab", "manifest.json"))) {
+    if (!data.unchanged || force || includeFiles || !fs.existsSync(path.join(ws.dir, ".cocollab", "manifest.json"))) {
       let payload = data;
       if (data.unchanged) {
         const full = await collabRequest(account, `/client-api/collab/teams/${encodeURIComponent(ws.teamId)}/sync?sinceRevision=0`);
@@ -165,41 +187,121 @@ function registerStudy({
         revision: payload.revision || 1,
       });
       let fileSync = { downloaded: 0, skipped: 0, errors: [] };
-      if (payload.storageConfigured && (payload.assets || []).some((a) => a.kind === "file")) {
-        fileSync = await syncTeamBinaryFiles(ws.dir, payload.assets || [], async (objectKey, fileName) => {
-          const r = await collabRequest(account, `/client-api/collab/teams/${encodeURIComponent(ws.teamId)}/files/presign-download`, {
-            method: "POST",
-            body: { objectKey, fileName },
-          });
-          if (!r.data?.downloadUrl) return "";
-          if (r.data.authHeader) {
-            return { url: r.data.downloadUrl, headers: { Authorization: r.data.authHeader } };
-          }
-          return r.data.downloadUrl;
-        });
+      if (includeFiles && payload.storageConfigured && (payload.assets || []).some((a) => a.kind === "file")) {
+        fileSync = await syncTeamBinaryFiles(ws.dir, payload.assets || [], makeFileDownloadResolver(account, ws.teamId));
       }
       ws.teamName = payload.teamName || ws.teamName;
       ws.syncedRevision = payload.revision || 1;
       ws.syncedAt = synced.syncedAt;
+      ws.pendingUpdate = null;
+      ws.dismissedRevision = 0;
+      clearPendingUpdateNotice(ws.dir);
       writeStateFile(stateFile, state);
+      const fileStatus = getLocalFileSyncStatus(ws.dir, payload.assets || []);
       return {
         data: {
           workspace: ws,
+          workspaces: state.workspaces,
           unchanged: false,
           revision: ws.syncedRevision,
           assetCount: synced.count,
           fileSync,
+          fileStatus,
         },
       };
     }
     ws.teamName = data.teamName || ws.teamName;
     ws.syncedAt = Date.now();
+    ws.pendingUpdate = null;
+    clearPendingUpdateNotice(ws.dir);
     writeStateFile(stateFile, state);
     return {
       data: {
         workspace: ws,
+        workspaces: state.workspaces,
         unchanged: true,
         revision: ws.syncedRevision,
+      },
+    };
+  }
+
+  async function checkTeamWorkspaceUpdate(account, state, stateFile, ws) {
+    if (!ws || ws.scope !== "team" || !ws.teamId || ws.archived) {
+      return { data: { hasUpdate: false, workspace: ws, workspaces: state.workspaces } };
+    }
+    if (ws.pinned) {
+      if (ws.pendingUpdate) {
+        ws.pendingUpdate = null;
+        writeStateFile(stateFile, state);
+      }
+      clearPendingUpdateNotice(ws.dir);
+      return { data: { hasUpdate: false, pinned: true, workspace: ws, workspaces: state.workspaces } };
+    }
+    const since = ws.syncedRevision || 0;
+    const res = await collabRequest(
+      account,
+      `/client-api/collab/teams/${encodeURIComponent(ws.teamId)}/sync?sinceRevision=${since}`
+    );
+    if (res.error) return res;
+    const data = res.data;
+    if (data.unchanged) {
+      if (ws.pendingUpdate) {
+        ws.pendingUpdate = null;
+        writeStateFile(stateFile, state);
+      }
+      clearPendingUpdateNotice(ws.dir);
+      return { data: { hasUpdate: false, unchanged: true, workspace: ws, workspaces: state.workspaces } };
+    }
+    const diff = computeTeamUpdateDiff(ws.dir, data.assets || [], data.revision || 1, data.teamName || ws.teamName);
+    ws.teamName = data.teamName || ws.teamName;
+    if (!diff.hasChanges) {
+      ws.syncedRevision = data.revision || ws.syncedRevision || 1;
+      ws.pendingUpdate = null;
+      clearPendingUpdateNotice(ws.dir);
+      writeStateFile(stateFile, state);
+      return { data: { hasUpdate: false, workspace: ws, workspaces: state.workspaces } };
+    }
+    if (ws.autoSyncText) {
+      // Auto-sync lightweight AI layer & file index only; never silently download large binary files
+      const synced = syncManagedAssets(ws.dir, data.assets || [], {
+        scope: "team",
+        workspaceName: ws.name,
+        teamId: ws.teamId,
+        teamName: ws.teamName,
+        school: data.school || "",
+        revision: data.revision || 1,
+      });
+      ws.syncedRevision = data.revision || 1;
+      ws.syncedAt = synced.syncedAt;
+      ws.pendingUpdate = null;
+      ws.dismissedRevision = 0;
+      clearPendingUpdateNotice(ws.dir);
+      writeStateFile(stateFile, state);
+      return {
+        data: {
+          hasUpdate: false,
+          autoSynced: true,
+          diff,
+          workspace: ws,
+          workspaces: state.workspaces,
+        },
+      };
+    }
+    if (ws.dismissedRevision && ws.dismissedRevision === (data.revision || 0)) {
+      ws.pendingUpdate = null;
+      clearPendingUpdateNotice(ws.dir);
+      writeStateFile(stateFile, state);
+      return { data: { hasUpdate: false, dismissed: true, workspace: ws, workspaces: state.workspaces } };
+    }
+    ws.pendingUpdate = diff;
+    writePendingUpdateNotice(ws.dir, diff);
+    writeStateFile(stateFile, state);
+    return {
+      data: {
+        hasUpdate: true,
+        pendingUpdate: diff,
+        workspace: ws,
+        workspaces: state.workspaces,
       },
     };
   }
@@ -207,7 +309,7 @@ function registerStudy({
   async function syncAllWorkspacesOfTeam(account, state, stateFile, teamId) {
     const targets = state.workspaces.filter((w) => w.scope === "team" && w.teamId === teamId && !w.pinned && !w.archived);
     for (const w of targets) {
-      await syncSingleTeamWorkspace(account, state, stateFile, w, true).catch(() => {});
+      await checkTeamWorkspaceUpdate(account, state, stateFile, w).catch(() => {});
     }
   }
 
@@ -319,14 +421,18 @@ function registerStudy({
         dir,
         teamId,
         teamName,
+        autoSyncText: false,
         syncedRevision: 0,
         syncedAt: 0,
+        pendingUpdate: null,
+        dismissedRevision: 0,
         createdAt: Date.now(),
       };
       state.workspaces.unshift(ws);
       state.activeWorkspaceId = ws.id;
       writeStateFile(stateFile, state);
-      const syncRes = await syncSingleTeamWorkspace(account, state, stateFile, ws, true);
+      // New workspace initializes AI capability layer + file index immediately (on-demand binary pull)
+      const syncRes = await syncSingleTeamWorkspace(account, state, stateFile, ws, { force: true, includeFiles: false });
       return {
         data: {
           workspace: ws,
@@ -350,13 +456,75 @@ function registerStudy({
     if (action === "syncTeamWorkspace") {
       const ws = state.workspaces.find((w) => w.id === payload.workspaceId);
       if (!ws) return { error: "工作区不存在" };
-      return await syncSingleTeamWorkspace(account, state, stateFile, ws, Boolean(payload.force));
+      return await syncSingleTeamWorkspace(account, state, stateFile, ws, {
+        force: Boolean(payload.force),
+        includeFiles: Boolean(payload.includeFiles),
+      });
+    }
+
+    if (action === "checkTeamUpdate") {
+      const ws = state.workspaces.find((w) => w.id === payload.workspaceId);
+      if (!ws) return { error: "工作区不存在" };
+      return await checkTeamWorkspaceUpdate(account, state, stateFile, ws);
+    }
+
+    if (action === "dismissTeamUpdate") {
+      const ws = state.workspaces.find((w) => w.id === payload.workspaceId);
+      if (!ws) return { error: "工作区不存在" };
+      ws.dismissedRevision = Number(payload.revision || ws.pendingUpdate?.revision || 0);
+      ws.pendingUpdate = null;
+      clearPendingUpdateNotice(ws.dir);
+      writeStateFile(stateFile, state);
+      return { data: { workspace: ws, workspaces: state.workspaces } };
+    }
+
+    if (action === "toggleWorkspaceAutoSync") {
+      const ws = state.workspaces.find((w) => w.id === payload.workspaceId);
+      if (!ws) return { error: "工作区不存在" };
+      ws.autoSyncText = payload.autoSyncText !== undefined ? Boolean(payload.autoSyncText) : !ws.autoSyncText;
+      writeStateFile(stateFile, state);
+      if (ws.autoSyncText && ws.pendingUpdate && !ws.pinned) {
+        return await syncSingleTeamWorkspace(account, state, stateFile, ws, { force: true, includeFiles: false });
+      }
+      return { data: { workspace: ws, workspaces: state.workspaces } };
+    }
+
+    if (action === "pullTeamFile") {
+      const ws = state.workspaces.find((w) => w.id === payload.workspaceId && w.scope === "team");
+      if (!ws) return { error: "请先选择一个团队工作区" };
+      const manifest = readWorkspaceManifest(ws.dir);
+      let asset = (manifest?.assets || []).find((a) => a.id === payload.assetId && a.kind === "file");
+      if (!asset && payload.asset && payload.asset.kind === "file") {
+        asset = payload.asset;
+      }
+      if (!asset) {
+        const full = await collabRequest(account, `/client-api/collab/teams/${encodeURIComponent(ws.teamId)}/sync?sinceRevision=0`);
+        if (full.error) return full;
+        asset = (full.data?.assets || []).find((a) => a.id === payload.assetId && a.kind === "file");
+      }
+      if (!asset) return { error: "未找到该专业文件资料" };
+      try {
+        const res = await syncSingleBinaryFile(ws.dir, asset, makeFileDownloadResolver(account, ws.teamId));
+        const latestManifest = readWorkspaceManifest(ws.dir);
+        return {
+          data: {
+            ...res,
+            fileStatus: getLocalFileSyncStatus(ws.dir, latestManifest?.assets || [asset]),
+          },
+        };
+      } catch (err) {
+        return { error: err.message || "拉取文件失败" };
+      }
     }
 
     if (action === "toggleWorkspacePin") {
       const ws = state.workspaces.find((w) => w.id === payload.workspaceId);
       if (!ws) return { error: "工作区不存在" };
       ws.pinned = payload.pinned !== undefined ? Boolean(payload.pinned) : !ws.pinned;
+      if (ws.pinned) {
+        ws.pendingUpdate = null;
+        clearPendingUpdateNotice(ws.dir);
+      }
       writeStateFile(stateFile, state);
       return { data: { workspace: ws, workspaces: state.workspaces } };
     }
@@ -408,10 +576,12 @@ function registerStudy({
         return { data: { workspace: ws, assets, backups: [] } };
       }
       const manifest = readWorkspaceManifest(ws.dir);
+      const assets = manifest?.assets || [];
       return {
         data: {
           workspace: ws,
-          assets: manifest?.assets || [],
+          assets,
+          fileStatus: getLocalFileSyncStatus(ws.dir, assets),
           revision: manifest?.revision || ws.syncedRevision || 0,
           syncedAt: manifest?.syncedAt || ws.syncedAt || 0,
           backups: listLocalBackups(ws.dir),
