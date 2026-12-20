@@ -1,8 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+import { defineTool } from "@deepseek-ai/dsh-tools";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
+const workspaceSync = require(path.resolve(__dirname, "../../electron/workspace-sync.cjs"));
 const iconPath = path.resolve(__dirname, "../../electron/icon.png");
 let ICON_DATA_URL = "";
 try {
@@ -470,6 +474,334 @@ export function apply(ctx) {
     scope.effect(() => disposeAgentEvt, "brand-cocollab-ui: cua agent model sync");
   });
 
+  ctx.inject(["tools"], (scope) => {
+    const resolveSessionWsDir = (exec) => {
+      try {
+        const wd = ctx.get("workingDirectory");
+        if (wd && exec?.agent?.session && typeof wd.get === "function") {
+          const dir = wd.get(exec.agent.session);
+          if (dir) return dir;
+        }
+      } catch {}
+      return process.env.COCOLLAB_WORKSPACE_DIR || process.cwd();
+    };
+
+    const callCollabApi = async (apiPath, { method = "GET", body } = {}, signal) => {
+      const origin = String(process.env.COCOLLAB_GATEWAY_ORIGIN || "").replace(/\/+$/, "");
+      const token = String(process.env.COCOLLAB_COLLAB_TOKEN || "").trim();
+      const uname = String(process.env.COCOLLAB_USER_NAME || "").trim();
+      if (!origin || !token) {
+        throw new Error("当前未同步团队协作登录令牌，请先在 Cocollab 客户端使用账号密码登录。");
+      }
+      const headers = { Authorization: "Bearer " + token };
+      if (uname && uname !== "API 用户") headers["X-Cocollab-User"] = encodeURIComponent(uname);
+      if (body !== undefined) headers["Content-Type"] = "application/json";
+      const resp = await fetch(origin + apiPath, {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: signal || AbortSignal.timeout(15000),
+      });
+      const json = await resp.json().catch(() => null);
+      if (!resp.ok || !json?.ok) {
+        throw new Error(json?.error?.message || `请求团队服务失败（HTTP ${resp.status}）`);
+      }
+      return json.data;
+    };
+
+    const KIND_CAT_ZH = { rule: "规范与要求", skill: "方法与流程", workflow: "方法与流程", doc: "资料与模板", link: "资料与模板（外链）" };
+    const SRC_ZH = { ai_disk: "本地/AI新建", agents_custom: "AGENTS.md自定义", personal: "个人工作区", team_synced: "团队已同步" };
+
+    // 1. List existing local rules, methods/workflows, docs & joined teams
+    scope.tools.register(
+      defineTool({
+        name: "collab_list_assets",
+        description:
+          "列出当前工作区中所有现有的「规范与要求」「方法与流程」「资料与模板」（包括本地 .agents/skills、.cocollab/rules 和 AGENTS.md 自定义规范），以及用户当前已加入的团队列表。",
+        parameters: {
+          type: "object",
+          properties: {
+            category: {
+              type: "string",
+              description: "可选筛选：all（全部）、rule（规范与要求）、method（方法与流程）、material（资料与模板）",
+            },
+            includeTeams: {
+              type: "boolean",
+              description: "是否同时返回用户已加入的团队列表（默认 true）",
+            },
+          },
+        },
+        result: {
+          schema: { type: "object", properties: { summary: { type: "string", required: true } } },
+          render: (_args, value) => [{ type: "text", text: value.summary }],
+        },
+        async execute(args, exec) {
+          const wsDir = resolveSessionWsDir(exec);
+          const cat = String(args?.category || "all").toLowerCase();
+          const all = workspaceSync.scanLocalWorkspaceAssets(wsDir);
+          const filtered = all.filter((x) => cat === "all" || !cat || x.group === cat || x.kind === cat);
+          const manifest = workspaceSync.readWorkspaceManifest(wsDir);
+
+          const lines = [`当前工作区目录：${wsDir.replace(/\\/g, "/")}`];
+          if (manifest?.scope === "team") {
+            lines.push(`所属团队：${manifest.teamName}（teamId: ${manifest.teamId}，本地同步至第 ${manifest.revision || 0} 次变更）`);
+          }
+          lines.push(`\n本机已有内容（共 ${filtered.length} 项）：`);
+          if (filtered.length === 0) {
+            lines.push("- （暂无；可使用 collab_save_local_asset 创建新的规范或方法与流程）");
+          } else {
+            for (const item of filtered) {
+              lines.push(
+                `- [${KIND_CAT_ZH[item.kind] || item.kind} | ${SRC_ZH[item.source] || item.source}] ${item.title}（标识: ${item.slug}，路径: ${item.relPath}）${item.description ? ` — ${item.description}` : ""}`
+              );
+            }
+          }
+
+          if (args?.includeTeams !== false) {
+            try {
+              const me = await callCollabApi("/client-api/collab/me", {}, exec.signal);
+              const teams = (me?.teams || []).filter((t) => !t.archived);
+              lines.push(`\n已加入的活跃团队（${teams.length} 个）：`);
+              for (const t of teams) {
+                lines.push(`- ${t.name}（teamId: ${t.id}，角色: ${t.isAdmin ? "管理员·可直接发布" : "成员·投稿需审核"}，当前第 ${t.revision || 1} 次变更）`);
+              }
+            } catch (err) {
+              lines.push(`\n团队列表暂不可用：${err.message}`);
+            }
+          }
+          return { summary: lines.join("\n") };
+        },
+      })
+    );
+
+    // 2. Create or update a local rule, method/workflow, or doc in current workspace
+    scope.tools.register(
+      defineTool({
+        name: "collab_save_local_asset",
+        description:
+          "在当前工作区中创建或更新一条「规范与要求」(rule)、「方法与流程」(method) 或「资料与模板」(material)，自动按 Cocollab 标准格式写入工作区目录，立即在工作区列表与上传选择器中可见。",
+        parameters: {
+          type: "object",
+          properties: {
+            category: {
+              type: "string",
+              description: "分类：rule（规范与要求，每次对话遵守）、method（方法与流程，写入 .agents/skills/ 按需调用）、material（资料与模板，写入 .cocollab/docs/）",
+              required: true,
+            },
+            title: { type: "string", description: "简明清晰的中文标题（如：课题组论文格式规范、实验误差分析三步法）", required: true },
+            description: { type: "string", description: "一句话说明适用场景与作用" },
+            content: { type: "string", description: "完整 Markdown 正文内容", required: true },
+            tags: { type: "string", description: "可选标签，空格分隔" },
+            slug: { type: "string", description: "可选英文或中文短标识（更新已有条目时保持同 slug）" },
+          },
+        },
+        result: {
+          schema: { type: "object", properties: { summary: { type: "string", required: true } } },
+          render: (_args, value) => [{ type: "text", text: value.summary }],
+        },
+        async execute(args, exec) {
+          const wsDir = resolveSessionWsDir(exec);
+          const saved = workspaceSync.saveLocalAiAsset(wsDir, args || {});
+          return {
+            summary: `已保存「${saved.asset.title}」（标识: ${saved.asset.slug}，路径: ${saved.relPath}）。现在你可以在工作区资料中查看，或让我/点击界面将其上传到团队。`,
+          };
+        },
+      })
+    );
+
+    // 3. Delete a local (non-team-synced) rule, method, or doc
+    scope.tools.register(
+      defineTool({
+        name: "collab_delete_local_asset",
+        description: "从当前工作区删除一条由本地或 AI 创建的规范、方法与流程或资料（不会删除团队同步内容或用户的个人论文/业务文件）。",
+        parameters: {
+          type: "object",
+          properties: {
+            slugOrTitle: { type: "string", description: "要删除的条目标识（slug）或完整标题", required: true },
+          },
+        },
+        result: {
+          schema: { type: "object", properties: { summary: { type: "string", required: true } } },
+          render: (_args, value) => [{ type: "text", text: value.summary }],
+        },
+        async execute(args, exec) {
+          const wsDir = resolveSessionWsDir(exec);
+          const res = workspaceSync.deleteLocalAiAsset(wsDir, args?.slugOrTitle);
+          return { summary: `已从当前工作区移除本地条目「${res.deleted.title}」（${res.deleted.relPath}）。` };
+        },
+      })
+    );
+
+    // 4. Upload selected existing local assets to a team (admin direct publish / member submission)
+    scope.tools.register(
+      defineTool({
+        name: "collab_upload_to_team",
+        description:
+          "将当前工作区中已有的指定规范、方法与流程或资料批量上传到指定团队（管理员直接发布并同步全组；普通成员自动提交投稿给管理员审阅）。调用前请确保已得到用户明确指令或确认，且内容不含隐私或密钥。",
+        parameters: {
+          type: "object",
+          properties: {
+            team: { type: "string", description: "目标团队的 teamId 或团队名称（留空则自动使用当前团队工作区所属团队）" },
+            items: {
+              type: "array",
+              description: "要上传的本地条目标识（slug）或标题列表（可通过 collab_list_assets 获取）",
+              items: { type: "string" },
+              required: true,
+            },
+            note: { type: "string", description: "本次变更说明或给管理员的投稿说明（选填）" },
+          },
+        },
+        result: {
+          schema: { type: "object", properties: { summary: { type: "string", required: true } } },
+          render: (_args, value) => [{ type: "text", text: value.summary }],
+        },
+        async execute(args, exec) {
+          const wsDir = resolveSessionWsDir(exec);
+          const wanted = Array.isArray(args?.items) ? args.items.map((x) => String(x || "").trim()).filter(Boolean) : [];
+          if (!wanted.length) throw new Error("请指定至少一项要上传的本地规范、方法或资料");
+
+          const me = await callCollabApi("/client-api/collab/me", {}, exec.signal);
+          const activeTeams = (me?.teams || []).filter((t) => !t.archived);
+          if (!activeTeams.length) throw new Error("你当前尚未加入任何活跃团队，请先在左侧「团队」中创建或加入团队。");
+
+          const manifest = workspaceSync.readWorkspaceManifest(wsDir);
+          const teamQuery = String(args?.team || manifest?.teamId || "").trim().toLowerCase();
+          let targetTeam = activeTeams.find((t) => t.id.toLowerCase() === teamQuery || t.name.toLowerCase() === teamQuery);
+          if (!targetTeam && teamQuery) {
+            targetTeam = activeTeams.find((t) => t.name.toLowerCase().includes(teamQuery));
+          }
+          if (!targetTeam && activeTeams.length === 1) {
+            targetTeam = activeTeams[0];
+          }
+          if (!targetTeam) {
+            throw new Error(`未匹配到目标团队「${args?.team || ""}」，可选团队：${activeTeams.map((t) => t.name).join("、")}`);
+          }
+
+          const local = workspaceSync.scanLocalWorkspaceAssets(wsDir);
+          const okNames = [];
+          const failMsgs = [];
+          const note = String(args?.note || "").trim().slice(0, 240);
+
+          for (const q of wanted) {
+            const ql = q.toLowerCase();
+            const found =
+              local.find((x) => x.slug.toLowerCase() === ql || x.key.toLowerCase() === ql || x.title.toLowerCase() === ql) ||
+              local.find((x) => x.title.toLowerCase().includes(ql));
+            if (!found) {
+              failMsgs.push(`${q}（本工作区未找到该条目）`);
+              continue;
+            }
+            try {
+              if (targetTeam.isAdmin) {
+                await callCollabApi(
+                  `/client-api/collab/teams/${encodeURIComponent(targetTeam.id)}/assets`,
+                  {
+                    method: "POST",
+                    body: {
+                      kind: found.kind,
+                      slug: found.slug,
+                      title: found.title,
+                      description: found.description,
+                      tags: found.tags,
+                      content: found.content,
+                      linkMeta: found.linkMeta || undefined,
+                      changeNote: note || "由工作区 AI 助手协助上传",
+                    },
+                  },
+                  exec.signal
+                );
+              } else {
+                await callCollabApi(
+                  `/client-api/collab/teams/${encodeURIComponent(targetTeam.id)}/submissions`,
+                  {
+                    method: "POST",
+                    body: {
+                      action: "create",
+                      kind: found.kind,
+                      slug: found.slug,
+                      title: found.title,
+                      description: found.description,
+                      tags: found.tags,
+                      content: found.content,
+                      linkMeta: found.linkMeta || undefined,
+                      note: note || "由工作区 AI 助手协助投稿",
+                    },
+                  },
+                  exec.signal
+                );
+              }
+              okNames.push(found.title);
+            } catch (err) {
+              failMsgs.push(`${found.title}（${err.message}）`);
+            }
+          }
+
+          const verb = targetTeam.isAdmin ? "已发布到团队" : "已提交投稿给团队管理员审阅";
+          const parts = [];
+          if (okNames.length) parts.push(`${verb}「${targetTeam.name}」（${okNames.length} 项）：${okNames.join("、")}`);
+          if (failMsgs.length) parts.push(`未成功（${failMsgs.length} 项）：${failMsgs.join("；")}`);
+          return { summary: parts.join("\n") };
+        },
+      })
+    );
+
+    // 5. Check or sync current team workspace rules/methods/index deterministically
+    scope.tools.register(
+      defineTool({
+        name: "collab_sync_team_workspace",
+        description:
+          "检查当前团队工作区是否有新的团队更新，或在用户要求同步时，将团队最新的规范、方法与流程及文件目录索引同步到当前工作区（专业大文件仍保持按需拉取，不暴露任何存储密钥）。",
+        parameters: {
+          type: "object",
+          properties: {
+            action: {
+              type: "string",
+              description: "check（仅检查差异摘要，不覆盖本地）或 sync（执行同步规范、方法与索引，并清除更新提醒）",
+            },
+          },
+        },
+        result: {
+          schema: { type: "object", properties: { summary: { type: "string", required: true } } },
+          render: (_args, value) => [{ type: "text", text: value.summary }],
+        },
+        async execute(args, exec) {
+          const wsDir = resolveSessionWsDir(exec);
+          const manifest = workspaceSync.readWorkspaceManifest(wsDir);
+          if (!manifest || manifest.scope !== "team" || !manifest.teamId) {
+            return { summary: "当前工作区不是团队工作区，无需执行团队同步。" };
+          }
+          const act = String(args?.action || "check").toLowerCase();
+          const data = await callCollabApi(
+            `/client-api/collab/teams/${encodeURIComponent(manifest.teamId)}/sync?sinceRevision=0`,
+            {},
+            exec.signal
+          );
+          const diff = workspaceSync.computeTeamUpdateDiff(wsDir, data.assets || [], data.revision || 1, data.teamName || manifest.teamName);
+          if (act === "sync") {
+            const synced = workspaceSync.syncManagedAssets(wsDir, data.assets || [], {
+              scope: "team",
+              workspaceName: manifest.workspaceName || path.basename(wsDir),
+              teamId: manifest.teamId,
+              teamName: data.teamName || manifest.teamName,
+              school: data.school || "",
+              revision: data.revision || 1,
+            });
+            return {
+              summary: `已将团队「${data.teamName || manifest.teamName}」最新规范、方法与索引同步到当前工作区（第 ${data.revision || 1} 次变更，共 ${synced.count} 份资料；专业大文件可在工作区资料中按需拉取）。`,
+            };
+          }
+          if (!diff.hasChanges) {
+            workspaceSync.clearPendingUpdateNotice(wsDir);
+            return { summary: `当前团队工作区已是最新（第 ${data.revision || 1} 次变更），暂无待同步更新。` };
+          }
+          return {
+            summary: `团队「${data.teamName || manifest.teamName}」有 ${diff.totalCount} 项待同步更新（第 ${data.revision || 1} 次变更）：${diff.summaryText}。如用户同意同步，可再次调用 collab_sync_team_workspace(action="sync")。`,
+          };
+        },
+      })
+    );
+  });
+
   ctx.inject(["systemPrompt"], (scope) => {
     const disposePrompt = scope.systemPrompt.section({
       name: "cocollab-output-efficiency",
@@ -478,6 +810,11 @@ export function apply(ctx) {
         "Output & Reasoning Efficiency:",
         "- When creating files, HTML, SVG, or long code, keep thinking brief and focused on high-level structure. Never draft or rehearse full code/markup inside your thinking chain; write it directly via tool calls.",
         "- When the user explicitly asks to skip testing or verification, do not run exploratory environment or test commands; create the requested deliverable directly.",
+        "",
+        "Cocollab Workspace & Team Collaboration Tools:",
+        "- You can use `collab_list_assets`, `collab_save_local_asset`, `collab_delete_local_asset`, `collab_upload_to_team`, and `collab_sync_team_workspace` to help the user manage rules (规范与要求), methods/workflows (方法与流程), and reference materials (资料与模板).",
+        "- Whenever the user asks to save a reusable method/workflow or rule, prefer `collab_save_local_asset` so it follows Cocollab's standard layout and immediately appears in the workspace & team upload picker.",
+        "- Before calling `collab_upload_to_team`, always confirm the target team and items with the user unless they explicitly named them in their instruction; never upload secrets or personal privacy data.",
       ].join("\n"),
     });
     scope.effect(() => disposePrompt, "brand-cocollab-ui: output efficiency prompt");

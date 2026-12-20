@@ -708,6 +708,328 @@ function deletePersonalAsset(workspaceDir, assetId, meta = {}) {
   return { assets: list };
 }
 
+function parseMarkdownFile(raw) {
+  const text = String(raw || "").replace(/\r\n/g, "\n").trim();
+  let name = "";
+  let description = "";
+  let body = text;
+  const fm = text.match(/^---\n([\s\S]*?)\n---\n*([\s\S]*)$/);
+  if (fm) {
+    const header = fm[1];
+    body = fm[2].trim();
+    const nm = header.match(/^name:\s*(.+)$/m);
+    const dm = header.match(/^description:\s*(.+)$/m);
+    const unquote = (s) => {
+      const t = String(s || "").trim();
+      if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
+        try { return JSON.parse(t); } catch { return t.slice(1, -1); }
+      }
+      return t;
+    };
+    if (nm) name = unquote(nm[1]);
+    if (dm) description = unquote(dm[1]);
+    const h1InBody = body.match(/^#\s+(.+?)(?:\n|$)/);
+    if (h1InBody && h1InBody[1].trim()) name = h1InBody[1].trim();
+  } else {
+    const h1 = text.match(/^#\s+(.+?)\n+([\s\S]*)$/);
+    if (h1) {
+      name = h1[1].trim();
+      body = h1[2].trim();
+      const qm = body.match(/^>\s+(.+?)\n+([\s\S]*)$/);
+      if (qm) {
+        description = qm[1].trim();
+        body = qm[2].trim();
+      }
+    }
+  }
+  return { name, description, body: body || text };
+}
+
+function extractCustomAgentsMd(workspaceDir) {
+  const agentsPath = path.join(workspaceDir, "AGENTS.md");
+  try {
+    if (!fs.existsSync(agentsPath)) return "";
+    let text = fs.readFileSync(agentsPath, "utf8");
+    const s = text.indexOf(MANAGED_START);
+    const e = text.indexOf(MANAGED_END);
+    if (s >= 0 && e > s) {
+      text = text.slice(0, s) + "\n" + text.slice(e + MANAGED_END.length);
+    }
+    text = stripNoticeBlock(text).trim();
+    return text.length >= 10 ? text : "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Scans a local workspace directory for all uploadable rules, methods/workflows, docs & links,
+ * combining Cocollab records with real disk files (including skills/rules newly created by AI).
+ */
+function scanLocalWorkspaceAssets(workspaceDir) {
+  if (!workspaceDir || !fs.existsSync(workspaceDir)) return [];
+  const manifest = readWorkspaceManifest(workspaceDir);
+  const personal = readPersonalAssets(workspaceDir);
+  const isTeamWs = manifest?.scope === "team";
+
+  const byKey = new Map();
+  const groupOf = (k) => (k === "rule" ? "rule" : k === "skill" || k === "workflow" ? "method" : "material");
+
+  const put = (item) => {
+    const k = `${item.kind}:${item.slug}`;
+    const prev = byKey.get(k);
+    if (!prev) {
+      byKey.set(k, item);
+      return;
+    }
+    // Prefer richer metadata while preserving disk content if newer
+    byKey.set(k, {
+      ...prev,
+      ...item,
+      id: prev.id || item.id,
+      tags: item.tags?.length ? item.tags : prev.tags || [],
+      description: item.description || prev.description || "",
+      linkMeta: item.linkMeta || prev.linkMeta || null,
+      source: prev.source === "team_synced" ? "team_synced" : prev.source === "personal" ? "personal" : item.source,
+    });
+  };
+
+  // 1. Seed from manifest & personal-assets.json
+  for (const a of manifest?.assets || []) {
+    if (!a || !VALID_KINDS.has(a.kind) || a.kind === "file") continue;
+    const slug = sanitizeSlug(a.slug || a.title, a.kind);
+    put({
+      key: `${a.kind}:${slug}`,
+      id: a.id || `${a.kind}:${slug}`,
+      kind: a.kind,
+      group: groupOf(a.kind),
+      slug,
+      title: a.title,
+      description: a.description || "",
+      content: a.content || "",
+      tags: Array.isArray(a.tags) ? a.tags : [],
+      linkMeta: a.linkMeta || null,
+      source: isTeamWs ? "team_synced" : "personal",
+      relPath:
+        a.kind === "skill"
+          ? `.agents/skills/${slug}/SKILL.md`
+          : a.kind === "workflow"
+            ? `.cocollab/workflows/${slug}.md`
+            : a.kind === "rule"
+              ? `.cocollab/rules/${slug}.md`
+              : a.kind === "link"
+                ? `.cocollab/links/${slug}.md`
+                : `.cocollab/docs/${slug}.md`,
+      updatedAt: a.updatedAt || 0,
+    });
+  }
+  for (const a of personal) {
+    if (!a || !VALID_KINDS.has(a.kind) || a.kind === "file") continue;
+    const slug = sanitizeSlug(a.slug || a.title, a.kind);
+    put({
+      key: `${a.kind}:${slug}`,
+      id: a.id || `${a.kind}:${slug}`,
+      kind: a.kind,
+      group: groupOf(a.kind),
+      slug,
+      title: a.title,
+      description: a.description || "",
+      content: a.content || "",
+      tags: Array.isArray(a.tags) ? a.tags : [],
+      linkMeta: a.linkMeta || null,
+      source: "personal",
+      relPath:
+        a.kind === "skill"
+          ? `.agents/skills/${slug}/SKILL.md`
+          : a.kind === "workflow"
+            ? `.cocollab/workflows/${slug}.md`
+            : a.kind === "rule"
+              ? `.cocollab/rules/${slug}.md`
+              : `.cocollab/docs/${slug}.md`,
+      updatedAt: a.updatedAt || 0,
+    });
+  }
+
+  // 2. Scan real disk directories (discovers AI-created skills, rules, workflows & docs!)
+  const workflowSlugs = new Set();
+  const scanMdDir = (subDir, kind) => {
+    const dir = path.join(workspaceDir, ...subDir);
+    if (!fs.existsSync(dir)) return;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
+      const full = path.join(dir, entry.name);
+      try {
+        const raw = fs.readFileSync(full, "utf8");
+        const st = fs.statSync(full);
+        const parsed = parseMarkdownFile(raw);
+        const slug = sanitizeSlug(entry.name.replace(/\.md$/i, ""), kind);
+        if (kind === "workflow") workflowSlugs.add(slug);
+        if (!parsed.body) continue;
+        put({
+          key: `${kind}:${slug}`,
+          id: `${kind}:${slug}`,
+          kind,
+          group: groupOf(kind),
+          slug,
+          title: parsed.name || slug,
+          description: parsed.description || "",
+          content: parsed.body,
+          tags: [],
+          linkMeta: null,
+          source: "ai_disk",
+          relPath: [...subDir, entry.name].join("/"),
+          updatedAt: st.mtimeMs || Date.now(),
+        });
+      } catch {}
+    }
+  };
+  scanMdDir([".cocollab", "workflows"], "workflow");
+  scanMdDir([".cocollab", "rules"], "rule");
+  scanMdDir([".cocollab", "docs"], "doc");
+
+  const skillsDir = path.join(workspaceDir, ".agents", "skills");
+  if (fs.existsSync(skillsDir)) {
+    for (const entry of fs.readdirSync(skillsDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      if (entry.name.startsWith("workflow-") && workflowSlugs.has(entry.name.slice("workflow-".length))) {
+        continue; // avoid duplicate entry for workflow companion skill
+      }
+      const skillFile = path.join(skillsDir, entry.name, "SKILL.md");
+      if (!fs.existsSync(skillFile)) continue;
+      try {
+        const raw = fs.readFileSync(skillFile, "utf8");
+        const st = fs.statSync(skillFile);
+        const parsed = parseMarkdownFile(raw);
+        const slug = sanitizeSlug(entry.name, "skill");
+        if (!parsed.body) continue;
+        put({
+          key: `skill:${slug}`,
+          id: `skill:${slug}`,
+          kind: "skill",
+          group: "method",
+          slug,
+          title: parsed.name || slug,
+          description: parsed.description || "",
+          content: parsed.body,
+          tags: [],
+          linkMeta: null,
+          source: "ai_disk",
+          relPath: `.agents/skills/${entry.name}/SKILL.md`,
+          updatedAt: st.mtimeMs || Date.now(),
+        });
+      } catch {}
+    }
+  }
+
+  // 3. Custom rules written outside managed block in AGENTS.md
+  const customAgents = extractCustomAgentsMd(workspaceDir);
+  if (customAgents) {
+    put({
+      key: "rule:workspace-agents-custom",
+      id: "rule:workspace-agents-custom",
+      kind: "rule",
+      group: "rule",
+      slug: "workspace-agents-custom",
+      title: "本工作区 AGENTS.md 自定义规范",
+      description: "你在本工作区 AGENTS.md 受管区块外编写的自定义指令",
+      content: customAgents,
+      tags: ["AGENTS.md"],
+      linkMeta: null,
+      source: "agents_custom",
+      relPath: "AGENTS.md",
+      updatedAt: fs.statSync(path.join(workspaceDir, "AGENTS.md")).mtimeMs || Date.now(),
+    });
+  }
+
+  const order = { ai_disk: 0, agents_custom: 1, personal: 2, team_synced: 3 };
+  return [...byKey.values()].sort(
+    (a, b) => (order[a.source] ?? 9) - (order[b.source] ?? 9) || (b.updatedAt || 0) - (a.updatedAt || 0)
+  );
+}
+
+/**
+ * AI-friendly helper to create or update a local rule, method/skill, or doc inside any workspace
+ * (works cleanly in both Personal and Team workspaces without interfering with synced team manifests).
+ */
+function saveLocalAiAsset(workspaceDir, input = {}) {
+  const manifest = readWorkspaceManifest(workspaceDir);
+  const rawCat = String(input.category || input.kind || "skill").trim().toLowerCase();
+  const kind =
+    rawCat === "rule"
+      ? "rule"
+      : rawCat === "method" || rawCat === "skill" || rawCat === "workflow"
+        ? "skill"
+        : "doc";
+  const title = String(input.title || "").trim().slice(0, 80);
+  const content = String(input.content || "").trim();
+  const description = String(input.description || "").trim().slice(0, 240);
+  const tags = Array.isArray(input.tags)
+    ? input.tags
+    : String(input.tags || "").split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean).slice(0, 5);
+  if (!title || !content) throw new Error("请提供标题和正文内容");
+  const slug = sanitizeSlug(input.slug || title, kind);
+
+  if (!manifest || manifest.scope !== "team") {
+    const res = upsertPersonalAsset(
+      workspaceDir,
+      { kind, slug, title, description, content, tags },
+      { workspaceName: manifest?.workspaceName || path.basename(workspaceDir) }
+    );
+    const relPath =
+      kind === "skill"
+        ? `.agents/skills/${res.asset.slug}/SKILL.md`
+        : kind === "rule"
+          ? `.cocollab/rules/${res.asset.slug}.md`
+          : `.cocollab/docs/${res.asset.slug}.md`;
+    return { asset: res.asset, relPath, scope: "personal" };
+  }
+
+  // Inside a team workspace: write directly to standard disk path (not in team manifest.files so sync won't erase it!)
+  let relPath;
+  if (kind === "skill") {
+    relPath = path.join(".agents", "skills", slug, "SKILL.md");
+    const bodyWithHeading = /^#|---/.test(content) ? content : `# ${title}\n\n${content}`;
+    writeAtomic(path.join(workspaceDir, relPath), ensureFrontmatter(slug, description || title, bodyWithHeading));
+  } else if (kind === "rule") {
+    relPath = path.join(".cocollab", "rules", `${slug}.md`);
+    writeAtomic(path.join(workspaceDir, relPath), `# ${title}\n\n${description ? `> ${description}\n\n` : ""}${content}\n`);
+  } else {
+    relPath = path.join(".cocollab", "docs", `${slug}.md`);
+    writeAtomic(path.join(workspaceDir, relPath), `# ${title}\n\n${description ? `> ${description}\n\n` : ""}${content}\n`);
+  }
+  return {
+    asset: { id: `${kind}:${slug}`, kind, slug, title, description, content, tags },
+    relPath: relPath.replace(/\\/g, "/"),
+    scope: "team_local",
+  };
+}
+
+function deleteLocalAiAsset(workspaceDir, slugOrKey) {
+  const manifest = readWorkspaceManifest(workspaceDir);
+  const scanned = scanLocalWorkspaceAssets(workspaceDir);
+  const q = String(slugOrKey || "").trim().toLowerCase();
+  const target = scanned.find(
+    (x) => x.key.toLowerCase() === q || x.slug.toLowerCase() === q || x.title.toLowerCase() === q
+  );
+  if (!target) throw new Error("未找到对应的本地规范、方法或资料");
+  if (target.source === "team_synced") {
+    throw new Error("该资料属于团队同步内容，不能直接从本地删除（如需调整请在团队中修改或归档）");
+  }
+  if (target.source === "agents_custom") {
+    throw new Error("AGENTS.md 中的个人手写区块请直接编辑 AGENTS.md，不支持整块删除");
+  }
+  if (!manifest || manifest.scope !== "team") {
+    const personal = readPersonalAssets(workspaceDir);
+    const match = personal.find((a) => a.id === target.id || (a.kind === target.kind && a.slug === target.slug));
+    if (match) {
+      deletePersonalAsset(workspaceDir, match.id, { workspaceName: manifest?.workspaceName || path.basename(workspaceDir) });
+      return { deleted: target };
+    }
+  }
+  safeUnlinkWithin(workspaceDir, target.relPath);
+  return { deleted: target };
+}
+
 module.exports = {
   sanitizeSlug,
   syncManagedAssets,
@@ -724,6 +1046,9 @@ module.exports = {
   savePersonalAssets,
   upsertPersonalAsset,
   deletePersonalAsset,
+  scanLocalWorkspaceAssets,
+  saveLocalAiAsset,
+  deleteLocalAiAsset,
   MANAGED_START,
   MANAGED_END,
   NOTICE_START,

@@ -209,6 +209,7 @@
     createWsTeamName: "",
     createWsCustomDir: "",
     editor: null,
+    uploadPicker: null,
   };
 
   const call = (action, args) => ipcRenderer.invoke("study", action, { id, ...args });
@@ -475,6 +476,26 @@
     if (state.page === "teamDetail") renderPage();
   }
 
+  async function loadUploadPicker(sourceWsId) {
+    if (!state.uploadPicker) return;
+    state.uploadPicker.loading = true;
+    if (sourceWsId) state.uploadPicker.sourceWsId = sourceWsId;
+    if (state.page === "localUploadPicker") renderPage();
+    const res = await call("scanWorkspaceLocalAssets", { workspaceId: state.uploadPicker.sourceWsId });
+    state.uploadPicker.loading = false;
+    if (res?.error) {
+      notice(res.error);
+      state.uploadPicker.items = [];
+    } else {
+      state.uploadPicker.sourceWsId = res.data.workspace?.id || state.uploadPicker.sourceWsId;
+      state.uploadPicker.items = res.data.items || [];
+      // Keep only still-existing keys selected
+      const valid = new Set(state.uploadPicker.items.map((x) => x.key));
+      state.uploadPicker.selectedKeys = (state.uploadPicker.selectedKeys || []).filter((k) => valid.has(k));
+    }
+    if (state.page === "localUploadPicker") renderPage();
+  }
+
   async function loadHub() {
     state.hubLoading = true;
     state.hubError = "";
@@ -695,6 +716,7 @@
           <div class="row wrap">
             <span class="${KIND_BADGE[a.kind] || "badge"}">${KIND_LABELS[a.kind] || a.kind}</span>
             ${isFile ? '<span class="badge muted">附件</span>' : isLink ? `<span class="badge muted">${esc(lm.provider || "外链")}</span>` : a.kind === "doc" ? '<span class="badge muted">文本</span>' : ""}
+            ${a.source === "ai_disk" ? '<span class="badge ok">本地 / AI 新建</span>' : a.source === "agents_custom" ? '<span class="badge">AGENTS.md 自定义</span>' : ""}
             ${
               isFile && fst
                 ? fst.downloaded
@@ -815,6 +837,7 @@
                 : `<button class="primary" data-do="openNewPersonalAsset" data-wid="${esc(ws.id)}">＋ 新建规范 / 方法 / 资料</button>
                    <button data-do="openHub">从学校公共区下载</button>`
             }
+            ${teams.length ? `<button data-do="openLocalPickerFromWs" data-wid="${esc(ws.id)}">选择上传到团队</button>` : ""}
             <button class="plain" data-do="archiveWs" data-wid="${esc(ws.id)}" data-arch="${ws.archived ? "0" : "1"}">${ws.archived ? "恢复此工作区" : "归档工作区（保留本地文件）"}</button>
           </div>
           ${
@@ -927,8 +950,10 @@
                 !t.archived
                   ? t.isAdmin
                     ? `<button class="primary" data-do="openNewTeamAsset" data-tid="${esc(t.id)}">＋ 发布规范 / 方法 / 资料</button>
+                       <button data-do="openLocalPickerFromTeam" data-tid="${esc(t.id)}">从本机选择上传</button>
                        <button data-do="uploadTeamFile" data-tid="${esc(t.id)}" data-sub="0">＋ 上传附件文件</button>`
                     : `<button class="primary" data-do="openSubmitTeamAsset" data-tid="${esc(t.id)}">＋ 投稿规范 / 方法 / 资料</button>
+                       <button data-do="openLocalPickerFromTeam" data-tid="${esc(t.id)}">从本机选择投稿</button>
                        <button data-do="uploadTeamFile" data-tid="${esc(t.id)}" data-sub="1">＋ 投稿附件文件</button>`
                   : ""
               }
@@ -1494,6 +1519,100 @@
       };
       if (catSel) catSel.onchange = syncEditorFields;
       if (carSel) carSel.onchange = syncEditorFields;
+    } else if (state.page === "localUploadPicker" && state.uploadPicker) {
+      const pk = state.uploadPicker;
+      const activeWsList = state.workspaces.filter((w) => !w.archived);
+      const activeTeams = (state.me?.teams || []).filter((t) => !t.archived);
+      const targetTeam = activeTeams.find((t) => t.id === pk.teamId) || activeTeams[0] || null;
+      if (targetTeam && pk.teamId !== targetTeam.id) {
+        pk.teamId = targetTeam.id;
+        pk.teamName = targetTeam.name;
+        pk.isAdmin = Boolean(targetTeam.isAdmin);
+      }
+      const SRC_LABELS = { ai_disk: "本地 / AI 新建", agents_custom: "AGENTS.md 自定义", personal: "个人工作区", team_synced: "团队已同步" };
+      const filtered = (pk.items || []).filter((x) => matchesGroup(x.kind, pk.filterGroup));
+      const selectedSet = new Set(pk.selectedKeys || []);
+      area.innerHTML = `
+        ${topBar}
+        <div class="row wrap" style="margin-top:6px">
+          <button class="plain" data-do="closePicker">${pk.backPage === "wsAssets" ? "← 返回工作区资料" : "← 返回团队资料库"}</button>
+        </div>
+        <h1>从本机工作区选择上传</h1>
+        <small>自动扫描工作区里现有的「规范与要求」「方法与流程」「资料与模板」（包括 AI 刚帮你在本地写好的 Skill 文件），勾选即可一键批量上传；你也可以直接让对话里的 AI 帮你整理和上传。</small>
+        <div class="card">
+          <div class="grid2">
+            <label class="field" style="margin:0">来源工作区（扫描本机已有内容）
+              <select id="pkSourceWs">
+                ${activeWsList
+                  .map((w) => `<option value="${esc(w.id)}" ${w.id === pk.sourceWsId ? "selected" : ""}>${w.scope === "team" ? `[团队] ${esc(w.teamName)} · ` : "[个人] "}${esc(w.name)}</option>`)
+                  .join("")}
+              </select>
+            </label>
+            <label class="field" style="margin:0">上传目标团队
+              <select id="pkTargetTeam">
+                ${activeTeams
+                  .map((t) => `<option value="${esc(t.id)}" ${t.id === pk.teamId ? "selected" : ""}>${esc(t.name)}（${t.isAdmin ? "管理·直接发布" : "成员·投稿审阅"}）</option>`)
+                  .join("")}
+              </select>
+            </label>
+          </div>
+          <div class="row wrap" style="margin-top:10px">
+            <div class="chip-bar grow" style="margin:0">
+              ${["", "rule", "method", "material"]
+                .map((g) => `<button class="chip ${pk.filterGroup === g ? "active" : ""}" data-do="pickerFilter" data-group="${g}">${g ? GROUP_LABELS[g] : "全部"} (${g ? (pk.items || []).filter((x) => matchesGroup(x.kind, g)).length : (pk.items || []).length})</button>`)
+                .join("")}
+            </div>
+            <button class="sm" data-do="pickerRefresh">重新扫描</button>
+            <button class="sm" data-do="pickerSelectAll">全选当前</button>
+            <button class="sm plain" data-do="pickerClearAll">清空勾选</button>
+          </div>
+        </div>
+        ${
+          pk.loading
+            ? '<div class="note">正在扫描本机工作区目录…</div>'
+            : filtered.length === 0
+              ? '<div class="note">该工作区当前分类下还没有发现可上传的规范、方法或资料。你可以切到另一个工作区，或者直接在对话里让 AI 帮你生成一条方法/规范并保存。</div>'
+              : filtered
+                  .map((it) => {
+                    const checked = selectedSet.has(it.key);
+                    return `<div class="card white" style="border-color:${checked ? "var(--accent)" : ""};background:${checked ? "#f8fbff" : "#fff"}">
+                      <div class="row wrap">
+                        <label class="row" style="cursor:pointer;gap:8px;flex:1;min-width:220px">
+                          <input type="checkbox" data-do="pickerToggleItem" data-key="${esc(it.key)}" ${checked ? "checked" : ""}>
+                          <span class="${KIND_BADGE[it.kind] || "badge"}">${KIND_LABELS[it.kind] || it.kind}</span>
+                          <span class="badge ${it.source === "ai_disk" ? "ok" : "muted"}">${SRC_LABELS[it.source] || it.source}</span>
+                          <strong>${esc(it.title)}</strong>
+                        </label>
+                        <button class="sm" data-do="pickerEditSingle" data-key="${esc(it.key)}">编辑后单独发布</button>
+                      </div>
+                      <small style="margin-top:4px">文件路径：<code>${esc(it.relPath)}</code>${it.description ? ` · ${esc(it.description)}` : ""}</small>
+                      <details style="margin-top:6px"><summary style="cursor:pointer;color:#3d6094;font-size:12.5px">预览正文（${(it.content || "").length} 字）</summary><div class="code-box">${esc(it.content)}</div></details>
+                    </div>`;
+                  })
+                  .join("")
+        }
+        <div class="card white" style="position:sticky;bottom:10px;border-color:rgba(54,93,147,.25);box-shadow:0 8px 28px rgba(20,38,66,.08)">
+          <label class="field" style="margin:0 0 10px">本次上传 / 投稿说明（选填）<input id="pkNote" maxlength="240" placeholder="例如：把本周实验总结的新方法和格式规范同步给全组"></label>
+          <div class="row wrap">
+            <span class="grow" style="font-size:13px;color:var(--muted)">已勾选 <strong>${selectedSet.size}</strong> 项${targetTeam ? ` · 目标团队：<strong>${esc(targetTeam.name)}</strong>` : ""}</span>
+            <button class="primary" data-do="doBatchUploadSelected" ${selectedSet.size && targetTeam ? "" : "disabled"}>${targetTeam?.isAdmin ? `直接发布所选到团队（${selectedSet.size} 项）` : `批量投稿给管理员审阅（${selectedSet.size} 项）`}</button>
+          </div>
+        </div>
+      `;
+      const srcSel = area.querySelector("#pkSourceWs");
+      if (srcSel) srcSel.onchange = () => loadUploadPicker(srcSel.value);
+      const tgtSel = area.querySelector("#pkTargetTeam");
+      if (tgtSel) {
+        tgtSel.onchange = () => {
+          const found = activeTeams.find((t) => t.id === tgtSel.value);
+          if (found) {
+            pk.teamId = found.id;
+            pk.teamName = found.name;
+            pk.isAdmin = Boolean(found.isAdmin);
+            renderPage();
+          }
+        };
+      }
     } else if (state.page === "profile") {
       area.innerHTML = `
         ${topBar}
@@ -1981,6 +2100,125 @@
           state.editor = { mode: "team_submit", teamId: b.dataset.tid || "", asset: { kind: "skill" } }; showPage("assetEditor"); return;
         case "openSubmitTeamLink":
           state.editor = { mode: "team_submit", teamId: b.dataset.tid || "", asset: { kind: "link" } }; showPage("assetEditor"); return;
+        case "openLocalPickerFromTeam": {
+          const t = state.teamDetail || (state.me?.teams || []).find((x) => x.id === b.dataset.tid);
+          const aw = activeWorkspace();
+          state.uploadPicker = {
+            teamId: t?.id || b.dataset.tid || "",
+            teamName: t?.name || "团队",
+            isAdmin: Boolean(t?.isAdmin),
+            sourceWsId: aw?.id || state.workspaces[0]?.id || "",
+            filterGroup: "",
+            items: [],
+            selectedKeys: [],
+            loading: true,
+            backPage: "teamDetail",
+          };
+          showPage("localUploadPicker");
+          await loadUploadPicker(state.uploadPicker.sourceWsId);
+          return;
+        }
+        case "openLocalPickerFromWs": {
+          const teams = (state.me?.teams || []).filter((t) => !t.archived);
+          if (!teams.length) return notice("请先创建或加入一个团队");
+          const ws = state.workspaces.find((w) => w.id === b.dataset.wid) || activeWorkspace();
+          const defaultTeam = (ws?.teamId && teams.find((t) => t.id === ws.teamId)) || teams[0];
+          state.uploadPicker = {
+            teamId: defaultTeam.id,
+            teamName: defaultTeam.name,
+            isAdmin: Boolean(defaultTeam.isAdmin),
+            sourceWsId: ws?.id || "",
+            filterGroup: "",
+            items: [],
+            selectedKeys: [],
+            loading: true,
+            backPage: "wsAssets",
+          };
+          showPage("localUploadPicker");
+          await loadUploadPicker(state.uploadPicker.sourceWsId);
+          return;
+        }
+        case "closePicker": {
+          const back = state.uploadPicker?.backPage;
+          const tid = state.uploadPicker?.teamId;
+          const wid = state.uploadPicker?.sourceWsId;
+          if (back === "wsAssets" && wid) { showPage("wsAssets"); await loadWorkspaceAssets(wid); }
+          else if (tid) { showPage("teamDetail"); await loadTeamDetail(tid); }
+          else closePage();
+          return;
+        }
+        case "pickerFilter":
+          if (state.uploadPicker) { state.uploadPicker.filterGroup = b.dataset.group || ""; renderPage(); }
+          return;
+        case "pickerRefresh":
+          if (state.uploadPicker) await loadUploadPicker(state.uploadPicker.sourceWsId);
+          return;
+        case "pickerToggleItem": {
+          if (!state.uploadPicker) return;
+          const k = b.dataset.key;
+          const set = new Set(state.uploadPicker.selectedKeys || []);
+          if (set.has(k)) set.delete(k);
+          else set.add(k);
+          state.uploadPicker.selectedKeys = [...set];
+          renderPage();
+          return;
+        }
+        case "pickerSelectAll": {
+          if (!state.uploadPicker) return;
+          const pk = state.uploadPicker;
+          const set = new Set(pk.selectedKeys || []);
+          for (const it of (pk.items || []).filter((x) => matchesGroup(x.kind, pk.filterGroup))) set.add(it.key);
+          pk.selectedKeys = [...set];
+          renderPage();
+          return;
+        }
+        case "pickerClearAll":
+          if (state.uploadPicker) { state.uploadPicker.selectedKeys = []; renderPage(); }
+          return;
+        case "pickerEditSingle": {
+          const pk = state.uploadPicker;
+          const item = (pk?.items || []).find((x) => x.key === b.dataset.key);
+          if (!item) return;
+          state.editor = {
+            mode: pk.isAdmin ? "team_direct" : "team_submit",
+            teamId: pk.teamId,
+            teamName: pk.teamName,
+            asset: { kind: item.kind, slug: item.slug, title: item.title, description: item.description, tags: item.tags, content: item.content, linkMeta: item.linkMeta },
+          };
+          showPage("assetEditor");
+          return;
+        }
+        case "doBatchUploadSelected": {
+          const pk = state.uploadPicker;
+          if (!pk || !pk.teamId) return notice("请选择目标团队");
+          const set = new Set(pk.selectedKeys || []);
+          const chosen = (pk.items || []).filter((x) => set.has(x.key));
+          if (!chosen.length) return notice("请至少勾选一项要上传的内容");
+          const note = b.closest(".page").querySelector("#pkNote")?.value.trim() || "";
+          b.disabled = true;
+          const res = await call("collabUploadSelectedToTeam", {
+            teamId: pk.teamId,
+            items: chosen,
+            asSubmission: !pk.isAdmin,
+            note,
+          });
+          b.disabled = false;
+          if (res?.error) return notice(res.error);
+          const okN = res.data?.succeeded?.length || 0;
+          const failN = res.data?.failed?.length || 0;
+          notice(
+            failN
+              ? `已成功上传 ${okN} 项，失败 ${failN} 项：${res.data.failed.join("；")}`
+              : pk.isAdmin
+                ? `已发布 ${okN} 项内容到团队「${pk.teamName}」`
+                : `已提交 ${okN} 项投稿给「${pk.teamName}」管理员审阅`
+          );
+          state.teamTab = pk.isAdmin ? "assets" : "submissions";
+          showPage("teamDetail");
+          await loadTeamDetail(pk.teamId);
+          await refreshMe();
+          return;
+        }
         case "submitUpdateTeamAsset": {
           const a = (state.teamDetail?.assets || []).find((x) => x.id === b.dataset.aid);
           if (a) { state.editor = { mode: "team_submit", teamId: b.dataset.tid, asset: { ...a, targetAssetId: a.id, baseVersion: a.version || 1 } }; showPage("assetEditor"); }

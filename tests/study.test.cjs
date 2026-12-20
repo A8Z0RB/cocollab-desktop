@@ -246,6 +246,45 @@ test("computeTeamUpdateDiff, restrained AGENTS.md update notice, and on-demand s
   assert.match(agents, /已同步本地/);
 });
 
+test("scanLocalWorkspaceAssets discovers AI-created skills, rules, and custom AGENTS.md; saveLocalAiAsset & deleteLocalAiAsset protect synced items", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ws-scan-ai-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const {
+    scanLocalWorkspaceAssets,
+    saveLocalAiAsset,
+    deleteLocalAiAsset,
+  } = require("../electron/workspace-sync.cjs");
+
+  // Team workspace with one synced rule + custom user section in AGENTS.md
+  fs.writeFileSync(path.join(dir, "AGENTS.md"), "# 我的本地额外约定\n每次实验必须记录室温与湿度。\n");
+  syncManagedAssets(
+    dir,
+    [{ id: "tr1", kind: "rule", slug: "team-norm", title: "团队统一规范", version: 1, content: "使用三线表" }],
+    { scope: "team", workspaceName: "实验区", teamId: "t1", teamName: "材料组", revision: 1 }
+  );
+
+  // AI creates a brand new method/skill locally inside this team workspace
+  const saved = saveLocalAiAsset(dir, {
+    category: "method",
+    title: "XRD 峰位分析三步法",
+    description: "自动识别主峰与物相",
+    content: "1. 去背景\n2. 寻峰\n3. 对照标准卡片",
+  });
+  assert.ok(fs.existsSync(path.join(dir, saved.relPath)));
+
+  // Scanner finds synced rule + AI-created skill + AGENTS.md custom rule
+  const items = scanLocalWorkspaceAssets(dir);
+  assert.ok(items.some((x) => x.source === "ai_disk" && x.kind === "skill" && x.title === "XRD 峰位分析三步法"));
+  assert.ok(items.some((x) => x.source === "agents_custom" && x.kind === "rule" && x.content.includes("室温与湿度")));
+  assert.ok(items.some((x) => x.source === "team_synced" && x.slug === "team-norm"));
+
+  // Cannot delete team_synced item via deleteLocalAiAsset, CAN delete ai_disk item
+  assert.throws(() => deleteLocalAiAsset(dir, "team-norm"));
+  const del = deleteLocalAiAsset(dir, saved.asset.slug);
+  assert.equal(del.deleted.slug, saved.asset.slug);
+  assert.equal(fs.existsSync(path.join(dir, saved.relPath)), false);
+});
+
 test("owner isolates accounts by gateway origin and identity", () => {
   const a = owner({ gatewayOrigin: "https://a.example", username: "alice", apiKey: "k1" });
   const b = owner({ gatewayOrigin: "https://a.example", username: "bob", apiKey: "k2" });

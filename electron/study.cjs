@@ -26,6 +26,7 @@ const {
   readPersonalAssets,
   upsertPersonalAsset,
   deletePersonalAsset,
+  scanLocalWorkspaceAssets,
 } = require("./workspace-sync.cjs");
 
 function owner(account) {
@@ -571,22 +572,84 @@ function registerStudy({
     if (action === "getWorkspaceAssets") {
       const ws = state.workspaces.find((w) => w.id === payload.workspaceId);
       if (!ws) return { error: "工作区不存在" };
+      const scannedDisk = scanLocalWorkspaceAssets(ws.dir);
       if (ws.scope === "personal") {
-        const assets = readPersonalAssets(ws.dir);
-        return { data: { workspace: ws, assets, backups: [] } };
+        const personal = readPersonalAssets(ws.dir);
+        const personalKeys = new Set(personal.map((a) => `${a.kind}:${sanitizeSlug(a.slug || a.title, a.kind)}`));
+        const extras = scannedDisk.filter((x) => !personalKeys.has(x.key));
+        return { data: { workspace: ws, assets: [...extras, ...personal], backups: [] } };
       }
       const manifest = readWorkspaceManifest(ws.dir);
-      const assets = manifest?.assets || [];
+      const manifestAssets = manifest?.assets || [];
+      const manifestKeys = new Set(manifestAssets.map((a) => `${a.kind}:${sanitizeSlug(a.slug || a.title, a.kind)}`));
+      const extras = scannedDisk.filter((x) => (x.source === "ai_disk" || x.source === "agents_custom") && !manifestKeys.has(x.key));
+      const combined = [...extras, ...manifestAssets];
       return {
         data: {
           workspace: ws,
-          assets,
-          fileStatus: getLocalFileSyncStatus(ws.dir, assets),
+          assets: combined,
+          fileStatus: getLocalFileSyncStatus(ws.dir, manifestAssets),
           revision: manifest?.revision || ws.syncedRevision || 0,
           syncedAt: manifest?.syncedAt || ws.syncedAt || 0,
           backups: listLocalBackups(ws.dir),
         },
       };
+    }
+
+    if (action === "scanWorkspaceLocalAssets") {
+      const ws =
+        state.workspaces.find((w) => w.id === payload.workspaceId) ||
+        state.workspaces.find((w) => w.id === state.activeWorkspaceId) ||
+        state.workspaces[0];
+      if (!ws) return { error: "未找到可用工作区" };
+      const items = scanLocalWorkspaceAssets(ws.dir);
+      return { data: { workspace: ws, items } };
+    }
+
+    if (action === "collabUploadSelectedToTeam") {
+      const teamId = String(payload.teamId || "").trim();
+      const items = Array.isArray(payload.items) ? payload.items : [];
+      const asSubmission = Boolean(payload.asSubmission);
+      const note = String(payload.note || "").trim().slice(0, 240);
+      if (!teamId) return { error: "请选择目标团队" };
+      if (!items.length) return { error: "请至少勾选一项要上传的内容" };
+      const succeeded = [];
+      const failed = [];
+      for (const item of items) {
+        if (!item || !item.title || (!item.content && item.kind !== "link")) continue;
+        const apiPath = asSubmission
+          ? `/client-api/collab/teams/${encodeURIComponent(teamId)}/submissions`
+          : `/client-api/collab/teams/${encodeURIComponent(teamId)}/assets`;
+        const body = asSubmission
+          ? {
+              action: "create",
+              kind: item.kind,
+              slug: item.slug,
+              title: item.title,
+              description: item.description || "",
+              tags: item.tags || [],
+              content: item.content || "",
+              linkMeta: item.linkMeta || undefined,
+              note: note || `从本地工作区选择投稿：${item.relPath || item.title}`,
+            }
+          : {
+              kind: item.kind,
+              slug: item.slug,
+              title: item.title,
+              description: item.description || "",
+              tags: item.tags || [],
+              content: item.content || "",
+              linkMeta: item.linkMeta || undefined,
+              changeNote: note || `从本地工作区选择发布：${item.relPath || item.title}`,
+            };
+        const r = await collabRequest(account, apiPath, { method: "POST", body });
+        if (r.error) failed.push(`${item.title}（${r.error}）`);
+        else succeeded.push(item.title);
+      }
+      if (!asSubmission && succeeded.length > 0) {
+        await syncAllWorkspacesOfTeam(account, state, stateFile, teamId);
+      }
+      return { data: { succeeded, failed } };
     }
 
     if (action === "savePersonalAsset") {
