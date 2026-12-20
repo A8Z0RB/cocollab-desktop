@@ -177,13 +177,17 @@
     showArchivedSidebar: false,
     workspaces: [],
     activeWorkspaceId: "",
-    activeWsCounts: { rule: 0, skill: 0, material: 0 },
+    activeWsCounts: { rule: 0, skill: 0, material: 0, total: 0 },
+    activeWsLocalCounts: { rule: 0, skill: 0, material: 0, total: 0 },
+    wsCountsMap: {},
     dshState: { activeSessionId: "", activeWorkspacePath: "", workspaces: [], rows: [] },
     me: null,
     meError: "",
     page: "",
     wsAssetsWsId: "",
     wsAssetsList: [],
+    wsLocalAssets: [],
+    wsSyncedAssets: [],
     wsFileStatus: {},
     wsAssetsBackups: [],
     wsAssetsKind: "rule",
@@ -247,6 +251,8 @@
     lock: "M7 11V7a5 5 0 0 1 10 0v4M5 11h14v10H5z",
     link: "M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7",
     sliders: "M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6",
+    local: "M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1ZM2 20h20",
+    cloud: "M17.5 19H7a5 5 0 0 1-.5-9.98A7 7 0 0 1 20 11a4 4 0 0 1-2.5 8Z",
   };
   const icon = (k, size = 16) =>
     `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${icons[k] || icons.folder}"/></svg>`;
@@ -396,6 +402,71 @@
     );
   }
 
+  function getWsLocalCounts(wsId) {
+    const entry = state.wsCountsMap?.[wsId];
+    if (entry?.local) return entry.local;
+    if (wsId && wsId === activeWorkspace()?.id) return state.activeWsLocalCounts || { rule: 0, skill: 0, material: 0, total: 0 };
+    return { rule: 0, skill: 0, material: 0, total: 0 };
+  }
+
+  function pickBestLocalWorkspaceForTeam(teamId, filterGroup = "") {
+    const active = state.workspaces.filter((w) => !w.archived);
+    if (!active.length) return null;
+    const score = (w) => {
+      const lc = getWsLocalCounts(w.id);
+      if (filterGroup === "rule") return lc.rule || 0;
+      if (filterGroup === "skill") return lc.skill || 0;
+      if (filterGroup === "material") return lc.material || 0;
+      return lc.total || 0;
+    };
+    const sameTeam = teamId ? active.filter((w) => w.scope === "team" && w.teamId === teamId) : [];
+    const sameTeamWithGroup = sameTeam.filter((w) => score(w) > 0).sort((a, b) => score(b) - score(a));
+    if (sameTeamWithGroup.length) return sameTeamWithGroup[0];
+    const sameTeamWithAny = sameTeam
+      .filter((w) => (getWsLocalCounts(w.id).total || 0) > 0)
+      .sort((a, b) => (getWsLocalCounts(b.id).total || 0) - (getWsLocalCounts(a.id).total || 0));
+    if (sameTeamWithAny.length) return sameTeamWithAny[0];
+    const aw = activeWorkspace();
+    if (aw && score(aw) > 0) return aw;
+    const anyWithGroup = active.filter((w) => score(w) > 0).sort((a, b) => score(b) - score(a));
+    if (anyWithGroup.length) return anyWithGroup[0];
+    const anyWithLocal = active
+      .filter((w) => (getWsLocalCounts(w.id).total || 0) > 0)
+      .sort((a, b) => (getWsLocalCounts(b.id).total || 0) - (getWsLocalCounts(a.id).total || 0));
+    if (anyWithLocal.length) return anyWithLocal[0];
+    if (sameTeam.length) return sameTeam[0];
+    return aw || active[0];
+  }
+
+  let lastCountRefreshAt = 0;
+  async function refreshCounts(wsId = "", { force = false, reloadOpenList = false } = {}) {
+    if (!id) return;
+    const now = Date.now();
+    if (!force && now - lastCountRefreshAt < 1500) return;
+    lastCountRefreshAt = now;
+    const targetWsId = wsId || activeWorkspace()?.id || "";
+    const prevKey = JSON.stringify(state.wsCountsMap || {});
+    const res = await call("refreshWorkspaceCounts", { workspaceId: targetWsId }).catch(() => null);
+    if (!res || res.error || !res.data) return;
+    if (res.data.wsCountsMap) state.wsCountsMap = res.data.wsCountsMap;
+    if (res.data.counts) state.activeWsCounts = res.data.counts;
+    if (res.data.localCounts) state.activeWsLocalCounts = res.data.localCounts;
+    const nextKey = JSON.stringify(state.wsCountsMap || {});
+    renderNav();
+    if (reloadOpenList && nextKey !== prevKey) {
+      if (state.page === "wsAssets" && state.wsAssetsWsId) await loadWorkspaceAssets(state.wsAssetsWsId);
+      else if (state.page === "localUploadPicker" && state.uploadPicker) await loadUploadPicker(state.uploadPicker.sourceWsId);
+      else if (state.page === "teamDetail") renderPage();
+    } else if (state.page === "teamDetail" && nextKey !== prevKey) {
+      renderPage();
+    }
+  }
+
+  window.addEventListener("focus", () => { refreshCounts("", { reloadOpenList: true }); });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") refreshCounts("", { reloadOpenList: true });
+  });
+
   async function initData(force = false) {
     if (id && !force) return;
     if (!loading) {
@@ -405,7 +476,9 @@
           id = res.id;
           state.workspaces = res.workspaces || [];
           state.activeWorkspaceId = res.activeWorkspaceId || state.workspaces[0]?.id || "";
+          if (res.wsCountsMap) state.wsCountsMap = res.wsCountsMap;
           if (res.activeWsCounts) state.activeWsCounts = res.activeWsCounts;
+          if (res.activeWsLocalCounts) state.activeWsLocalCounts = res.activeWsLocalCounts;
           state.me = res.me || null;
           state.meError = res.meError || "";
           if (state.me?.user?.school && !state.hubSchool) state.hubSchool = state.me.user.school;
@@ -464,7 +537,9 @@
         : "我想在当前工作区创建一个新的「Skill」（可以是专业能力，也可以是带步骤的工作流 SOP）。请按 Cocollab Skill 创建流程先简短问我 1-2 个关键问题（适用场景、触发条件与核心方法/步骤），生成标准草案供我确认，再用 collab_save_local_asset 写入本地 .agents/skills/（之后可以持续优化）。";
     state.activeWorkspaceId = targetWs.id;
     const setRes = await call("setActiveWorkspace", { workspaceId: targetWs.id });
+    if (setRes?.data?.wsCountsMap) state.wsCountsMap = setRes.data.wsCountsMap;
     if (setRes?.data?.counts) state.activeWsCounts = setRes.data.counts;
+    if (setRes?.data?.localCounts) state.activeWsLocalCounts = setRes.data.localCounts;
     closePage();
     openDshWorkspace(targetWs, true, prompt);
     updateHeroBadge();
@@ -475,7 +550,9 @@
     if (!ws) return;
     state.activeWorkspaceId = ws.id;
     const setRes = await call("setActiveWorkspace", { workspaceId: ws.id });
+    if (setRes?.data?.wsCountsMap) state.wsCountsMap = setRes.data.wsCountsMap;
     if (setRes?.data?.counts) state.activeWsCounts = setRes.data.counts;
+    if (setRes?.data?.localCounts) state.activeWsLocalCounts = setRes.data.localCounts;
     closePage();
     openDshWorkspace(ws, forceNewSession);
     if (ws.scope === "team" && ws.teamId && !ws.pinned && !ws.archived) {
@@ -497,12 +574,16 @@
     const res = await call("getWorkspaceAssets", { workspaceId });
     if (res?.error) return notice(res.error);
     state.wsAssetsList = res.data.assets || [];
+    state.wsLocalAssets = res.data.localAssets || state.wsAssetsList.filter((a) => a.source !== "team_synced");
+    state.wsSyncedAssets = res.data.syncedAssets || state.wsAssetsList.filter((a) => a.source === "team_synced");
     state.wsFileStatus = res.data.fileStatus || {};
     state.wsAssetsBackups = res.data.backups || [];
-    if (res.data.counts && workspaceId === activeWorkspace()?.id) {
-      state.activeWsCounts = res.data.counts;
-      renderNav();
+    if (res.data.wsCountsMap) state.wsCountsMap = res.data.wsCountsMap;
+    if (workspaceId === activeWorkspace()?.id) {
+      if (res.data.counts) state.activeWsCounts = res.data.counts;
+      if (res.data.localCounts) state.activeWsLocalCounts = res.data.localCounts;
     }
+    renderNav();
     if (state.page === "wsAssets") renderPage();
   }
 
@@ -511,6 +592,7 @@
     const res = await call("collabTeamDetail", { teamId });
     if (res?.error) return notice(res.error);
     state.teamDetail = res.data.team;
+    refreshCounts("", { force: true });
     if (state.page === "teamDetail") renderPage();
   }
 
@@ -527,10 +609,12 @@
     } else {
       state.uploadPicker.sourceWsId = res.data.workspace?.id || state.uploadPicker.sourceWsId;
       state.uploadPicker.items = res.data.items || [];
+      if (res.data.wsCountsMap) state.wsCountsMap = res.data.wsCountsMap;
       // Keep only still-existing keys selected
       const valid = new Set(state.uploadPicker.items.map((x) => x.key));
       state.uploadPicker.selectedKeys = (state.uploadPicker.selectedKeys || []).filter((k) => valid.has(k));
     }
+    renderNav();
     if (state.page === "localUploadPicker") renderPage();
   }
 
@@ -568,10 +652,15 @@
     try {
       state.dshState = JSON.parse(e.detail || "{}");
       const matched = state.workspaces.find((w) => normPath(w.dir) === normPath(state.dshState.activeWorkspacePath));
-      if (matched && matched.id !== state.activeWorkspaceId) state.activeWorkspaceId = matched.id;
+      let changedWs = false;
+      if (matched && matched.id !== state.activeWorkspaceId) {
+        state.activeWorkspaceId = matched.id;
+        changedWs = true;
+      }
       renderNav();
       renderUpdateBar();
       updateHeroBadge();
+      if (changedWs && matched) refreshCounts(matched.id, { force: true });
     } catch {}
   });
 
@@ -630,9 +719,11 @@
         ${personalWs
           .map((w) => {
             const isSel = aw?.id === w.id && !state.page;
+            const lc = getWsLocalCounts(w.id).total || 0;
             return `<div class="ws-row">
               <button class="entry ${isSel ? "selected" : ""}" data-do="switchWs" data-wid="${esc(w.id)}" title="${esc(w.dir)}">
                 ${icon("folder", 15)}<span class="clip">${esc(w.name)}</span>
+                ${lc > 0 ? `<span class="badge ok" style="padding:0 6px;font-size:10.5px" title="本地 ${lc} 项">${lc}</span>` : ""}
               </button>
               <button class="gear" data-do="openWsAssets" data-wid="${esc(w.id)}" title="管理工作区配置">${icon("sliders", 13)}</button>
             </div>`;
@@ -672,18 +763,20 @@
                   const childWs = teamWsList.filter((w) => w.teamId === t.id);
                   return `<div class="team-block">
                     <div class="team-head">
-                      ${icon("team", 15)}
-                      <button class="team-name" data-do="openTeamDetail" data-tid="${esc(t.id)}" title="打开团队空间">${esc(t.name)}</button>
+                      ${icon("cloud", 14)}
+                      <button class="team-name" data-do="openTeamDetail" data-tid="${esc(t.id)}" title="打开团队云端资料库（云端 ${t.assetCount ?? 0} 项）">${esc(t.name)}</button>
                       ${t.pendingApprovals ? `<span class="dot-count" title="${t.pendingApprovals} 条待审阅">${t.pendingApprovals}</span>` : ""}
-                      <span class="badge ${t.isAdmin ? "" : "muted"}">${t.role === "owner" ? "负责" : t.isAdmin ? "管理" : "成员"}</span>
+                      <span class="badge ${t.isAdmin ? "" : "muted"}" title="团队云端 ${t.assetCount ?? 0} 项">${t.role === "owner" ? "负责" : t.isAdmin ? "管理" : "成员"}</span>
                     </div>
                     ${childWs
                       .map((w) => {
                         const isSel = aw?.id === w.id && !state.page;
                         const outdated = !w.pinned && (w.syncedRevision || 0) < (t.revision || 1);
+                        const lc = getWsLocalCounts(w.id).total || 0;
                         return `<div class="ws-row">
                           <button class="entry ${isSel ? "selected" : ""}" data-do="switchWs" data-wid="${esc(w.id)}" title="${esc(w.dir)}">
                             ${icon("folder", 14)}<span class="clip">${esc(w.name)}</span>
+                            ${lc > 0 ? `<span class="badge ok" style="padding:0 6px;font-size:10.5px" title="本机工作区已有 ${lc} 项本地内容">${lc}</span>` : ""}
                             ${w.pinned ? '<span class="s-dot" title="已锁定版本"></span>' : outdated ? '<span class="s-dot warn" title="团队有新更新"></span>' : ""}
                           </button>
                           <button class="gear" data-do="openWsAssets" data-wid="${esc(w.id)}" title="管理工作区配置">${icon("sliders", 13)}</button>
@@ -725,18 +818,22 @@
       ${bodyHtml}
       ${
         aw
-          ? `<div class="sec-head">
-               <small class="clip" title="当前工作区：${esc(aw.name)}">当前工作区</small>
-             </div>
-             <button class="entry ${state.page === "wsAssets" && state.wsAssetsWsId === aw.id && state.wsAssetsKind === "rule" ? "selected" : ""}" data-do="openWsCategory" data-wid="${esc(aw.id)}" data-kind="rule" title="规范：每次对话 AI 始终遵守的规则">
-               ${icon("rule", 15)}<span class="clip">规范</span><span class="badge muted">${state.activeWsCounts?.rule ?? 0}</span>
-             </button>
-             <button class="entry ${state.page === "wsAssets" && state.wsAssetsWsId === aw.id && state.wsAssetsKind === "skill" ? "selected" : ""}" data-do="openWsCategory" data-wid="${esc(aw.id)}" data-kind="skill" title="Skills：专业能力与多步流程，按需调用">
-               ${icon("skill", 15)}<span class="clip">Skills</span><span class="badge muted">${state.activeWsCounts?.skill ?? 0}</span>
-             </button>
-             <button class="entry ${state.page === "wsAssets" && state.wsAssetsWsId === aw.id && state.wsAssetsKind === "material" ? "selected" : ""}" data-do="openWsCategory" data-wid="${esc(aw.id)}" data-kind="material" title="资料：参考文档、网盘外链与专业附件">
-               ${icon("material", 15)}<span class="clip">资料</span><span class="badge muted">${state.activeWsCounts?.material ?? 0}</span>
-             </button>`
+          ? (() => {
+              const lc = getWsLocalCounts(aw.id);
+              return `<div class="sec-head">
+                <small class="clip" title="本机本地列表（与团队云端分开展示）· 当前工作区：${esc(aw.name)}（${esc(aw.dir)}）">本地 · ${esc(aw.name)}</small>
+                <button class="ico-mini" data-do="refreshSideCounts" title="重新扫描本地磁盘">${icon("sync", 12)}</button>
+              </div>
+              <button class="entry ${state.page === "wsAssets" && state.wsAssetsWsId === aw.id && state.wsAssetsKind === "rule" ? "selected" : ""}" data-do="openWsCategory" data-wid="${esc(aw.id)}" data-kind="rule" title="本机工作区的规范列表（不混入团队云端）">
+                ${icon("rule", 15)}<span class="clip">本地规范</span><span class="badge ${lc.rule ? "ok" : "muted"}">${lc.rule ?? 0}</span>
+              </button>
+              <button class="entry ${state.page === "wsAssets" && state.wsAssetsWsId === aw.id && state.wsAssetsKind === "skill" ? "selected" : ""}" data-do="openWsCategory" data-wid="${esc(aw.id)}" data-kind="skill" title="本机工作区的 Skills 列表（不混入团队云端）">
+                ${icon("skill", 15)}<span class="clip">本地 Skills</span><span class="badge ${lc.skill ? "ok" : "muted"}">${lc.skill ?? 0}</span>
+              </button>
+              <button class="entry ${state.page === "wsAssets" && state.wsAssetsWsId === aw.id && state.wsAssetsKind === "material" ? "selected" : ""}" data-do="openWsCategory" data-wid="${esc(aw.id)}" data-kind="material" title="本机工作区的本地文本资料">
+                ${icon("material", 15)}<span class="clip">本地资料</span><span class="badge ${lc.material ? "ok" : "muted"}">${lc.material ?? 0}</span>
+              </button>`;
+            })()
           : ""
       }
       <div class="sec-head"><small>对话</small></div>
@@ -861,31 +958,61 @@
       } else {
         const isTeam = ws.scope === "team";
         const activeTab = state.wsAssetsKind || "rule";
-        const filtered = activeTab === "all" ? state.wsAssetsList : state.wsAssetsList.filter((a) => matchesGroup(a.kind, activeTab));
+        const localAll = state.wsLocalAssets || state.wsAssetsList.filter((a) => a.source !== "team_synced");
+        const syncedAll = state.wsSyncedAssets || state.wsAssetsList.filter((a) => a.source === "team_synced");
+        const localFiltered = activeTab === "all" ? localAll : localAll.filter((a) => matchesGroup(a.kind, activeTab));
+        const syncedFiltered = activeTab === "all" ? syncedAll : syncedAll.filter((a) => matchesGroup(a.kind, activeTab));
         const teams = (state.me?.teams || []).filter((t) => !t.archived);
-        const fileAssets = state.wsAssetsList.filter((a) => a.kind === "file");
+        const fileAssets = syncedAll.filter((a) => a.kind === "file");
         const unpulledCount = fileAssets.filter((a) => !state.wsFileStatus[a.id]?.downloaded || state.wsFileStatus[a.id]?.outdated).length;
         const pu = isTeam && !ws.pinned && !ws.archived ? ws.pendingUpdate : null;
-        const ruleCnt = state.wsAssetsList.filter((a) => matchesGroup(a.kind, "rule")).length;
-        const skillCnt = state.wsAssetsList.filter((a) => matchesGroup(a.kind, "skill")).length;
-        const matCnt = state.wsAssetsList.filter((a) => matchesGroup(a.kind, "material")).length;
-        const tabTip = {
-          rule: "规范：每次对话 AI 始终遵守；点「对话创建」由 AI 按标准流程引导创建并持续优化",
-          skill: "Skills：专业能力与多步流程（.agents/skills/ 及本机全局），按需调用；在对话中由 AI 引导创建并持续打磨",
-          material: "资料：参考文档、网盘外链与专业附件；仅资料支持选择本地文件上传到团队",
-          all: "当前工作区全部规范、Skills 与资料",
-        }[activeTab] || "";
-        const emptyHint = {
-          rule: "暂无规范 · 点上方「对话创建」由 AI 引导按标准流程生成",
-          skill: "暂无 Skills · 点上方「对话创建」由 AI 引导生成，或去公共区下载",
-          material: "暂无资料",
-          all: "暂无条目",
-        }[activeTab] || "暂无条目";
+        const ruleCnt = localAll.filter((a) => matchesGroup(a.kind, "rule")).length + syncedAll.filter((a) => matchesGroup(a.kind, "rule")).length;
+        const skillCnt = localAll.filter((a) => matchesGroup(a.kind, "skill")).length + syncedAll.filter((a) => matchesGroup(a.kind, "skill")).length;
+        const matCnt = localAll.filter((a) => matchesGroup(a.kind, "material")).length + syncedAll.filter((a) => matchesGroup(a.kind, "material")).length;
+        const localEmptyHint = {
+          rule: "本地暂无规范 · 点右侧「对话创建」由 AI 引导生成",
+          skill: "本地暂无 Skills · 点右侧「对话创建」由 AI 引导生成，或去公共区下载",
+          material: "本地暂无文本资料",
+          all: "本地暂无条目",
+        }[activeTab] || "本地暂无条目";
+        const cloudEmptyHint = {
+          rule: "团队云端暂无同步规范",
+          skill: "团队云端暂无同步 Skills",
+          material: "团队云端暂无同步资料",
+          all: "团队云端暂无同步条目",
+        }[activeTab] || "团队云端暂无同步条目";
 
+        const localActionsHtml =
+          activeTab === "rule"
+            ? `<button class="primary sm ico-btn" data-do="createInChat" data-wid="${esc(ws.id)}" data-kind="rule" title="跳转到对话，由 AI 按标准流程引导创建规范并可持续优化">${icon("sparkle", 13)}对话创建</button>
+               ${teams.length ? `<button class="sm ico-btn" data-do="openLocalPickerFromWs" data-wid="${esc(ws.id)}" data-group="rule" title="从本地规范列表勾选上传到团队">${icon("upload", 13)}上传到团队</button>` : ""}`
+            : activeTab === "skill"
+              ? `<button class="primary sm ico-btn" data-do="createInChat" data-wid="${esc(ws.id)}" data-kind="skill" title="跳转到对话，由 AI 按标准流程引导创建 Skill 并可持续优化">${icon("sparkle", 13)}对话创建</button>
+                 ${teams.length ? `<button class="sm ico-btn" data-do="openLocalPickerFromWs" data-wid="${esc(ws.id)}" data-group="skill" title="从本地 Skills 列表勾选上传到团队">${icon("upload", 13)}上传到团队</button>` : ""}`
+              : activeTab === "material"
+                ? `<button class="sm primary" data-do="openNewLocalAsset" data-wid="${esc(ws.id)}" data-kind="doc" title="新建本地文本资料">＋ 文本</button>
+                   ${teams.length ? `<button class="sm" data-do="openLocalPickerFromWs" data-wid="${esc(ws.id)}" data-group="material" title="选择本地文本资料上传到团队">上传文本</button>` : ""}`
+                : `<button class="primary sm ico-btn" data-do="createInChat" data-wid="${esc(ws.id)}" data-kind="skill" title="跳转到对话创建 Skill">${icon("sparkle", 13)}创建 Skill</button>
+                   <button class="sm ico-btn" data-do="createInChat" data-wid="${esc(ws.id)}" data-kind="rule" title="跳转到对话创建规范">${icon("rule", 13)}创建规范</button>
+                   ${teams.length ? `<button class="sm ico-btn" data-do="openLocalPickerFromWs" data-wid="${esc(ws.id)}" data-group="" title="勾选本地条目批量上传到团队">${icon("upload", 13)}上传</button>` : ""}`;
+
+        const activeWsOptions = state.workspaces.filter((w) => !w.archived);
         area.innerHTML = `
           ${topBar}
           <div class="row wrap" style="margin-top:8px">
             <h1 class="grow" style="margin:0">${esc(ws.name)}</h1>
+            ${
+              activeWsOptions.length > 1
+                ? `<select id="wsSwitchSelect" style="padding:4px 10px;font-size:12.5px;max-width:240px" title="切换查看其他工作区的本地列表">
+                     ${activeWsOptions
+                       .map((w) => {
+                         const lc = getWsLocalCounts(w.id).total || 0;
+                         return `<option value="${esc(w.id)}" ${w.id === ws.id ? "selected" : ""}>${w.scope === "team" ? `[团队] ${esc(w.teamName)} · ` : "[个人] "}${esc(w.name)}（本地 ${lc}）</option>`;
+                       })
+                       .join("")}
+                   </select>`
+                : ""
+            }
             <span class="badge ${isTeam ? "ok" : ""}" title="${isTeam ? `所属团队：${esc(ws.teamName)}` : "独立个人工作区"}">${isTeam ? esc(ws.teamName) : "个人"}</span>
             ${ws.pinned ? '<span class="badge warn" title="已锁定版本，暂停接收团队更新">已锁定</span>' : isTeam ? `<span class="badge muted" title="点击下方切换更新策略">${ws.autoSyncText ? "自动同步" : "更新询问"}</span>` : ""}
             ${ws.archived ? '<span class="badge muted">已归档</span>' : ""}
@@ -897,7 +1024,7 @@
                   <span class="s-dot warn"></span>
                   <strong style="color:#1b3a66">#${pu.revision}</strong>
                   <span class="grow clip" title="${esc(pu.summaryText)}">${esc(pu.summaryText)}</span>
-                  <button class="primary sm" data-do="forceSyncWs" data-wid="${esc(ws.id)}" data-files="0" title="同步团队最新规范、方法与文件索引">同步</button>
+                  <button class="primary sm" data-do="forceSyncWs" data-wid="${esc(ws.id)}" data-files="0" title="同步团队最新规范、Skills 与文件索引">同步</button>
                   ${(pu.fileChanges || []).length ? `<button class="sm" data-do="forceSyncWs" data-wid="${esc(ws.id)}" data-files="1" title="同时下载新增的专业附件">含附件</button>` : ""}
                   <button class="plain sm" data-do="dismissWsUpdate" data-wid="${esc(ws.id)}" data-rev="${pu.revision}" title="暂缓本次更新，AI 将不再提醒">忽略</button>
                 </div>`
@@ -906,13 +1033,14 @@
           <div class="row wrap" style="margin:10px 0 4px">
             ${!ws.archived ? `<button class="primary sm" data-do="switchWs" data-wid="${esc(ws.id)}" title="进入此工作区对话">对话</button>` : ""}
             <button class="sm ico-btn" data-do="openFolder" data-dir="${esc(ws.dir)}" title="打开本地目录：${esc(ws.dir)}">${icon("folder", 14)}目录</button>
+            <button class="sm ico-btn" data-do="refreshWsAssets" data-wid="${esc(ws.id)}" title="重新扫描本地文件">${icon("sync", 13)}刷新</button>
             ${
               isTeam
-                ? `<button class="sm ico-btn" data-do="forceSyncWs" data-wid="${esc(ws.id)}" data-files="0" title="检查并同步团队最新规范与索引">${icon("sync", 13)}同步</button>
+                ? `<button class="sm ico-btn" data-do="forceSyncWs" data-wid="${esc(ws.id)}" data-files="0" title="检查并同步团队云端最新规范与索引">${icon("cloud", 13)}同步云端</button>
                    ${unpulledCount > 0 ? `<button class="sm" data-do="forceSyncWs" data-wid="${esc(ws.id)}" data-files="1" title="下载全部未拉取的专业附件">拉取附件 (${unpulledCount})</button>` : ""}
-                   <button class="sm" data-do="toggleWsAutoSync" data-wid="${esc(ws.id)}" title="${ws.autoSyncText ? "当前：自动同步规范与方法。点击改为更新前先询问" : "当前：更新前先询问。点击开启自动同步"}">${ws.autoSyncText ? "自动:开" : "自动:关"}</button>
+                   <button class="sm" data-do="toggleWsAutoSync" data-wid="${esc(ws.id)}" title="${ws.autoSyncText ? "当前：自动同步团队规范与 Skills。点击改为更新前先询问" : "当前：更新前先询问。点击开启自动同步"}">${ws.autoSyncText ? "自动:开" : "自动:关"}</button>
                    <button class="sm ico-btn" data-do="toggleWsPin" data-wid="${esc(ws.id)}" title="${ws.pinned ? "解除版本锁定，恢复检测团队更新" : "锁定当前版本，暂停接收团队更新"}">${icon("lock", 13)}${ws.pinned ? "解锁" : "锁定"}</button>
-                   <button class="sm" data-do="openTeamDetail" data-tid="${esc(ws.teamId)}" title="进入所属团队空间">团队</button>`
+                   <button class="sm" data-do="openTeamDetail" data-tid="${esc(ws.teamId)}" title="进入所属团队云端空间">团队云端</button>`
                 : ""
             }
             <div class="grow"></div>
@@ -923,27 +1051,7 @@
             <button class="${activeTab === "rule" ? "active" : ""}" data-do="wsKind" data-kind="rule" title="每次对话始终遵守的规范">规范 (${ruleCnt})</button>
             <button class="${activeTab === "skill" ? "active" : ""}" data-do="wsKind" data-kind="skill" title="专业能力与多步流程（Skills）">Skills (${skillCnt})</button>
             <button class="${activeTab === "material" ? "active" : ""}" data-do="wsKind" data-kind="material" title="参考文档、网盘外链与专业附件">资料 (${matCnt})</button>
-            <button class="${activeTab === "all" ? "active" : ""}" data-do="wsKind" data-kind="all">全部 (${state.wsAssetsList.length})</button>
-          </div>
-
-          <div class="row wrap" style="margin-bottom:10px">
-            ${
-              activeTab === "rule"
-                ? `<button class="primary sm ico-btn" data-do="createInChat" data-wid="${esc(ws.id)}" data-kind="rule" title="跳转到对话，由 AI 按标准流程引导创建规范并可持续优化">${icon("sparkle", 13)}对话创建</button>
-                   ${teams.length ? `<button class="sm ico-btn" data-do="openLocalPickerFromWs" data-wid="${esc(ws.id)}" data-group="rule" title="从规范列表勾选上传到团队">${icon("upload", 13)}上传到团队</button>` : ""}`
-                : activeTab === "skill"
-                  ? `<button class="primary sm ico-btn" data-do="createInChat" data-wid="${esc(ws.id)}" data-kind="skill" title="跳转到对话，由 AI 按标准流程引导创建 Skill 并可持续优化">${icon("sparkle", 13)}对话创建</button>
-                     ${teams.length ? `<button class="sm ico-btn" data-do="openLocalPickerFromWs" data-wid="${esc(ws.id)}" data-group="skill" title="从 Skills 列表勾选上传到团队">${icon("upload", 13)}上传到团队</button>` : ""}`
-                  : activeTab === "material"
-                    ? `${isTeam ? `<button class="primary sm ico-btn" data-do="uploadTeamFile" data-tid="${esc(ws.teamId)}" data-sub="${(state.me?.teams || []).find((x) => x.id === ws.teamId)?.isAdmin ? "0" : "1"}" title="选择本地文件直传团队存储">${icon("upload", 13)}上传文件</button>` : ""}
-                       <button class="sm ${isTeam ? "" : "primary"}" data-do="openNewLocalAsset" data-wid="${esc(ws.id)}" data-kind="doc" title="新建本地文本资料">＋ 文本</button>
-                       ${teams.length ? `<button class="sm" data-do="openLocalPickerFromWs" data-wid="${esc(ws.id)}" data-group="material" title="选择本地文本资料上传到团队">上传文本</button>` : ""}`
-                    : `<button class="primary sm ico-btn" data-do="createInChat" data-wid="${esc(ws.id)}" data-kind="skill" title="跳转到对话创建 Skill">${icon("sparkle", 13)}创建 Skill</button>
-                       <button class="sm ico-btn" data-do="createInChat" data-wid="${esc(ws.id)}" data-kind="rule" title="跳转到对话创建规范">${icon("rule", 13)}创建规范</button>
-                       ${teams.length ? `<button class="sm ico-btn" data-do="openLocalPickerFromWs" data-wid="${esc(ws.id)}" data-group="" title="勾选本地条目批量上传到团队">${icon("upload", 13)}上传</button>` : ""}`
-            }
-            <div class="grow"></div>
-            <span class="q-hint" title="${esc(tabTip)}">?</span>
+            <button class="${activeTab === "all" ? "active" : ""}" data-do="wsKind" data-kind="all">全部 (${localAll.length + syncedAll.length})</button>
           </div>
 
           ${
@@ -960,18 +1068,60 @@
               : ""
           }
 
-          ${renderAssetCards(filtered, {
-            editable: true,
-            allowLocalEdit: true,
-            canShareHub: true,
-            canSubmitTeam: teams.length > 0,
-            isTeamAdmin: false,
-            workspaceId: ws.id,
-            workspaceDir: ws.dir,
-            fileStatus: isTeam ? state.wsFileStatus : null,
-            emptyText: emptyHint,
-          })}
+          <div class="zone-box local">
+            <div class="zone-head">
+              <span class="zone-title">${icon("local", 15)}本地列表</span>
+              <span class="badge ok">${localFiltered.length}</span>
+              <span class="q-hint" title="仅包含本机工作区磁盘与本机全局条目（.cocollab/rules、.agents/skills 等），与团队云端分开展示">?</span>
+              <div class="grow"></div>
+              <div class="row wrap">${localActionsHtml}</div>
+            </div>
+            ${renderAssetCards(localFiltered, {
+              editable: true,
+              allowLocalEdit: true,
+              canShareHub: true,
+              canSubmitTeam: teams.length > 0,
+              isTeamAdmin: false,
+              workspaceId: ws.id,
+              workspaceDir: ws.dir,
+              fileStatus: null,
+              emptyText: localEmptyHint,
+            })}
+          </div>
+
+          ${
+            isTeam
+              ? `<div class="zone-box cloud">
+                  <div class="zone-head">
+                    <span class="zone-title">${icon("cloud", 15)}团队云端同步 · ${esc(ws.teamName)}</span>
+                    <span class="badge">${syncedFiltered.length}</span>
+                    <span class="q-hint" title="由团队云端资料库同步而来的只读镜像（第 ${ws.syncedRevision || 0} 次变更），与上方本地条目完全分开">?</span>
+                    <div class="grow"></div>
+                    ${activeTab === "material" ? `<button class="sm ico-btn" data-do="uploadTeamFile" data-tid="${esc(ws.teamId)}" data-sub="${(state.me?.teams || []).find((x) => x.id === ws.teamId)?.isAdmin ? "0" : "1"}" title="选择本地文件直传团队存储">${icon("upload", 13)}上传文件</button>` : ""}
+                    <button class="sm ico-btn" data-do="forceSyncWs" data-wid="${esc(ws.id)}" data-files="0" title="拉取团队云端最新变更">${icon("sync", 13)}同步</button>
+                    <button class="sm plain" data-do="openTeamDetail" data-tid="${esc(ws.teamId)}" title="管理团队云端资料库">云端库</button>
+                  </div>
+                  ${renderAssetCards(syncedFiltered, {
+                    editable: false,
+                    allowLocalEdit: false,
+                    canShareHub: false,
+                    canSubmitTeam: false,
+                    isTeamAdmin: false,
+                    workspaceId: ws.id,
+                    workspaceDir: ws.dir,
+                    fileStatus: state.wsFileStatus,
+                    emptyText: cloudEmptyHint,
+                  })}
+                </div>`
+              : ""
+          }
         `;
+        const wsSel = area.querySelector("#wsSwitchSelect");
+        if (wsSel) {
+          wsSel.onchange = async () => {
+            if (wsSel.value) await loadWorkspaceAssets(wsSel.value);
+          };
+        }
       }
     } else if (state.page === "assetHistory" && state.assetHistoryData) {
       const { teamId, asset, versions, compareVersion } = state.assetHistoryData;
@@ -1046,8 +1196,16 @@
                      <button class="sm ico-btn" data-do="uploadTeamFile" data-tid="${esc(t.id)}" data-sub="${subFlag}" title="选择本地文件上传到团队存储">${icon("upload", 13)}${verb}文件</button>
                      <button class="sm ico-btn" data-do="${t.isAdmin ? "openNewTeamLink" : "openSubmitTeamLink"}" data-tid="${esc(t.id)}" title="添加网盘或在线文档外链">${icon("link", 13)}外链</button>`
             : "";
+          const bestLocalWs = pickBestLocalWorkspaceForTeam(t.id, state.teamAssetKind);
+          const bestLc = bestLocalWs ? getWsLocalCounts(bestLocalWs.id) : { rule: 0, skill: 0, material: 0, total: 0 };
+          const localSummaryParts = [
+            bestLc.rule ? `${bestLc.rule} 条规范` : "",
+            bestLc.skill ? `${bestLc.skill} 个 Skills` : "",
+            bestLc.material ? `${bestLc.material} 份文本` : "",
+          ].filter(Boolean);
           tabBody = `
             <div class="row wrap" style="margin-bottom:8px">
+              <span class="badge" title="此处为团队云端共享库，与本机本地列表分开展示">${icon("cloud", 12)}云端</span>
               <div class="chip-bar grow" style="margin:0">
                 ${["", "rule", "skill", "material"]
                   .map(
@@ -1056,9 +1214,19 @@
                   )
                   .join("")}
               </div>
-              <span class="q-hint" title="规范与 Skills 请在工作区对话中创建打磨后，从本地列表选择上传；资料支持选本地文件直传或添加外链">?</span>
+              <span class="q-hint" title="此处显示团队云端资料库；本机工作区的规范与 Skills 请在左侧「本地」列表查看，或点下方按钮从本地选择上传">?</span>
             </div>
             ${actionBtns ? `<div class="row wrap" style="margin:6px 0 10px">${actionBtns}</div>` : ""}
+            ${
+              !t.archived && bestLocalWs && bestLc.total > 0 && list.length === 0
+                ? `<div class="bar-sub" style="border-color:rgba(27,106,77,.24);background:#f3fbf7">
+                     <span class="s-dot ok"></span>
+                     <span class="grow">本机「<strong>${esc(bestLocalWs.name)}</strong>」已有 ${esc(localSummaryParts.join(" · "))}（尚未上传云端）</span>
+                     <button class="sm" data-do="openWsAssets" data-wid="${esc(bestLocalWs.id)}" title="查看本机本地列表">看本地</button>
+                     <button class="primary sm ico-btn" data-do="openLocalPickerFromTeam" data-tid="${esc(t.id)}" data-wid="${esc(bestLocalWs.id)}" data-group="${esc(state.teamAssetKind || "")}" title="从本机「${esc(bestLocalWs.name)}」选择${verb}到团队云端">${icon("upload", 13)}选本地${verb}</button>
+                   </div>`
+                : ""
+            }
             ${
               !t.storage?.configured && state.teamAssetKind === "material"
                 ? `<div class="bar-sub">
@@ -1075,6 +1243,7 @@
               isTeamAdmin: t.isAdmin,
               teamId: t.id,
               teamArchived: t.archived,
+              emptyText: "团队云端暂无条目",
             })}
           `;
         } else if (state.teamTab === "workspaces") {
@@ -1672,10 +1841,13 @@
         </div>
         <div class="card compact" style="margin-top:12px">
           <div class="grid2">
-            <label class="field" style="margin:0">来源工作区
+            <label class="field" style="margin:0">来源工作区（仅显示本机本地条目）
               <select id="pkSourceWs">
                 ${activeWsList
-                  .map((w) => `<option value="${esc(w.id)}" ${w.id === pk.sourceWsId ? "selected" : ""}>${w.scope === "team" ? `[团队] ${esc(w.teamName)} · ` : "[个人] "}${esc(w.name)}</option>`)
+                  .map((w) => {
+                    const lc = getWsLocalCounts(w.id).total || 0;
+                    return `<option value="${esc(w.id)}" ${w.id === pk.sourceWsId ? "selected" : ""}>${w.scope === "team" ? `[团队] ${esc(w.teamName)} · ` : "[个人] "}${esc(w.name)}（本地 ${lc}）</option>`;
+                  })
                   .join("")}
               </select>
             </label>
@@ -1807,6 +1979,14 @@
           state.wsAssetsWsId = b.dataset.wid;
           showPage("wsAssets");
           await loadWorkspaceAssets(b.dataset.wid);
+          return;
+        case "refreshSideCounts":
+          await refreshCounts("", { force: true, reloadOpenList: true });
+          notice("已重新扫描本地工作区");
+          return;
+        case "refreshWsAssets":
+          await loadWorkspaceAssets(b.dataset.wid || state.wsAssetsWsId);
+          notice("已重新扫描本地文件");
           return;
         case "wsKind": state.wsAssetsKind = b.dataset.kind || "rule"; renderPage(); return;
         case "openFolder": await call("openFolder", { dir: b.dataset.dir }); return;
@@ -2256,7 +2436,11 @@
           if (!confirm("确认从本工作区本地列表删除此条目？（不影响已上传到团队的内容）")) return;
           const res = await call("deleteWorkspaceLocalAsset", { workspaceId: b.dataset.wid, assetKey: b.dataset.aid, assetId: b.dataset.aid });
           if (res?.error) return notice(res.error);
-          if (res.data?.counts && b.dataset.wid === activeWorkspace()?.id) state.activeWsCounts = res.data.counts;
+          if (res.data?.wsCountsMap) state.wsCountsMap = res.data.wsCountsMap;
+          if (b.dataset.wid === activeWorkspace()?.id) {
+            if (res.data?.counts) state.activeWsCounts = res.data.counts;
+            if (res.data?.localCounts) state.activeWsLocalCounts = res.data.localCounts;
+          }
           notice("已删除"); await loadWorkspaceAssets(b.dataset.wid); return;
         }
         case "aiNormalizeAsset": {
@@ -2267,7 +2451,11 @@
           b.disabled = false;
           b.innerHTML = orig;
           if (res?.error) return notice(res.error);
-          if (res.data?.counts && b.dataset.wid === activeWorkspace()?.id) state.activeWsCounts = res.data.counts;
+          if (res.data?.wsCountsMap) state.wsCountsMap = res.data.wsCountsMap;
+          if (b.dataset.wid === activeWorkspace()?.id) {
+            if (res.data?.counts) state.activeWsCounts = res.data.counts;
+            if (res.data?.localCounts) state.activeWsLocalCounts = res.data.localCounts;
+          }
           notice(`已由 AI 转换为标准格式：「${res.data?.item?.title || "已完成"}」`);
           await loadWorkspaceAssets(b.dataset.wid);
           return;
@@ -2282,8 +2470,10 @@
           b.disabled = false;
           b.innerHTML = orig;
           if (res?.error) return notice(res.error);
-          if (res.data?.counts && pk.sourceWsId === activeWorkspace()?.id) {
-            state.activeWsCounts = res.data.counts;
+          if (res.data?.wsCountsMap) state.wsCountsMap = res.data.wsCountsMap;
+          if (pk.sourceWsId === activeWorkspace()?.id) {
+            if (res.data?.counts) state.activeWsCounts = res.data.counts;
+            if (res.data?.localCounts) state.activeWsLocalCounts = res.data.localCounts;
             renderNav();
           }
           const newKey = res.data?.item?.key;
@@ -2336,14 +2526,18 @@
         case "openSubmitTeamLink":
           state.editor = { mode: "team_submit", teamId: b.dataset.tid || "", asset: { kind: "link" } }; showPage("assetEditor"); return;
         case "openLocalPickerFromTeam": {
-          const t = state.teamDetail || (state.me?.teams || []).find((x) => x.id === b.dataset.tid);
-          const aw = activeWorkspace();
+          const tid = b.dataset.tid || state.teamDetail?.id || "";
+          const t = state.teamDetail?.id === tid ? state.teamDetail : (state.me?.teams || []).find((x) => x.id === tid) || state.teamDetail;
+          const filterGroup = b.dataset.group !== undefined ? b.dataset.group : (state.teamAssetKind || "");
+          await refreshCounts("", { force: true });
+          const explicitWs = b.dataset.wid ? state.workspaces.find((w) => w.id === b.dataset.wid) : null;
+          const bestWs = explicitWs || pickBestLocalWorkspaceForTeam(tid, filterGroup) || activeWorkspace() || state.workspaces[0];
           state.uploadPicker = {
-            teamId: t?.id || b.dataset.tid || "",
+            teamId: t?.id || tid,
             teamName: t?.name || "团队",
             isAdmin: Boolean(t?.isAdmin),
-            sourceWsId: aw?.id || state.workspaces[0]?.id || "",
-            filterGroup: b.dataset.group !== undefined ? b.dataset.group : (state.teamAssetKind || ""),
+            sourceWsId: bestWs?.id || "",
+            filterGroup,
             items: [],
             selectedKeys: [],
             loading: true,
@@ -2587,7 +2781,11 @@
             });
             b.disabled = false;
             if (res?.error) return notice(res.error);
-            if (res.data?.counts && ed.workspaceId === activeWorkspace()?.id) state.activeWsCounts = res.data.counts;
+            if (res.data?.wsCountsMap) state.wsCountsMap = res.data.wsCountsMap;
+            if (ed.workspaceId === activeWorkspace()?.id) {
+              if (res.data?.counts) state.activeWsCounts = res.data.counts;
+              if (res.data?.localCounts) state.activeWsLocalCounts = res.data.localCounts;
+            }
             state.wsAssetsKind = assetGroup(kind);
             notice("已保存到本地列表并立即生效"); showPage("wsAssets"); await loadWorkspaceAssets(ed.workspaceId);
           } else if (ed.mode === "team_direct") {

@@ -414,6 +414,80 @@ test("saveLocalAiAsset and scanLocalWorkspaceAssets unify skills and legacy work
   assert.equal(fs.existsSync(path.join(dir, sk.relPath)), false);
 });
 
+test("manual .cocollab/rules files auto-sync idempotently into AGENTS.md and IPC separates local vs synced assets", async (t) => {
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "ws-split-ipc-"));
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+  const { syncLocalRulesToAgentsMd, LOCAL_RULES_START } = require("../electron/workspace-sync.cjs");
+  const { registerStudy } = require("../electron/study.cjs");
+
+  const wsDir = path.join(rootDir, "team-ws");
+  fs.mkdirSync(path.join(wsDir, ".cocollab", "rules"), { recursive: true });
+  fs.mkdirSync(path.join(wsDir, ".agents", "skills", "cad-spec"), { recursive: true });
+  syncManagedAssets(
+    wsDir,
+    [{ id: "c1", kind: "rule", slug: "cloud-rule", title: "云端规范", version: 1, content: "团队云端统一规范正文超过十五字。" }],
+    { scope: "team", workspaceName: "111", teamId: "team-513", teamName: "513", revision: 1 }
+  );
+  // Simulate manually placing a local rule and local skill on disk
+  fs.writeFileSync(path.join(wsDir, ".cocollab", "rules", "manual-cad.md"), "# 手动放的绘图规范\n\n所有图纸必须使用三档线宽规范出图。\n", "utf8");
+  fs.writeFileSync(
+    path.join(wsDir, ".agents", "skills", "cad-spec", "SKILL.md"),
+    '---\nname: "cad-spec"\ndescription: "CAD 制图规范检查"\n---\n\n# CAD 制图规范\n\n检查图层、线宽与比例尺。\n',
+    "utf8"
+  );
+
+  // Idempotent sync into AGENTS.md
+  syncLocalRulesToAgentsMd(wsDir);
+  const agentsPath = path.join(wsDir, "AGENTS.md");
+  const content1 = fs.readFileSync(agentsPath, "utf8");
+  assert.ok(content1.includes(LOCAL_RULES_START));
+  assert.match(content1, /手动放的绘图规范/);
+  const mtime1 = fs.statSync(agentsPath).mtimeMs;
+  syncLocalRulesToAgentsMd(wsDir);
+  assert.equal(fs.statSync(agentsPath).mtimeMs, mtime1);
+
+  // Verify IPC getWorkspaceAssets & scanWorkspaceLocalAssets keep local and cloud strictly separated
+  let handler = null;
+  const fakeChat = { mainFrame: { id: 1 } };
+  const studyDir = path.join(rootDir, "study-state");
+  const account = { gatewayOrigin: "https://mock.local", username: "tester", apiKey: "k-test" };
+  const ownerId = owner(account);
+  fs.mkdirSync(studyDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(studyDir, `${ownerId}.workspaces.json`),
+    JSON.stringify({
+      workspaces: [
+        { id: "ws-team", scope: "team", name: "111", dir: wsDir, teamId: "team-513", teamName: "513", syncedRevision: 1 },
+      ],
+      activeWorkspaceId: "ws-team",
+    }),
+    "utf8"
+  );
+  registerStudy({
+    ipcMain: { handle: (_ch, fn) => { handler = fn; } },
+    directory: studyDir,
+    readAccount: () => account,
+    windowOf: () => ({ webContents: {} }),
+    chatOf: () => fakeChat,
+    workspace: () => path.join(rootDir, "default-ws"),
+    workspacesRoot: () => path.join(rootDir, "workspaces"),
+    agentsHome: () => path.join(rootDir, "empty-agents"),
+  });
+
+  const evt = { sender: fakeChat, senderFrame: fakeChat.mainFrame };
+  const wsRes = await handler(evt, "getWorkspaceAssets", { id: ownerId, workspaceId: "ws-team" });
+  assert.equal(wsRes.data.localAssets.length, 2);
+  assert.equal(wsRes.data.syncedAssets.length, 1);
+  assert.equal(wsRes.data.localCounts.rule, 1);
+  assert.equal(wsRes.data.localCounts.skill, 1);
+  assert.equal(wsRes.data.syncedCounts.rule, 1);
+
+  // Local picker scan excludes team_synced cloud items
+  const scanRes = await handler(evt, "scanWorkspaceLocalAssets", { id: ownerId, workspaceId: "ws-team" });
+  assert.equal(scanRes.data.items.length, 2);
+  assert.equal(scanRes.data.items.some((x) => x.source === "team_synced"), false);
+});
+
 test("owner isolates accounts by gateway origin and identity", () => {
   const a = owner({ gatewayOrigin: "https://a.example", username: "alice", apiKey: "k1" });
   const b = owner({ gatewayOrigin: "https://a.example", username: "bob", apiKey: "k2" });

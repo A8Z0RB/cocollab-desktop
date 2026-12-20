@@ -309,3 +309,31 @@
 #collabPanel .pill-ai:hover:not(:disabled){
   background:linear-gradient(135deg,#e2edfe,#d6e5fc);border-color:var(--cc-accent);
 }
+
+/* ---- Local vs Cloud Split Sections ---- */
+#collabPanel .zone-box{
+  border:1px solid var(--cc-hairline);border-radius:16px;padding:14px 16px;margin:12px 0;
+  background:#fff;
+}
+#collabPanel .zone-box.local{
+  background:linear-gradient(180deg,#fcfefd 0%,#ffffff 64px);
+  border-color:rgba(27,106,77,.18);
+}
+#collabPanel .zone-box.cloud{
+  background:linear-gradient(180deg,#f7fafe 0%,#ffffff 64px);
+  border-color:rgba(54,93,147,.18);
+}
+#collabPanel .zone-head{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  padding-bottom:10px;margin-bottom:10px;border-bottom:1px solid var(--cc-hairline);
+}
+#collabPanel .zone-title{
+  display:inline-flex;align-items:center;gap:6px;font-size:14px;font-weight:600;color:var(--cc-ink);
+}
+#collabPanel .zone-box.local .zone-title svg{color:var(--cc-ok)}
+#collabPanel .zone-box.cloud .zone-title svg{color:var(--cc-accent)}
+#collabPanel .ico-mini{
+  border:0;background:transparent;color:var(--cc-ink-3);padding:3px 5px;border-radius:6px;
+  display:inline-flex;align-items:center;justify-content:center;
+}
+#collabPanel .ico-mini:hover{background:rgba(54,93,147,.08);color:var(--cc-accent)}

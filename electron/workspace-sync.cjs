@@ -206,8 +206,11 @@ function syncLocalRulesToAgentsMd(workspaceDir) {
   const rulesDir = path.join(workspaceDir, ".cocollab", "rules");
   const localRules = [];
   if (fs.existsSync(rulesDir)) {
-    for (const entry of fs.readdirSync(rulesDir, { withFileTypes: true })) {
-      if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
+    const entries = fs
+      .readdirSync(rulesDir, { withFileTypes: true })
+      .filter((e) => e.isFile() && e.name.endsWith(".md"))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
       const rel = `.cocollab/rules/${entry.name}`;
       if (managedFiles.has(rel)) continue;
       try {
@@ -254,7 +257,7 @@ function syncLocalRulesToAgentsMd(workspaceDir) {
   } else {
     next = clean.trim() ? `${block}\n\n${clean.trim()}\n` : `${block}\n`;
   }
-  writeAtomic(agentsPath, next);
+  if (next !== existing) writeAtomic(agentsPath, next);
 }
 
 function writePendingUpdateNotice(workspaceDir, diff) {
