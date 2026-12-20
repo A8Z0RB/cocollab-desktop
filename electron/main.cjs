@@ -569,6 +569,7 @@ function getWorkspacesRootDir() {
 require("./study.cjs").registerStudy({
   workspace: getDefaultWorkspaceDir,
   workspacesRoot: getWorkspacesRootDir,
+  agentsHome: getCocollabAgentsHome,
   openPath: (dir) => shell.openPath(dir),
   openExternal: (url) => shell.openExternal(url),
   dialog,

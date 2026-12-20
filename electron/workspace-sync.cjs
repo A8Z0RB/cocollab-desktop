@@ -23,6 +23,8 @@ const MANAGED_START = "<!-- COCOLLAB:MANAGED:START -->";
 const MANAGED_END = "<!-- COCOLLAB:MANAGED:END -->";
 const NOTICE_START = "<!-- COCOLLAB:UPDATE_NOTICE:START -->";
 const NOTICE_END = "<!-- COCOLLAB:UPDATE_NOTICE:END -->";
+const LOCAL_RULES_START = "<!-- COCOLLAB:LOCAL_RULES:START -->";
+const LOCAL_RULES_END = "<!-- COCOLLAB:LOCAL_RULES:END -->";
 const VALID_KINDS = new Set(["skill", "workflow", "rule", "doc", "file", "link"]);
 const MAX_LOCAL_BACKUPS = 5;
 const KIND_ZH = { rule: "规范", skill: "方法与流程", workflow: "方法与流程", doc: "资料与模板", link: "外链资料", file: "附件模板" };
@@ -178,15 +180,81 @@ function updateAgentsMd(workspaceDir, managedBlock) {
   writeAtomic(agentsPath, next);
 }
 
-function stripNoticeBlock(text) {
-  const s = text.indexOf(NOTICE_START);
-  const e = text.indexOf(NOTICE_END);
+function stripMarkerBlock(text, startMark, endMark) {
+  const s = text.indexOf(startMark);
+  const e = text.indexOf(endMark);
   if (s >= 0 && e > s) {
     const before = text.slice(0, s).replace(/\n+$/, "");
-    const after = text.slice(e + NOTICE_END.length).replace(/^\n+/, "");
+    const after = text.slice(e + endMark.length).replace(/^\n+/, "");
     return [before, after].filter(Boolean).join("\n\n") + (before || after ? "\n" : "");
   }
   return text;
+}
+
+function stripNoticeBlock(text) {
+  return stripMarkerBlock(text, NOTICE_START, NOTICE_END);
+}
+
+function stripLocalRulesBlock(text) {
+  return stripMarkerBlock(text, LOCAL_RULES_START, LOCAL_RULES_END);
+}
+
+function syncLocalRulesToAgentsMd(workspaceDir) {
+  if (!workspaceDir || !fs.existsSync(workspaceDir)) return;
+  const manifest = readWorkspaceManifest(workspaceDir);
+  const managedFiles = new Set((manifest?.files || []).map((f) => String(f || "").replace(/\\/g, "/")));
+  const rulesDir = path.join(workspaceDir, ".cocollab", "rules");
+  const localRules = [];
+  if (fs.existsSync(rulesDir)) {
+    for (const entry of fs.readdirSync(rulesDir, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
+      const rel = `.cocollab/rules/${entry.name}`;
+      if (managedFiles.has(rel)) continue;
+      try {
+        const parsed = parseMarkdownFile(fs.readFileSync(path.join(rulesDir, entry.name), "utf8"));
+        if (!parsed.body) continue;
+        localRules.push({
+          title: parsed.name || entry.name.replace(/\.md$/i, ""),
+          description: parsed.description || "",
+          content: parsed.body,
+        });
+      } catch {}
+    }
+  }
+  const agentsPath = path.join(workspaceDir, "AGENTS.md");
+  let existing = "";
+  try {
+    if (fs.existsSync(agentsPath)) existing = fs.readFileSync(agentsPath, "utf8");
+  } catch {
+    existing = "";
+  }
+  const clean = stripLocalRulesBlock(existing);
+  if (localRules.length === 0) {
+    if (clean !== existing) writeAtomic(agentsPath, clean);
+    return;
+  }
+  const blockLines = [
+    LOCAL_RULES_START,
+    "## 本工作区补充规范（本地 / AI 自建，同步时保留）",
+  ];
+  for (const r of localRules) {
+    blockLines.push(`\n### ${r.title}`);
+    if (r.description) blockLines.push(`> ${r.description}`);
+    blockLines.push(r.content.trim());
+  }
+  blockLines.push(LOCAL_RULES_END);
+  const block = blockLines.join("\n");
+  const managedEndIdx = clean.indexOf(MANAGED_END);
+  let next;
+  if (managedEndIdx >= 0) {
+    const pos = managedEndIdx + MANAGED_END.length;
+    const before = clean.slice(0, pos);
+    const after = clean.slice(pos).replace(/^\n+/, "");
+    next = after ? `${before}\n\n${block}\n\n${after}` : `${before}\n\n${block}\n`;
+  } else {
+    next = clean.trim() ? `${block}\n\n${clean.trim()}\n` : `${block}\n`;
+  }
+  writeAtomic(agentsPath, next);
 }
 
 function writePendingUpdateNotice(workspaceDir, diff) {
@@ -750,11 +818,8 @@ function extractCustomAgentsMd(workspaceDir) {
   try {
     if (!fs.existsSync(agentsPath)) return "";
     let text = fs.readFileSync(agentsPath, "utf8");
-    const s = text.indexOf(MANAGED_START);
-    const e = text.indexOf(MANAGED_END);
-    if (s >= 0 && e > s) {
-      text = text.slice(0, s) + "\n" + text.slice(e + MANAGED_END.length);
-    }
+    text = stripMarkerBlock(text, MANAGED_START, MANAGED_END);
+    text = stripLocalRulesBlock(text);
     text = stripNoticeBlock(text).trim();
     return text.length >= 10 ? text : "";
   } catch {
@@ -763,10 +828,10 @@ function extractCustomAgentsMd(workspaceDir) {
 }
 
 /**
- * Scans a local workspace directory for all uploadable rules, methods/workflows, docs & links,
- * combining Cocollab records with real disk files (including skills/rules newly created by AI).
+ * Scans a local workspace directory (and optional global Cocollab agents directory)
+ * for all rules, methods/workflows, docs & links, combining Cocollab records with real disk files.
  */
-function scanLocalWorkspaceAssets(workspaceDir) {
+function scanLocalWorkspaceAssets(workspaceDir, opts = {}) {
   if (!workspaceDir || !fs.existsSync(workspaceDir)) return [];
   const manifest = readWorkspaceManifest(workspaceDir);
   const personal = readPersonalAssets(workspaceDir);
@@ -775,13 +840,14 @@ function scanLocalWorkspaceAssets(workspaceDir) {
   const byKey = new Map();
   const groupOf = (k) => (k === "rule" ? "rule" : k === "skill" || k === "workflow" ? "method" : "material");
 
-  const put = (item) => {
+  const put = (item, { onlyIfAbsent = false } = {}) => {
     const k = `${item.kind}:${item.slug}`;
     const prev = byKey.get(k);
     if (!prev) {
       byKey.set(k, item);
       return;
     }
+    if (onlyIfAbsent) return;
     // Prefer richer metadata while preserving disk content if newer
     byKey.set(k, {
       ...prev,
@@ -941,7 +1007,77 @@ function scanLocalWorkspaceAssets(workspaceDir) {
     });
   }
 
-  const order = { ai_disk: 0, agents_custom: 1, personal: 2, team_synced: 3 };
+  // 4. Optional global Cocollab user skills & rules (e.g. %APPDATA%/Cocollab/cocollab-home/agents)
+  const globalAgentsDir = opts?.globalAgentsDir ? String(opts.globalAgentsDir) : "";
+  if (globalAgentsDir && fs.existsSync(globalAgentsDir)) {
+    const gSkillsDir = path.join(globalAgentsDir, "skills");
+    if (fs.existsSync(gSkillsDir)) {
+      for (const entry of fs.readdirSync(gSkillsDir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const skillFile = path.join(gSkillsDir, entry.name, "SKILL.md");
+        if (!fs.existsSync(skillFile)) continue;
+        try {
+          const raw = fs.readFileSync(skillFile, "utf8");
+          const st = fs.statSync(skillFile);
+          const parsed = parseMarkdownFile(raw);
+          const slug = sanitizeSlug(entry.name, "skill");
+          if (!parsed.body) continue;
+          put(
+            {
+              key: `skill:${slug}`,
+              id: `global:skill:${slug}`,
+              kind: "skill",
+              group: "method",
+              slug,
+              title: parsed.name || slug,
+              description: parsed.description || "",
+              content: parsed.body,
+              tags: ["全局"],
+              linkMeta: null,
+              source: "global_skill",
+              relPath: `本机全局方法 / ${entry.name}/SKILL.md`,
+              updatedAt: st.mtimeMs || Date.now(),
+            },
+            { onlyIfAbsent: true }
+          );
+        } catch {}
+      }
+    }
+    const gRulesDir = path.join(globalAgentsDir, "rules");
+    if (fs.existsSync(gRulesDir)) {
+      for (const entry of fs.readdirSync(gRulesDir, { withFileTypes: true })) {
+        if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
+        const full = path.join(gRulesDir, entry.name);
+        try {
+          const raw = fs.readFileSync(full, "utf8");
+          const st = fs.statSync(full);
+          const parsed = parseMarkdownFile(raw);
+          const slug = sanitizeSlug(entry.name.replace(/\.md$/i, ""), "rule");
+          if (!parsed.body) continue;
+          put(
+            {
+              key: `rule:${slug}`,
+              id: `global:rule:${slug}`,
+              kind: "rule",
+              group: "rule",
+              slug,
+              title: parsed.name || slug,
+              description: parsed.description || "",
+              content: parsed.body,
+              tags: ["全局"],
+              linkMeta: null,
+              source: "global_rule",
+              relPath: `本机全局规范 / ${entry.name}`,
+              updatedAt: st.mtimeMs || Date.now(),
+            },
+            { onlyIfAbsent: true }
+          );
+        } catch {}
+      }
+    }
+  }
+
+  const order = { ai_disk: 0, personal: 1, agents_custom: 2, global_skill: 3, global_rule: 3, team_synced: 4 };
   return [...byKey.values()].sort(
     (a, b) => (order[a.source] ?? 9) - (order[b.source] ?? 9) || (b.updatedAt || 0) - (a.updatedAt || 0)
   );
@@ -972,7 +1108,7 @@ function saveLocalAiAsset(workspaceDir, input = {}) {
   if (!manifest || manifest.scope !== "team") {
     const res = upsertPersonalAsset(
       workspaceDir,
-      { kind, slug, title, description, content, tags },
+      { id: input.id && !String(input.id).includes(":") ? input.id : undefined, kind, slug, title, description, content, tags },
       { workspaceName: manifest?.workspaceName || path.basename(workspaceDir) }
     );
     const relPath =
@@ -993,12 +1129,13 @@ function saveLocalAiAsset(workspaceDir, input = {}) {
   } else if (kind === "rule") {
     relPath = path.join(".cocollab", "rules", `${slug}.md`);
     writeAtomic(path.join(workspaceDir, relPath), `# ${title}\n\n${description ? `> ${description}\n\n` : ""}${content}\n`);
+    syncLocalRulesToAgentsMd(workspaceDir);
   } else {
     relPath = path.join(".cocollab", "docs", `${slug}.md`);
     writeAtomic(path.join(workspaceDir, relPath), `# ${title}\n\n${description ? `> ${description}\n\n` : ""}${content}\n`);
   }
   return {
-    asset: { id: `${kind}:${slug}`, kind, slug, title, description, content, tags },
+    asset: { id: `${kind}:${slug}`, kind, slug, title, description, content, tags, source: "ai_disk" },
     relPath: relPath.replace(/\\/g, "/"),
     scope: "team_local",
   };
@@ -1009,7 +1146,11 @@ function deleteLocalAiAsset(workspaceDir, slugOrKey) {
   const scanned = scanLocalWorkspaceAssets(workspaceDir);
   const q = String(slugOrKey || "").trim().toLowerCase();
   const target = scanned.find(
-    (x) => x.key.toLowerCase() === q || x.slug.toLowerCase() === q || x.title.toLowerCase() === q
+    (x) =>
+      String(x.id || "").toLowerCase() === q ||
+      x.key.toLowerCase() === q ||
+      x.slug.toLowerCase() === q ||
+      x.title.toLowerCase() === q
   );
   if (!target) throw new Error("未找到对应的本地规范、方法或资料");
   if (target.source === "team_synced") {
@@ -1027,6 +1168,7 @@ function deleteLocalAiAsset(workspaceDir, slugOrKey) {
     }
   }
   safeUnlinkWithin(workspaceDir, target.relPath);
+  if (target.kind === "rule") syncLocalRulesToAgentsMd(workspaceDir);
   return { deleted: target };
 }
 
@@ -1039,6 +1181,7 @@ module.exports = {
   computeTeamUpdateDiff,
   writePendingUpdateNotice,
   clearPendingUpdateNotice,
+  syncLocalRulesToAgentsMd,
   listLocalBackups,
   restoreLocalBackup,
   readWorkspaceManifest,
@@ -1053,5 +1196,7 @@ module.exports = {
   MANAGED_END,
   NOTICE_START,
   NOTICE_END,
+  LOCAL_RULES_START,
+  LOCAL_RULES_END,
   MAX_LOCAL_BACKUPS,
 };

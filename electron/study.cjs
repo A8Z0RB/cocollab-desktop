@@ -27,6 +27,8 @@ const {
   upsertPersonalAsset,
   deletePersonalAsset,
   scanLocalWorkspaceAssets,
+  saveLocalAiAsset,
+  deleteLocalAiAsset,
 } = require("./workspace-sync.cjs");
 
 function owner(account) {
@@ -120,15 +122,47 @@ function registerStudy({
   chatOf,
   workspace,
   workspacesRoot,
+  agentsHome,
   openPath,
   openExternal,
   dialog,
 }) {
+  const getGlobalAgentsDir = () => (typeof agentsHome === "function" ? agentsHome() : "");
   const getWorkspacesBase = () => {
     if (typeof workspacesRoot === "function") return workspacesRoot();
     if (typeof workspace === "function") return path.join(path.dirname(workspace()), "workspaces");
     return path.join(directory, "workspaces");
   };
+
+  function collectWorkspaceAssets(ws) {
+    if (!ws || !ws.dir) return { assets: [], fileStatus: {}, backups: [], counts: { rule: 0, method: 0, material: 0 } };
+    const scannedDisk = scanLocalWorkspaceAssets(ws.dir, { globalAgentsDir: getGlobalAgentsDir() });
+    let combined;
+    let fileStatus = {};
+    let backups = [];
+    let manifest = null;
+    if (ws.scope === "personal") {
+      const personal = readPersonalAssets(ws.dir).map((a) => ({ ...a, source: "personal" }));
+      const personalKeys = new Set(personal.map((a) => `${a.kind}:${sanitizeSlug(a.slug || a.title, a.kind)}`));
+      const extras = scannedDisk.filter((x) => !personalKeys.has(x.key));
+      combined = [...extras, ...personal];
+    } else {
+      manifest = readWorkspaceManifest(ws.dir);
+      const manifestAssets = (manifest?.assets || []).map((a) => ({ ...a, source: "team_synced" }));
+      const manifestKeys = new Set(manifestAssets.map((a) => `${a.kind}:${sanitizeSlug(a.slug || a.title, a.kind)}`));
+      const extras = scannedDisk.filter((x) => x.source !== "team_synced" && !manifestKeys.has(x.key));
+      combined = [...extras, ...manifestAssets];
+      fileStatus = getLocalFileSyncStatus(ws.dir, manifestAssets);
+      backups = listLocalBackups(ws.dir);
+    }
+    const counts = { rule: 0, method: 0, material: 0 };
+    for (const a of combined) {
+      if (a.kind === "rule") counts.rule++;
+      else if (a.kind === "skill" || a.kind === "workflow") counts.method++;
+      else counts.material++;
+    }
+    return { assets: combined, fileStatus, backups, manifest, counts };
+  }
 
   function getUniqueDir(baseDir, slug) {
     fs.mkdirSync(baseDir, { recursive: true });
@@ -336,10 +370,13 @@ function registerStudy({
     if (action === "init") {
       writeStateFile(stateFile, state);
       const meRes = await collabRequest(account, "/client-api/collab/me");
+      const activeWsId = state.activeWorkspaceId || state.workspaces[0]?.id || "";
+      const activeWs = state.workspaces.find((w) => w.id === activeWsId) || state.workspaces[0] || null;
       return {
         id,
         workspaces: state.workspaces,
-        activeWorkspaceId: state.activeWorkspaceId || state.workspaces[0]?.id || "",
+        activeWorkspaceId: activeWsId,
+        activeWsCounts: collectWorkspaceAssets(activeWs).counts,
         me: meRes.data || null,
         meError: meRes.error || "",
       };
@@ -351,7 +388,7 @@ function registerStudy({
       if (!ws) return { error: "工作区不存在" };
       state.activeWorkspaceId = ws.id;
       writeStateFile(stateFile, state);
-      return { data: { workspace: ws } };
+      return { data: { workspace: ws, counts: collectWorkspaceAssets(ws).counts } };
     }
 
     if (action === "pickFolder") {
@@ -572,26 +609,16 @@ function registerStudy({
     if (action === "getWorkspaceAssets") {
       const ws = state.workspaces.find((w) => w.id === payload.workspaceId);
       if (!ws) return { error: "工作区不存在" };
-      const scannedDisk = scanLocalWorkspaceAssets(ws.dir);
-      if (ws.scope === "personal") {
-        const personal = readPersonalAssets(ws.dir);
-        const personalKeys = new Set(personal.map((a) => `${a.kind}:${sanitizeSlug(a.slug || a.title, a.kind)}`));
-        const extras = scannedDisk.filter((x) => !personalKeys.has(x.key));
-        return { data: { workspace: ws, assets: [...extras, ...personal], backups: [] } };
-      }
-      const manifest = readWorkspaceManifest(ws.dir);
-      const manifestAssets = manifest?.assets || [];
-      const manifestKeys = new Set(manifestAssets.map((a) => `${a.kind}:${sanitizeSlug(a.slug || a.title, a.kind)}`));
-      const extras = scannedDisk.filter((x) => (x.source === "ai_disk" || x.source === "agents_custom") && !manifestKeys.has(x.key));
-      const combined = [...extras, ...manifestAssets];
+      const { assets, fileStatus, backups, manifest, counts } = collectWorkspaceAssets(ws);
       return {
         data: {
           workspace: ws,
-          assets: combined,
-          fileStatus: getLocalFileSyncStatus(ws.dir, manifestAssets),
+          assets,
+          counts,
+          fileStatus,
           revision: manifest?.revision || ws.syncedRevision || 0,
           syncedAt: manifest?.syncedAt || ws.syncedAt || 0,
-          backups: listLocalBackups(ws.dir),
+          backups,
         },
       };
     }
@@ -602,8 +629,30 @@ function registerStudy({
         state.workspaces.find((w) => w.id === state.activeWorkspaceId) ||
         state.workspaces[0];
       if (!ws) return { error: "未找到可用工作区" };
-      const items = scanLocalWorkspaceAssets(ws.dir);
+      const items = scanLocalWorkspaceAssets(ws.dir, { globalAgentsDir: getGlobalAgentsDir() });
       return { data: { workspace: ws, items } };
+    }
+
+    if (action === "saveWorkspaceLocalAsset") {
+      const ws = state.workspaces.find((w) => w.id === payload.workspaceId);
+      if (!ws) return { error: "工作区不存在" };
+      try {
+        const saved = saveLocalAiAsset(ws.dir, payload.asset || {});
+        return { data: { ...saved, counts: collectWorkspaceAssets(ws).counts } };
+      } catch (err) {
+        return { error: err.message || "保存本地内容失败" };
+      }
+    }
+
+    if (action === "deleteWorkspaceLocalAsset") {
+      const ws = state.workspaces.find((w) => w.id === payload.workspaceId);
+      if (!ws) return { error: "工作区不存在" };
+      try {
+        const res = deleteLocalAiAsset(ws.dir, payload.assetKey || payload.assetId);
+        return { data: { ...res, counts: collectWorkspaceAssets(ws).counts } };
+      } catch (err) {
+        return { error: err.message || "删除本地内容失败" };
+      }
     }
 
     if (action === "collabUploadSelectedToTeam") {

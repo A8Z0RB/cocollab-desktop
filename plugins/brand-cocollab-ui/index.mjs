@@ -510,14 +510,14 @@ export function apply(ctx) {
     };
 
     const KIND_CAT_ZH = { rule: "规范与要求", skill: "方法与流程", workflow: "方法与流程", doc: "资料与模板", link: "资料与模板（外链）" };
-    const SRC_ZH = { ai_disk: "本地/AI新建", agents_custom: "AGENTS.md自定义", personal: "个人工作区", team_synced: "团队已同步" };
+    const SRC_ZH = { ai_disk: "本地/AI新建", agents_custom: "AGENTS.md自定义", personal: "个人工作区", global_skill: "本机全局方法", global_rule: "本机全局规范", team_synced: "团队已同步" };
 
     // 1. List existing local rules, methods/workflows, docs & joined teams
     scope.tools.register(
       defineTool({
         name: "collab_list_assets",
         description:
-          "列出当前工作区中所有现有的「规范与要求」「方法与流程」「资料与模板」（包括本地 .agents/skills、.cocollab/rules 和 AGENTS.md 自定义规范），以及用户当前已加入的团队列表。",
+          "列出当前工作区与本机全局目录中所有现有的「规范与要求列表」「方法与流程列表」「资料与模板列表」（包括本地 .agents/skills、全局 skills、.cocollab/rules 和 AGENTS.md 自定义规范），以及用户当前已加入的团队列表。",
         parameters: {
           type: "object",
           properties: {
@@ -538,7 +538,7 @@ export function apply(ctx) {
         async execute(args, exec) {
           const wsDir = resolveSessionWsDir(exec);
           const cat = String(args?.category || "all").toLowerCase();
-          const all = workspaceSync.scanLocalWorkspaceAssets(wsDir);
+          const all = workspaceSync.scanLocalWorkspaceAssets(wsDir, { globalAgentsDir: getCocollabPaths().agentsHome });
           const filtered = all.filter((x) => cat === "all" || !cat || x.group === cat || x.kind === cat);
           const manifest = workspaceSync.readWorkspaceManifest(wsDir);
 
@@ -546,14 +546,23 @@ export function apply(ctx) {
           if (manifest?.scope === "team") {
             lines.push(`所属团队：${manifest.teamName}（teamId: ${manifest.teamId}，本地同步至第 ${manifest.revision || 0} 次变更）`);
           }
-          lines.push(`\n本机已有内容（共 ${filtered.length} 项）：`);
-          if (filtered.length === 0) {
-            lines.push("- （暂无；可使用 collab_save_local_asset 创建新的规范或方法与流程）");
-          } else {
-            for (const item of filtered) {
-              lines.push(
-                `- [${KIND_CAT_ZH[item.kind] || item.kind} | ${SRC_ZH[item.source] || item.source}] ${item.title}（标识: ${item.slug}，路径: ${item.relPath}）${item.description ? ` — ${item.description}` : ""}`
-              );
+          const groups = [
+            ["rule", "一、本地规范列表（规范与要求）"],
+            ["method", "二、本地方法与流程列表（Skills / 流程）"],
+            ["material", "三、本地资料与模板列表"],
+          ];
+          for (const [gKey, gTitle] of groups) {
+            if (cat !== "all" && cat && cat !== gKey && !(gKey === "method" && (cat === "skill" || cat === "workflow"))) continue;
+            const bucket = filtered.filter((x) => x.group === gKey);
+            lines.push(`\n${gTitle}（${bucket.length} 项）：`);
+            if (bucket.length === 0) {
+              lines.push("- （暂无；可使用 collab_save_local_asset 创建）");
+            } else {
+              for (const item of bucket) {
+                lines.push(
+                  `- [${SRC_ZH[item.source] || item.source}] ${item.title}（标识: ${item.slug}，路径: ${item.relPath}）${item.description ? ` — ${item.description}` : ""}`
+                );
+              }
             }
           }
 
@@ -677,7 +686,7 @@ export function apply(ctx) {
             throw new Error(`未匹配到目标团队「${args?.team || ""}」，可选团队：${activeTeams.map((t) => t.name).join("、")}`);
           }
 
-          const local = workspaceSync.scanLocalWorkspaceAssets(wsDir);
+          const local = workspaceSync.scanLocalWorkspaceAssets(wsDir, { globalAgentsDir: getCocollabPaths().agentsHome });
           const okNames = [];
           const failMsgs = [];
           const note = String(args?.note || "").trim().slice(0, 240);

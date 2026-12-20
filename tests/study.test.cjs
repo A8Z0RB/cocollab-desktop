@@ -285,6 +285,70 @@ test("scanLocalWorkspaceAssets discovers AI-created skills, rules, and custom AG
   assert.equal(fs.existsSync(path.join(dir, saved.relPath)), false);
 });
 
+test("local rules in team workspace sync into AGENTS.md LOCAL_RULES block, survive team sync, and global skills are scanned", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ws-local-rules-"));
+  const globalDir = fs.mkdtempSync(path.join(os.tmpdir(), "ws-global-agents-"));
+  t.after(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(globalDir, { recursive: true, force: true });
+  });
+  const {
+    scanLocalWorkspaceAssets,
+    saveLocalAiAsset,
+    deleteLocalAiAsset,
+    LOCAL_RULES_START,
+  } = require("../electron/workspace-sync.cjs");
+
+  // Seed a global installed skill
+  const gSkillDir = path.join(globalDir, "skills", "paper-polish");
+  fs.mkdirSync(gSkillDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(gSkillDir, "SKILL.md"),
+    '---\nname: "paper-polish"\ndescription: "润色学术论文"\n---\n\n# 学术论文润色法\n\n逐段检查主谓一致与术语统一。\n',
+    "utf8"
+  );
+
+  // Team workspace initial sync
+  syncManagedAssets(
+    dir,
+    [{ id: "tr1", kind: "rule", slug: "team-norm", title: "团队统一规范", version: 1, content: "使用三线表" }],
+    { scope: "team", workspaceName: "实验区", teamId: "t1", teamName: "材料组", revision: 1 }
+  );
+
+  // User adds a local rule inside this team workspace
+  const savedRule = saveLocalAiAsset(dir, {
+    category: "rule",
+    title: "个人代码注释习惯",
+    description: "中文注释关键公式",
+    content: "所有物理公式上方必须用中文注明单位。",
+  });
+  let agents = fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8");
+  assert.ok(agents.includes(LOCAL_RULES_START));
+  assert.match(agents, /个人代码注释习惯/);
+  assert.match(agents, /注明单位/);
+
+  // Subsequent team sync updates team rule to v2, local rule block survives intact!
+  syncManagedAssets(
+    dir,
+    [{ id: "tr1", kind: "rule", slug: "team-norm", title: "团队统一规范", version: 2, content: "使用标准三线表和国际单位制" }],
+    { scope: "team", workspaceName: "实验区", teamId: "t1", teamName: "材料组", revision: 2 }
+  );
+  agents = fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8");
+  assert.match(agents, /国际单位制/);
+  assert.match(agents, /个人代码注释习惯/);
+
+  // Scanner finds workspace local rule + team rule + global skill, and does NOT duplicate LOCAL_RULES into agents_custom
+  const scanned = scanLocalWorkspaceAssets(dir, { globalAgentsDir: globalDir });
+  assert.ok(scanned.some((x) => x.source === "ai_disk" && x.kind === "rule" && x.title === "个人代码注释习惯"));
+  assert.ok(scanned.some((x) => x.source === "global_skill" && x.kind === "skill" && x.title === "学术论文润色法"));
+  assert.equal(scanned.some((x) => x.source === "agents_custom"), false);
+
+  // Deleting local rule removes LOCAL_RULES block cleanly
+  deleteLocalAiAsset(dir, savedRule.asset.id);
+  agents = fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8");
+  assert.equal(agents.includes(LOCAL_RULES_START), false);
+});
+
 test("owner isolates accounts by gateway origin and identity", () => {
   const a = owner({ gatewayOrigin: "https://a.example", username: "alice", apiKey: "k1" });
   const b = owner({ gatewayOrigin: "https://a.example", username: "bob", apiKey: "k2" });
