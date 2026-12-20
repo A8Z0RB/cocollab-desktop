@@ -32,8 +32,11 @@
     return n + " B";
   };
 
-  const KIND_LABELS = { skill: "方法 Skill", workflow: "工作流", rule: "规范", doc: "文档", link: "外链资料", file: "专业文件" };
-  const KIND_BADGE = { skill: "badge", workflow: "badge ok", rule: "badge warn", doc: "badge muted", link: "badge ok", file: "badge" };
+  const KIND_LABELS = { rule: "规范与要求", skill: "方法与流程", workflow: "方法与流程", doc: "资料与模板", link: "资料与模板", file: "资料与模板" };
+  const KIND_BADGE = { rule: "badge warn", skill: "badge", workflow: "badge", doc: "badge muted", link: "badge ok", file: "badge muted" };
+  const GROUP_LABELS = { rule: "规范与要求", method: "方法与流程", material: "资料与模板" };
+  const assetGroup = (k) => (k === "rule" ? "rule" : k === "skill" || k === "workflow" ? "method" : "material");
+  const matchesGroup = (k, g) => !g || assetGroup(k) === g || k === g;
   const ROLE_LABELS = { owner: "负责人 / 导师", admin: "管理员", member: "成员" };
 
   const STORAGE_PRESETS = {
@@ -691,7 +694,7 @@
         return `<div class="card white">
           <div class="row wrap">
             <span class="${KIND_BADGE[a.kind] || "badge"}">${KIND_LABELS[a.kind] || a.kind}</span>
-            ${isLink && lm.provider ? `<span class="badge muted">${esc(lm.provider)}</span>` : ""}
+            ${isFile ? '<span class="badge muted">附件</span>' : isLink ? `<span class="badge muted">${esc(lm.provider || "外链")}</span>` : a.kind === "doc" ? '<span class="badge muted">文本</span>' : ""}
             ${
               isFile && fst
                 ? fst.downloaded
@@ -763,7 +766,7 @@
         area.innerHTML = `${topBar}<h1>工作区资料</h1><div class="note">未找到工作区。</div>`;
       } else {
         const isTeam = ws.scope === "team";
-        const filtered = state.wsAssetsList.filter((a) => !state.wsAssetsKind || a.kind === state.wsAssetsKind);
+        const filtered = state.wsAssetsList.filter((a) => matchesGroup(a.kind, state.wsAssetsKind));
         const teams = (state.me?.teams || []).filter((t) => !t.archived);
         const fileAssets = state.wsAssetsList.filter((a) => a.kind === "file");
         const unpulledCount = fileAssets.filter((a) => !state.wsFileStatus[a.id]?.downloaded || state.wsFileStatus[a.id]?.outdated).length;
@@ -809,14 +812,14 @@
                    <button data-do="toggleWsAutoSync" data-wid="${esc(ws.id)}">${ws.autoSyncText ? "改为：更新前先询问我" : "开启：规范/Skills 自动同步"}</button>
                    <button data-do="toggleWsPin" data-wid="${esc(ws.id)}">${ws.pinned ? "解除版本锁定" : "锁定当前版本"}</button>
                    <button data-do="openTeamDetail" data-tid="${esc(ws.teamId)}">打开所属团队</button>`
-                : `<button class="primary" data-do="openNewPersonalAsset" data-wid="${esc(ws.id)}">＋ 新建方法 / 流程 / 规范 / 文档</button>
+                : `<button class="primary" data-do="openNewPersonalAsset" data-wid="${esc(ws.id)}">＋ 新建规范 / 方法 / 资料</button>
                    <button data-do="openHub">从学校公共区下载</button>`
             }
             <button class="plain" data-do="archiveWs" data-wid="${esc(ws.id)}" data-arch="${ws.archived ? "0" : "1"}">${ws.archived ? "恢复此工作区" : "归档工作区（保留本地文件）"}</button>
           </div>
           ${
             isTeam
-              ? `<div class="note"><strong>两层同步说明</strong>：方法（Skills）、工作流、规范、文档与外链属于「AI 协作层」，轻量且可随时回档；专业大文件默认只同步目录索引（AI 可知晓位置，不占网盘流量），需要哪份就在下方点「拉取到本工作区」。</div>`
+              ? `<div class="note"><strong>三大类与按需同步</strong>：<strong>规范与要求</strong>（始终约束 AI）、<strong>方法与流程</strong>（遇到任务时 AI 按需调用）、<strong>资料与模板</strong>（文本与外链直达，大附件默认同步目录索引、需要哪份再点拉取，不浪费网盘流量）。</div>`
               : ""
           }
           ${
@@ -835,10 +838,10 @@
               : ""
           }
           <div class="chip-bar">
-            ${["", "skill", "workflow", "rule", "doc", "link", "file"]
+            ${["", "rule", "method", "material"]
               .map(
-                (k) =>
-                  `<button class="chip ${state.wsAssetsKind === k ? "active" : ""}" data-do="wsKind" data-kind="${k}">${k ? KIND_LABELS[k] : "全部"} (${k ? state.wsAssetsList.filter((a) => a.kind === k).length : state.wsAssetsList.length})</button>`
+                (g) =>
+                  `<button class="chip ${state.wsAssetsKind === g ? "active" : ""}" data-do="wsKind" data-kind="${g}">${g ? GROUP_LABELS[g] : "全部"} (${g ? state.wsAssetsList.filter((a) => matchesGroup(a.kind, g)).length : state.wsAssetsList.length})</button>`
               )
               .join("")}
           </div>
@@ -909,32 +912,30 @@
         let tabBody = "";
 
         if (state.teamTab === "assets") {
-          const list = (t.assets || []).filter((a) => !state.teamAssetKind || a.kind === state.teamAssetKind);
+          const list = (t.assets || []).filter((a) => matchesGroup(a.kind, state.teamAssetKind));
           tabBody = `
             <div class="row wrap" style="margin-bottom:8px">
               <div class="chip-bar grow" style="margin:0">
-                ${["", "skill", "workflow", "rule", "doc", "link", "file"]
+                ${["", "rule", "method", "material"]
                   .map(
-                    (k) =>
-                      `<button class="chip ${state.teamAssetKind === k ? "active" : ""}" data-do="teamAssetKind" data-kind="${k}">${k ? KIND_LABELS[k] : "全部"} (${k ? (t.assets || []).filter((a) => a.kind === k).length : (t.assets || []).length})</button>`
+                    (g) =>
+                      `<button class="chip ${state.teamAssetKind === g ? "active" : ""}" data-do="teamAssetKind" data-kind="${g}">${g ? GROUP_LABELS[g] : "全部"} (${g ? (t.assets || []).filter((a) => matchesGroup(a.kind, g)).length : (t.assets || []).length})</button>`
                   )
                   .join("")}
               </div>
               ${
                 !t.archived
                   ? t.isAdmin
-                    ? `<button class="primary" data-do="openNewTeamAsset" data-tid="${esc(t.id)}">＋ 发布文本资料</button>
-                       <button data-do="openNewTeamLink" data-tid="${esc(t.id)}">＋ 添加网盘/文档外链</button>
-                       <button data-do="uploadTeamFile" data-tid="${esc(t.id)}" data-sub="0">＋ 上传专业文件</button>`
-                    : `<button class="primary" data-do="openSubmitTeamAsset" data-tid="${esc(t.id)}">＋ 投稿文本资料</button>
-                       <button data-do="openSubmitTeamLink" data-tid="${esc(t.id)}">＋ 投稿网盘外链</button>
-                       <button data-do="uploadTeamFile" data-tid="${esc(t.id)}" data-sub="1">＋ 投稿专业文件</button>`
+                    ? `<button class="primary" data-do="openNewTeamAsset" data-tid="${esc(t.id)}">＋ 发布规范 / 方法 / 资料</button>
+                       <button data-do="uploadTeamFile" data-tid="${esc(t.id)}" data-sub="0">＋ 上传附件文件</button>`
+                    : `<button class="primary" data-do="openSubmitTeamAsset" data-tid="${esc(t.id)}">＋ 投稿规范 / 方法 / 资料</button>
+                       <button data-do="uploadTeamFile" data-tid="${esc(t.id)}" data-sub="1">＋ 投稿附件文件</button>`
                   : ""
               }
             </div>
             ${
               !t.storage?.configured
-                ? `<div class="note">纯文本方法/规范/文档与「网盘/文档外链」（飞书、腾讯文档、夸克/百度网盘）均<strong>零配置开箱即用</strong>。如需自动同步 PDF、Word、PPT、图纸等专业文件到本地，可在「成员与设置 → 团队自有存储」接入免费的<strong>坚果云 WebDAV</strong>、<strong>缤纷云（50GB免费）</strong>或<strong>七牛云（10GB免费）</strong>。</div>`
+                ? `<div class="note"><strong>规范与要求</strong>、<strong>方法与流程</strong>以及<strong>文本/网盘外链资料</strong>均零配置开箱即用。如需上传 Word / PDF / PPT / 图纸等本地附件，可在「成员与设置 → 团队自有存储」接入免费的<strong>坚果云 WebDAV</strong>、<strong>缤纷云（50GB免费）</strong>或<strong>七牛云（10GB免费）</strong>。</div>`
                 : ""
             }
             ${renderAssetCards(list, {
@@ -1333,13 +1334,13 @@
           <div class="row wrap">
             <div class="grow">
               <h1 style="margin-bottom:4px">全校公共资源区</h1>
-              <small>浏览全校师生与课题组分享的方法（Skills）、工作流、规范与文档，一键下载到个人工作区或团队。</small>
+              <small>浏览全校师生与课题组分享的规范与要求、方法与流程、资料与模板，一键下载到个人工作区或团队。</small>
             </div>
             <button data-do="refreshHub" ${state.hubLoading ? "disabled" : ""}>${state.hubLoading ? "加载中…" : "刷新"}</button>
             <button class="primary" data-do="openPublishHub">＋ 发布到公共区</button>
           </div>
           <div class="row" style="margin-top:10px">
-            <input class="grow" id="inpHubQ" type="search" value="${esc(state.hubQ)}" placeholder="搜索方法、工作流、规范、文档或标签…">
+            <input class="grow" id="inpHubQ" type="search" value="${esc(state.hubQ)}" placeholder="搜索规范、方法与流程、资料模板或标签…">
             <button class="primary" data-do="hubSearch">搜索</button>
           </div>
           <div class="chip-bar">
@@ -1347,7 +1348,7 @@
             ${allSchools.map((sc) => { const cnt = schools.find((x) => x.name === sc)?.count; return `<button class="chip ${state.hubSchool === sc ? "active" : ""}" data-do="hubSchool" data-school="${esc(sc)}">${esc(sc)}${cnt != null ? ` (${cnt})` : ""}</button>`; }).join("")}
           </div>
           <div class="chip-bar">
-            ${["", "skill", "workflow", "rule", "doc"].map((k) => `<button class="chip ${state.hubKind === k ? "active" : ""}" data-do="hubKind" data-kind="${k}">${k ? KIND_LABELS[k] : "全部类型"}</button>`).join("")}
+            ${["", "rule", "method", "material"].map((g) => `<button class="chip ${state.hubKind === g ? "active" : ""}" data-do="hubKind" data-kind="${g}">${g ? GROUP_LABELS[g] : "全部类型"}</button>`).join("")}
             <span style="width:12px"></span>
             <button class="chip ${state.hubSort === "latest" ? "active" : ""}" data-do="hubSort" data-sort="latest">最新发布</button>
             <button class="chip ${state.hubSort === "popular" ? "active" : ""}" data-do="hubSort" data-sort="popular">最多下载</button>
@@ -1418,16 +1419,30 @@
         }</small>
         <div class="card white">
           ${ed.mode === "team_submit" && !ed.teamId ? `<label class="field">目标团队<select id="edTeamId">${teams.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("")}</select></label>` : ""}
-          <label class="field">资料类型
-            <select id="edKind" ${a.id || ed.mode === "resubmit" ? "disabled" : ""}>
-              <option value="skill" ${a.kind === "skill" ? "selected" : ""}>方法 Skill（AI 可自动调用）</option>
-              <option value="workflow" ${a.kind === "workflow" ? "selected" : ""}>工作流（标准步骤流程）</option>
-              <option value="rule" ${a.kind === "rule" ? "selected" : ""}>规范（自动约束工作区对话）</option>
-              <option value="doc" ${a.kind === "doc" ? "selected" : ""}>文档（参考指南 / 文本资料）</option>
-              ${["team_direct", "team_submit", "resubmit"].includes(ed.mode) ? `<option value="link" ${a.kind === "link" ? "selected" : ""}>外链资料（飞书/腾讯文档/夸克/百度网盘·零配置）</option>` : ""}
+          ${(() => {
+            const initCat = assetGroup(a.kind || "skill");
+            const canLink = ["team_direct", "team_submit", "resubmit"].includes(ed.mode);
+            const initCarrier = a.kind === "link" ? "link" : "doc";
+            return `
+          <label class="field">分类（按 AI 与团队使用方式）
+            <select id="edCategory" ${a.id || ed.mode === "resubmit" ? "disabled" : ""}>
+              <option value="rule" ${initCat === "rule" ? "selected" : ""}>规范与要求 — 每次对话都要遵守的规矩（始终生效）</option>
+              <option value="method" ${initCat === "method" ? "selected" : ""}>方法与流程 — 做某类任务的步骤与套路（AI 按需调用）</option>
+              <option value="material" ${initCat === "material" ? "selected" : ""}>资料与模板 — 供查阅或套用的文档 / 网盘外链</option>
             </select>
           </label>
-          <label class="field">标题<input id="edTitle" maxlength="80" value="${esc(a.title || "")}" placeholder="例如：实验数据误差分析方法 / 2026国赛数据集网盘"></label>
+          ${
+            canLink
+              ? `<label class="field" id="edCarrierBox" style="display:${initCat === "material" ? "block" : "none"}">资料形式
+                  <select id="edCarrier" ${a.id || ed.mode === "resubmit" ? "disabled" : ""}>
+                    <option value="doc" ${initCarrier === "doc" ? "selected" : ""}>在线文本资料（Markdown / 说明文档）</option>
+                    <option value="link" ${initCarrier === "link" ? "selected" : ""}>网盘 / 在线文档外链（飞书、腾讯文档、夸克/百度网盘·零配置）</option>
+                  </select>
+                </label>`
+              : ""
+          }`;
+          })()}
+          <label class="field">标题<input id="edTitle" maxlength="80" value="${esc(a.title || "")}" placeholder="例如：课题组论文格式规范 / 文献精读三步法 / 国赛数据集网盘"></label>
           ${ed.mode === "hub_publish" ? `<label class="field">所属学校<input id="edSchool" maxlength="40" value="${esc(ed.school || state.me?.user?.school || "")}" placeholder="例如：青岛理工大学"></label>` : ""}
           <div id="edLinkFields" style="display:${a.kind === "link" ? "block" : "none"}">
             <div class="grid2">
@@ -1437,7 +1452,7 @@
           </div>
           <label class="field">一句话说明（选填）<input id="edDesc" maxlength="240" value="${esc(a.description || "")}" placeholder="简述适用场景与作用"></label>
           <label class="field">标签（选填，空格分隔）<input id="edTags" maxlength="80" value="${esc(Array.isArray(a.tags) ? a.tags.join(" ") : a.tags || "")}" placeholder="例如：实验报告 论文 规范"></label>
-          <label class="field"><span id="edContentLabel">${a.kind === "link" ? "使用说明与备注（选填）" : "正文内容"}</span><textarea id="edContent" rows="${a.kind === "link" ? "5" : "12"}" placeholder="${a.kind === "link" ? "选填：例如解压步骤、目录放置位置或文档阅读提示…" : "编写方法指令、流程步骤、规范细则或文档正文…"}">${esc(a.content || "")}</textarea></label>
+          <label class="field"><span id="edContentLabel">${a.kind === "link" ? "使用说明与备注（选填）" : "正文内容"}</span><textarea id="edContent" rows="${a.kind === "link" ? "5" : "12"}" placeholder="${a.kind === "link" ? "选填：例如解压步骤、目录放置位置或文档阅读提示…" : "编写规范细则、操作步骤方法或参考资料正文…"}">${esc(a.content || "")}</textarea></label>
           ${
             ed.mode === "team_direct" || ed.mode === "team_submit" || ed.mode === "resubmit"
               ? `<label class="field">${ed.mode === "team_direct" ? "本次变更说明（记入历史版本，选填）" : "给导师/管理员的修改说明（选填）"}<input id="edNote" maxlength="240" value="${esc(ed.note || "")}" placeholder="例如：补充了新款仪器的校准要求"></label>`
@@ -1460,21 +1475,25 @@
           </div>
         </div>
       `;
-      const kindSel = area.querySelector("#edKind");
-      if (kindSel) {
-        kindSel.onchange = () => {
-          const isLk = kindSel.value === "link";
-          const lf = area.querySelector("#edLinkFields");
-          const lbl = area.querySelector("#edContentLabel");
-          const ta = area.querySelector("#edContent");
-          if (lf) lf.style.display = isLk ? "block" : "none";
-          if (lbl) lbl.textContent = isLk ? "使用说明与备注（选填）" : "正文内容";
-          if (ta) {
-            ta.rows = isLk ? 5 : 12;
-            ta.placeholder = isLk ? "选填：例如解压步骤、目录放置位置或文档阅读提示…" : "编写方法指令、流程步骤、规范细则或文档正文…";
-          }
-        };
-      }
+      const catSel = area.querySelector("#edCategory");
+      const carSel = area.querySelector("#edCarrier");
+      const syncEditorFields = () => {
+        const cat = catSel?.value || "method";
+        const cBox = area.querySelector("#edCarrierBox");
+        if (cBox) cBox.style.display = cat === "material" ? "block" : "none";
+        const isLk = cat === "material" && carSel?.value === "link";
+        const lf = area.querySelector("#edLinkFields");
+        const lbl = area.querySelector("#edContentLabel");
+        const ta = area.querySelector("#edContent");
+        if (lf) lf.style.display = isLk ? "block" : "none";
+        if (lbl) lbl.textContent = isLk ? "使用说明与备注（选填）" : "正文内容";
+        if (ta) {
+          ta.rows = isLk ? 5 : 12;
+          ta.placeholder = isLk ? "选填：例如解压步骤、目录放置位置或文档阅读提示…" : "编写规范细则、操作步骤方法或参考资料正文…";
+        }
+      };
+      if (catSel) catSel.onchange = syncEditorFields;
+      if (carSel) carSel.onchange = syncEditorFields;
     } else if (state.page === "profile") {
       area.innerHTML = `
         ${topBar}
@@ -1994,7 +2013,18 @@
         case "doSaveEditor": {
           const ed = state.editor;
           const area = b.closest(".page");
-          const kind = area.querySelector("#edKind")?.value || ed.asset?.kind || "skill";
+          const cat = area.querySelector("#edCategory")?.value || assetGroup(ed.asset?.kind || "skill");
+          const carrier = area.querySelector("#edCarrier")?.value || (ed.asset?.kind === "link" ? "link" : "doc");
+          const kind =
+            cat === "rule"
+              ? "rule"
+              : cat === "method"
+                ? ed.asset?.kind === "workflow"
+                  ? "workflow"
+                  : "skill"
+                : carrier === "link"
+                  ? "link"
+                  : "doc";
           const title = area.querySelector("#edTitle")?.value.trim() || "";
           const description = area.querySelector("#edDesc")?.value.trim() || "";
           const tags = area.querySelector("#edTags")?.value.trim() || "";

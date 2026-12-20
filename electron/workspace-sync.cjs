@@ -25,7 +25,7 @@ const NOTICE_START = "<!-- COCOLLAB:UPDATE_NOTICE:START -->";
 const NOTICE_END = "<!-- COCOLLAB:UPDATE_NOTICE:END -->";
 const VALID_KINDS = new Set(["skill", "workflow", "rule", "doc", "file", "link"]);
 const MAX_LOCAL_BACKUPS = 5;
-const KIND_ZH = { skill: "方法", workflow: "工作流", rule: "规范", doc: "文档", link: "外链", file: "专业文件" };
+const KIND_ZH = { rule: "规范", skill: "方法与流程", workflow: "方法与流程", doc: "资料与模板", link: "外链资料", file: "附件模板" };
 
 function fmtBytesShort(n) {
   if (!n) return "";
@@ -100,7 +100,7 @@ function buildAgentsManagedBlock(assets, meta = {}) {
   lines.push("- 以下受管区块由 Cocollab 自动同步，请在区块外部编写你的个人补充说明。");
 
   if (rules.length) {
-    lines.push("\n## 工作区规范（必须遵守）");
+    lines.push("\n## 一、规范与要求（每次对话始终遵守）");
     for (const r of rules) {
       lines.push(`\n### ${r.title}`);
       if (r.description) lines.push(`> ${r.description}`);
@@ -108,54 +108,48 @@ function buildAgentsManagedBlock(assets, meta = {}) {
     }
   }
 
-  if (workflows.length) {
-    lines.push("\n## 标准工作流程");
-    lines.push("当用户提到以下流程或任务场景时，请先读取对应流程文档并按步骤执行：");
-    for (const w of workflows) {
-      lines.push(`- **${w.title}**（\`.cocollab/workflows/${w.slug}.md\`）：${w.description || "标准化执行流程"}`);
-    }
-  }
-
-  if (docs.length) {
-    lines.push("\n## 共享文本资料");
-    lines.push("以下参考资料已同步到本地目录，需要时直接读取对应文件，不要臆造内容：");
-    for (const d of docs) {
-      lines.push(`- **${d.title}**（\`.cocollab/docs/${d.slug}.md\`）：${d.description || "团队参考资料"}`);
-    }
-  }
-
-  if (links.length) {
-    lines.push("\n## 共享外链与网盘资料");
-    lines.push("以下外部在线文档与网盘资料已同步索引至 `.cocollab/links/`，需要时可查阅对应链接与提取码：");
-    for (const l of links) {
-      const lm = l.linkMeta || {};
-      const prov = lm.provider ? `[${lm.provider}] ` : "";
-      const code = lm.extractCode ? `（提取码：${lm.extractCode}）` : "";
-      lines.push(`- **${prov}${l.title}**（\`.cocollab/links/${l.slug}.md\`）：${lm.url || ""}${code}${l.description ? ` — ${l.description}` : ""}`);
-    }
-  }
-
-  if (files.length) {
-    lines.push("\n## 共享专业文件与模板（支持按需拉取）");
-    lines.push("以下专业附件已索引到本工作区；已同步到本地的可直接查看或加工，未下载的可提示用户在工作区资料中一键拉取（切勿臆造未下载文件的内容）：");
-    const statusMap = meta.fileStatus || {};
-    for (const f of files) {
-      const fname = sanitizeFileName(f.fileMeta?.fileName || f.title);
-      const st = statusMap[f.id];
-      const sizeStr = f.fileMeta?.sizeBytes ? `，${fmtBytesShort(f.fileMeta.sizeBytes)}` : "";
-      const stateTag = st?.downloaded
-        ? st.outdated
-          ? `本地为旧版 \`.cocollab/files/${fname}\`，云端有新版`
-          : `已同步本地 \`.cocollab/files/${fname}\``
-        : `云端索引，尚未下载到本地${sizeStr}`;
-      lines.push(`- **${f.title}**（${stateTag}）：${f.description || "专业附件文件"}`);
-    }
-  }
-
-  if (skills.length) {
-    lines.push("\n## 已启用的方法（Skills）");
+  if (skills.length || workflows.length) {
+    lines.push("\n## 二、方法与流程（遇到对应任务时按需调用）");
     for (const s of skills) {
-      lines.push(`- \`${s.slug}\`（${s.title}）：${s.description || "已同步至 .agents/skills/"}`);
+      lines.push(`- \`${s.slug}\`（**${s.title}**）：${s.description || "已同步至 .agents/skills/"}`);
+    }
+    for (const w of workflows) {
+      lines.push(`- **${w.title}**（\`.cocollab/workflows/${w.slug}.md\`）：${w.description || "标准化执行步骤"}`);
+    }
+  }
+
+  if (docs.length || links.length || files.length) {
+    lines.push("\n## 三、资料与模板（参考文档 / 外链 / 专业附件）");
+    if (docs.length) {
+      lines.push("\n### 在线文本资料");
+      for (const d of docs) {
+        lines.push(`- **${d.title}**（\`.cocollab/docs/${d.slug}.md\`）：${d.description || "参考资料"}`);
+      }
+    }
+    if (links.length) {
+      lines.push("\n### 网盘与在线文档外链");
+      for (const l of links) {
+        const lm = l.linkMeta || {};
+        const prov = lm.provider ? `[${lm.provider}] ` : "";
+        const code = lm.extractCode ? `（提取码：${lm.extractCode}）` : "";
+        lines.push(`- **${prov}${l.title}**（\`.cocollab/links/${l.slug}.md\`）：${lm.url || ""}${code}${l.description ? ` — ${l.description}` : ""}`);
+      }
+    }
+    if (files.length) {
+      lines.push("\n### 专业附件与模板（支持按需拉取）");
+      lines.push("已同步到本地的可直接读取或基于副本加工；尚未下载到本地的可提示用户在工作区资料中一键拉取（切勿臆造未下载文件的内容）：");
+      const statusMap = meta.fileStatus || {};
+      for (const f of files) {
+        const fname = sanitizeFileName(f.fileMeta?.fileName || f.title);
+        const st = statusMap[f.id];
+        const sizeStr = f.fileMeta?.sizeBytes ? `，${fmtBytesShort(f.fileMeta.sizeBytes)}` : "";
+        const stateTag = st?.downloaded
+          ? st.outdated
+            ? `本地为旧版 \`.cocollab/files/${fname}\`，云端有新版`
+            : `已同步本地 \`.cocollab/files/${fname}\``
+          : `云端索引，尚未下载到本地${sizeStr}`;
+        lines.push(`- **${f.title}**（${stateTag}）：${f.description || "专业附件文件"}`);
+      }
     }
   }
 

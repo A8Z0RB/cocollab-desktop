@@ -201,19 +201,27 @@ app.whenReady().then(async () => {
   wc.debugger.attach();
   const send = (m, p) => wc.debugger.sendCommand(m, p);
   async function clickAttr(attr, value) {
-    const { root: doc } = await send("DOM.getDocument", { depth: -1, pierce: true });
-    function find(n) {
-      if (n.attributes?.some((x, i) => i % 2 === 0 && x === attr && n.attributes[i + 1] === value)) return n;
-      for (const c of [...(n.children || []), ...(n.shadowRoots || [])]) {
-        const hit = find(c);
-        if (hit) return hit;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const { root: doc } = await send("DOM.getDocument", { depth: -1, pierce: true });
+        function find(n) {
+          if (n.attributes?.some((x, i) => i % 2 === 0 && x === attr && n.attributes[i + 1] === value)) return n;
+          for (const c of [...(n.children || []), ...(n.shadowRoots || [])]) {
+            const hit = find(c);
+            if (hit) return hit;
+          }
+        }
+        const target = find(doc);
+        assert.ok(target, `Missing ${attr}=${value}`);
+        const { object } = await send("DOM.resolveNode", { nodeId: target.nodeId });
+        await send("Runtime.callFunctionOn", { objectId: object.objectId, functionDeclaration: "function(){this.click()}" });
+        await delay(750);
+        return;
+      } catch (err) {
+        if (attempt === 2) throw err;
+        await delay(300);
       }
     }
-    const target = find(doc);
-    assert.ok(target, `Missing ${attr}=${value}`);
-    const { object } = await send("DOM.resolveNode", { nodeId: target.nodeId });
-    await send("Runtime.callFunctionOn", { objectId: object.objectId, functionDeclaration: "function(){this.click()}" });
-    await delay(750);
   }
 
   // 1. Capture personal workspace sidebar

@@ -149,7 +149,7 @@ test("external link assets sync to .cocollab/links and AGENTS.md, and WebDAV aut
   assert.match(linkMd, /https:\/\/pan\.quark\.cn\/s\/demo/);
   assert.match(linkMd, /6666/);
   const agents = fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8");
-  assert.match(agents, /共享外链与网盘资料/);
+  assert.match(agents, /网盘与在线文档外链/);
 
   const payload = Buffer.from("hello-webdav-file");
   const sha = crypto.createHash("sha256").update(payload).digest("hex");
