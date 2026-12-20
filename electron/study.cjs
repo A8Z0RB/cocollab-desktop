@@ -138,7 +138,7 @@ function registerStudy({
   };
 
   function collectWorkspaceAssets(ws) {
-    if (!ws || !ws.dir) return { assets: [], fileStatus: {}, backups: [], counts: { rule: 0, skill: 0, workflow: 0, material: 0 } };
+    if (!ws || !ws.dir) return { assets: [], fileStatus: {}, backups: [], counts: { rule: 0, skill: 0, material: 0 } };
     const scannedDisk = scanLocalWorkspaceAssets(ws.dir, { globalAgentsDir: getGlobalAgentsDir() });
     let combined;
     let fileStatus = {};
@@ -168,11 +168,10 @@ function registerStudy({
       fileStatus = getLocalFileSyncStatus(ws.dir, manifestAssets);
       backups = listLocalBackups(ws.dir);
     }
-    const counts = { rule: 0, skill: 0, workflow: 0, material: 0 };
+    const counts = { rule: 0, skill: 0, material: 0 };
     for (const a of combined) {
       if (a.kind === "rule") counts.rule++;
-      else if (a.kind === "skill") counts.skill++;
-      else if (a.kind === "workflow") counts.workflow++;
+      else if (a.kind === "skill" || a.kind === "workflow") counts.skill++;
       else counts.material++;
     }
     return { assets: combined, fileStatus, backups, manifest, counts };
@@ -729,7 +728,7 @@ function registerStudy({
       try {
         const saved = saveLocalAiAsset(ws.dir, {
           id: target.source === "personal" ? target.id : undefined,
-          category: normalized.kind === "rule" ? "rule" : normalized.kind === "workflow" ? "workflow" : normalized.kind === "doc" ? "doc" : "skill",
+          category: normalized.kind === "rule" ? "rule" : normalized.kind === "doc" ? "doc" : "skill",
           slug: normalized.slug,
           title: normalized.title,
           description: normalized.description,

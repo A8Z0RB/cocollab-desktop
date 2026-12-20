@@ -27,7 +27,7 @@ const LOCAL_RULES_START = "<!-- COCOLLAB:LOCAL_RULES:START -->";
 const LOCAL_RULES_END = "<!-- COCOLLAB:LOCAL_RULES:END -->";
 const VALID_KINDS = new Set(["skill", "workflow", "rule", "doc", "file", "link"]);
 const MAX_LOCAL_BACKUPS = 5;
-const KIND_ZH = { rule: "规范", skill: "Skill", workflow: "工作流", doc: "资料", link: "外链", file: "文件" };
+const KIND_ZH = { rule: "规范", skill: "Skill", workflow: "Skill", doc: "资料", link: "外链", file: "文件" };
 
 function fmtBytesShort(n) {
   if (!n) return "";
@@ -110,22 +110,18 @@ function buildAgentsManagedBlock(assets, meta = {}) {
     }
   }
 
-  if (skills.length) {
-    lines.push("\n## 二、Skills（专业能力模块，遇到对应任务时按需调用）");
+  if (skills.length || workflows.length) {
+    lines.push("\n## 二、Skills（专业能力与步骤流程，遇到对应任务时按需调用）");
     for (const s of skills) {
       lines.push(`- \`${s.slug}\`（**${s.title}**）：${s.description || "已同步至 .agents/skills/"}`);
     }
-  }
-
-  if (workflows.length) {
-    lines.push("\n## 三、工作流（固定多步执行流程，按步骤推进）");
     for (const w of workflows) {
-      lines.push(`- **${w.title}**（\`.cocollab/workflows/${w.slug}.md\`）：${w.description || "标准化多步执行流程"}`);
+      lines.push(`- \`workflow-${w.slug}\`（**${w.title}**，\`.cocollab/workflows/${w.slug}.md\`）：${w.description || "已同步至 .agents/skills/"}`);
     }
   }
 
   if (docs.length || links.length || files.length) {
-    lines.push("\n## 四、资料（参考文档 / 外链 / 专业附件）");
+    lines.push("\n## 三、资料（参考文档 / 外链 / 专业附件）");
     if (docs.length) {
       lines.push("\n### 在线文本资料");
       for (const d of docs) {
@@ -846,19 +842,15 @@ function buildAssetFormatPrompt(item = {}) {
   const catLabel =
     kind === "rule"
       ? "规范（rule）"
-      : kind === "workflow"
-        ? "工作流（workflow）"
-        : kind === "doc"
-          ? "资料（doc）"
-          : "Skill（skill）";
+      : kind === "doc"
+        ? "资料（doc）"
+        : "Skill（skill）";
   const bodyGuide =
     kind === "rule"
       ? "正文用清晰的分点条款写出每次对话必须遵守的规范要求（如 ## 必须遵守 / ## 禁止事项 / ## 示例），保留原意且可直接约束 AI。"
-      : kind === "workflow"
-        ? "正文整理为标准多步骤工作流（包含 ## 适用目标、## 前置准备、## 执行步骤 Step 1/2/3… 每步含具体动作与产出、## 验收标准），保留全部有效步骤。"
-        : kind === "doc"
-          ? "正文整理为结构清晰的 Markdown 参考文档（含标题、要点、模板或示例），保留全部有效信息。"
-          : "正文整理为标准的 Cocollab Skill 能力模块（包含 ## 适用场景与触发条件、## 核心方法与执行细则、## 输入输出约定、## 注意事项），不要在正文中手写 YAML 头（系统会自动生成标准 Frontmatter）。";
+      : kind === "doc"
+        ? "正文整理为结构清晰的 Markdown 参考文档（含标题、要点、模板或示例），保留全部有效信息。"
+        : "正文整理为标准的 Cocollab Skill（包含 ## 适用场景与触发条件、## 执行方法与步骤、## 输入输出约定、## 注意事项），不要在正文中手写 YAML 头（系统会自动生成标准 Frontmatter）。";
   return {
     system: [
       "你是 Cocollab 协作资产格式化助手。你的任务是把用户或 AI 在工作中产出的原始草稿/非标准文件，转换为严格符合 Cocollab 提交标准的 JSON。",
@@ -900,11 +892,9 @@ function parseNormalizedAssetJson(rawText, fallback = {}) {
   const kind =
     fallback.kind === "rule"
       ? "rule"
-      : fallback.kind === "workflow"
-        ? "workflow"
-        : fallback.kind === "doc"
-          ? "doc"
-          : "skill";
+      : fallback.kind === "doc"
+        ? "doc"
+        : "skill";
   return {
     kind,
     slug: fallback.source === "agents_custom" ? sanitizeSlug(title, "rule") : sanitizeSlug(fallback.slug || title, kind),
@@ -977,7 +967,7 @@ function scanLocalWorkspaceAssets(workspaceDir, opts = {}) {
   const isTeamWs = manifest?.scope === "team";
 
   const byKey = new Map();
-  const groupOf = (k) => (k === "rule" ? "rule" : k === "skill" ? "skill" : k === "workflow" ? "workflow" : "material");
+  const groupOf = (k) => (k === "rule" ? "rule" : k === "skill" || k === "workflow" ? "skill" : "material");
 
   const put = (item, { onlyIfAbsent = false } = {}) => {
     const k = `${item.kind}:${item.slug}`;
@@ -1260,11 +1250,9 @@ function saveLocalAiAsset(workspaceDir, input = {}) {
   const kind =
     rawCat === "rule"
       ? "rule"
-      : rawCat === "workflow"
-        ? "workflow"
-        : rawCat === "skill" || rawCat === "method"
-          ? "skill"
-          : "doc";
+      : rawCat === "skill" || rawCat === "workflow" || rawCat === "method"
+        ? "skill"
+        : "doc";
   const title = String(input.title || "").trim().slice(0, 80);
   const content = String(input.content || "").trim();
   const description = String(input.description || "").trim().slice(0, 240);
