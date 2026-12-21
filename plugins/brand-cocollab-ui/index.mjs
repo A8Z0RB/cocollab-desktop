@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { defineTool } from "@deepseek-ai/dsh-tools";
+import { createTeamModelRuntime, isTeamProviderId } from "./team-models.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -293,6 +294,152 @@ export function apply(ctx) {
   });
   ctx.effect(() => disposeHealthRoute, "brand-cocollab-ui: model-health route");
 
+  // ---- Dynamic Workspace-Scoped Team Model API Providers ----
+  let piAiProvidersRef = null;
+  ctx.inject(["piAiProviders"], (scope) => {
+    piAiProvidersRef = scope.get("piAiProviders") || scope.piAiProviders;
+    scope.effect(() => () => {
+      piAiProvidersRef = null;
+    }, "brand-cocollab-ui: piAiProviders ref");
+  });
+
+  const teamModels = createTeamModelRuntime({
+    getGatewayOrigin: () => process.env.COCOLLAB_GATEWAY_ORIGIN || String(process.env.YOURBRAND_API_BASE_URL || "").replace(/\/v1\/?$/i, ""),
+    getCollabToken: () => process.env.COCOLLAB_COLLAB_TOKEN || "",
+    getUserName: () => process.env.COCOLLAB_USER_NAME || "",
+    getPiAiProviders: () => piAiProvidersRef,
+    resolveSessionWorkspaceDir: (session) => {
+      try {
+        const wd = ctx.get("workingDirectory");
+        if (wd && session && typeof wd.get === "function") {
+          const dir = wd.get(session);
+          if (dir) return dir;
+        }
+      } catch {}
+      return "";
+    },
+  });
+  ctx.effect(() => () => teamModels.dispose(), "brand-cocollab-ui: team models lifecycle");
+
+  // Never persist a team-scoped model as the global cross-workspace default model
+  ctx.inject(["agentDefaultModel"], (scope) => {
+    const adm = scope.get("agentDefaultModel");
+    if (adm && typeof adm.saveSelection === "function" && !adm.__cocollabWrappedSave) {
+      const origSave = adm.saveSelection.bind(adm);
+      adm.__cocollabWrappedSave = true;
+      adm.saveSelection = async (next) => {
+        if (next && isTeamProviderId(next.provider)) {
+          return;
+        }
+        return origSave(next);
+      };
+    }
+  });
+
+  // Inject scoped platform gateway token ONLY into memory-backed headers at dispatch time
+  const disposeTeamHeaders = ctx.on("llm-pi-ai/request-headers", (request, headers, next) => {
+    const nextHeaders = next();
+    return teamModels.prepareRequestHeaders(request, nextHeaders);
+  });
+  ctx.effect(() => disposeTeamHeaders, "brand-cocollab-ui: team model auth headers");
+
+  // Verify workspace scope & live access before every model request (zero silent fallback)
+  const disposeTeamReqGuard = ctx.on("agent/request", async (req, next) => {
+    const cfg = await next();
+    const sel = cfg || req?.agent?.model?.current();
+    teamModels.validateBeforeRequest({ modelSelection: sel, session: req?.agent?.session });
+    return cfg;
+  }, { prepend: true });
+  ctx.effect(() => disposeTeamReqGuard, "brand-cocollab-ui: team model request guard");
+
+  // Observe stream errors for instant UI feedback/refresh and ensure no silent fallback
+  const disposeTeamStream = ctx.on("llm/stream", (options, next) => {
+    if (!isTeamProviderId(options?.provider)) return next();
+    const source = next();
+    const sid = options?.sessionId ? String(options.sessionId) : "";
+    const providerId = options.provider;
+    return (async function* () {
+      for await (const chunk of source) {
+        if (chunk?.type === "finish") {
+          if (chunk.reason?.kind === "error") {
+            teamModels.recordStreamFailure(sid, providerId, chunk.reason.failure);
+          } else if (chunk.reason?.kind === "stop" || chunk.reason?.kind === "tool-calls") {
+            teamModels.clearSessionError(sid);
+          }
+        }
+        yield chunk;
+      }
+    })();
+  });
+  ctx.effect(() => disposeTeamStream, "brand-cocollab-ui: team model stream observer");
+
+  // Guard tool execution if active team model declared capabilities.tools === false
+  ctx.inject(["tools"], (scope) => {
+    const disposeTeamToolGuard = scope.tools.guard((execution) => {
+      const sel = execution.agent?.model?.current();
+      if (!sel || !isTeamProviderId(sel.provider)) return undefined;
+      const modelMeta = teamModels.getLiveMeta().get(sel.provider)?.models?.get(sel.model);
+      if (modelMeta && modelMeta.capabilities?.tools === false) {
+        return `当前团队模型「${modelMeta.displayName || modelMeta.modelId}」未启用工具调用支持，请在团队设置中开启或切换支持工具调用的模型。`;
+      }
+      return undefined;
+    });
+    scope.effect(() => disposeTeamToolGuard, "brand-cocollab-ui: team model tools guard");
+  });
+
+  const disposeTeamStatusRoute = ctx.webServer.register({
+    kind: "exact",
+    path: "/api/cocollab/team-models/status",
+    handler: async (req, res) => {
+      if (req.method !== "GET") {
+        res.writeHead(405, { "Content-Type": "application/json" });
+        return res.end(JSON.stringify({ ok: false }));
+      }
+      res.writeHead(200, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+      });
+      res.end(JSON.stringify({ ok: true, ...teamModels.getPublicStatus() }));
+    },
+  });
+  ctx.effect(() => disposeTeamStatusRoute, "brand-cocollab-ui: team-models status route");
+
+  const disposeTeamCtxRoute = ctx.webServer.register({
+    kind: "exact",
+    path: "/api/cocollab/team-models/context",
+    handler: async (req, res) => {
+      const send = (status, payload) => {
+        res.writeHead(status, {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "no-store",
+        });
+        res.end(JSON.stringify(payload));
+      };
+      if (req.method !== "POST") return send(405, { ok: false, error: "Method Not Allowed" });
+      let size = 0;
+      const chunks = [];
+      req.on("data", (c) => {
+        size += c.length;
+        if (size <= 16384) chunks.push(c);
+      });
+      req.on("end", async () => {
+        try {
+          const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+          const status = await teamModels.syncForWorkspace({
+            teamId: body.teamId || "",
+            teamName: body.teamName || "",
+            workspacePath: body.workspacePath || "",
+            force: Boolean(body.force),
+          });
+          send(200, { ok: true, ...status });
+        } catch (err) {
+          send(400, { ok: false, error: err?.message || "sync failed" });
+        }
+      });
+    },
+  });
+  ctx.effect(() => disposeTeamCtxRoute, "brand-cocollab-ui: team-models context route");
+
   // Gate Computer Use tools and system instructions strictly to CUA-capable models & user toggle
   ctx.inject(["tools"], (scope) => {
     const disposeGuard = scope.tools.guard((execution) => {
@@ -457,9 +604,10 @@ export function apply(ctx) {
       try { writeCuaState({ activeModel: clean }); } catch {}
     }
   };
-  const disposeSessionEvt = ctx.on("session/event", (_session, event) => {
+  const disposeSessionEvt = ctx.on("session/event", (session, event) => {
     if (event?.type === "model/selection" && event?.data?.model) {
       syncActiveModel(event.data.model);
+      if (session?.id) teamModels.clearSessionError(session.id);
     } else if (event?.type === "request/header" && event?.data?.header?.config?.model) {
       syncActiveModel(event.data.header.config.model);
     }

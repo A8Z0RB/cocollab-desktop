@@ -200,7 +200,7 @@ app.whenReady().then(async () => {
           branches: [
             { id: "br-mine", assetId: "ta1", parentBranchId: "main", name: "Alice 的补充枝", ownerUid: "101", ownerName: "Alice", ownerAvatarColor: "#365d93", isMine: true, status: "active", baseMainRevisionId: "rev-ta1-v3", baseMainVersion: 3, headRevisionId: "rev-br-1", revisionCount: 1, draft: { title: a.title, description: a.description, content: a.content + "\n补充参考文献格式核对。" }, draftDirty: false, isMerged: false, isStale30d: false, behindMain: false, hasPendingMerge: false, revisions: [{ revisionId: "rev-br-1", seq: 1, note: "补充文献核对", createdAt: Date.now() }], updatedAt: Date.now() },
             { id: "br-bob", assetId: "ta1", parentBranchId: "main", name: "Bob 的公式编号枝", ownerUid: "202", ownerName: "Bob", ownerAvatarColor: "#1b6a4d", isMine: false, status: "pending_merge", baseMainRevisionId: "rev-ta1-v3", baseMainVersion: 3, headRevisionId: "rev-br-bob", revisionCount: 1, derivedFromAuthorName: "Carol", derivedFromRevisionId: "rev-carol-1", draft: { title: a.title, description: a.description, content: a.content + "\n自动校验公式编号连续性。" }, isMerged: false, isStale30d: false, behindMain: false, hasPendingMerge: true, pendingSubmissionId: "sub1", revisions: [], updatedAt: Date.now() },
-            { id: "br-old", assetId: "ta1", parentBranchId: "main", name: "Bob 的三线表枝", ownerUid: "202", ownerName: "Bob", ownerAvatarColor: "#1b6a4d", isMine: false, status: "merged", isMerged: true, isStale30d: false, mergedIntoRevisionId: "rev-ta1-v3", mergedAt: Date.now() - 3600000, updatedAt: Date.now() - 3600000 },
+            { id: "br-old", assetId: "ta1", parentBranchId: "main", name: "Bob 的三线表枝", ownerUid: "202", ownerName: "Bob", ownerAvatarColor: "#1b6a4d", isMine: false, status: "merged", baseMainRevisionId: "rev-ta1-v1", baseMainVersion: 1, headRevisionId: "rev-br-old-1", revisionCount: 1, revisions: [{ revisionId: "rev-br-old-1", seq: 1, note: "补充三线表核对规则", content: a.content, createdAt: Date.now() - 7200000 }], isMerged: true, isStale30d: false, mergedIntoRevisionId: "rev-ta1-v3", mergedAt: Date.now() - 3600000, updatedAt: Date.now() - 3600000 },
           ],
           pendingMerges: [{ id: "sub1" }],
           staleDays: 30,
@@ -286,7 +286,7 @@ app.whenReady().then(async () => {
         const target = find(doc);
         assert.ok(target, `Missing ${attr}=${value}`);
         const { object } = await send("DOM.resolveNode", { nodeId: target.nodeId });
-        await send("Runtime.callFunctionOn", { objectId: object.objectId, functionDeclaration: "function(){this.click()}" });
+        await send("Runtime.callFunctionOn", { objectId: object.objectId, functionDeclaration: 'function(){if(typeof this.click==="function")this.click();else this.dispatchEvent(new MouseEvent("click",{bubbles:true,composed:true}))}' });
         await delay(750);
         return;
       } catch (err) {
@@ -309,15 +309,41 @@ app.whenReady().then(async () => {
   await delay(500);
   await snap("collab-asset-detail");
 
+  // Open per-asset Change History tab with left-to-right branch & merge graph
+  await clickAttr("data-dtab", "commits");
+  await delay(450);
+  await snap("collab-asset-history");
+
+  // Click a branch node in the SVG graph and verify node inspector updates
+  await clickAttr("data-nid", "br:br-mine:rev-br-1");
+  await delay(300);
+  await clickAttr("data-do", "toggleGraphNodeDiff");
+  await delay(300);
+
+  // Switch back to content tab and open forked branch detail, then jump back to graph via viewBranchInGraph
+  await clickAttr("data-dtab", "content");
+  await delay(300);
   await clickAttr("data-do", "openBranchDetail");
   await delay(400);
   await snap("collab-branch-detail");
 
-  await clickAttr("data-do", "backToMainAsset");
-  await delay(300);
+  await clickAttr("data-do", "viewBranchInGraph");
+  await delay(400);
 
   await clickAttr("data-do", "openTeamDetail");
   await delay(400);
+
+  // Verify Team History tab lists per-asset rows and opens directly into asset change graph
+  await clickAttr("data-tab", "history");
+  await delay(400);
+  await snap("collab-team-history");
+  await clickAttr("data-do", "openAssetHistory");
+  await delay(450);
+
+  await clickAttr("data-do", "openTeamDetail");
+  await delay(400);
+  await clickAttr("data-tab", "assets");
+  await delay(300);
 
   await clickAttr("data-do", "openCreateTeamWs");
   // Fill workspace name and click create

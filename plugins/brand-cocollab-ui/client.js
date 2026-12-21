@@ -372,7 +372,20 @@ window.__ModuleLoader__.load({
       const applyHealthDots = () => {
         const menuItems = document.querySelectorAll('[data-model-menu] [role="menuitemradio"]');
         for (const item of menuItems) {
+          const provId = item.querySelector('[data-provider-id]')?.dataset.providerId || '';
           const nameEl = item.querySelector('.cc-model-name');
+          if (provId.startsWith('teamapi-')) {
+            let dot = item.querySelector('.cc-health-dot');
+            if (!dot) {
+              dot = document.createElement('span');
+              if (nameEl && nameEl.parentElement) nameEl.parentElement.insertBefore(dot, nameEl);
+              else item.prepend(dot);
+            }
+            const cls = 'cc-health-dot is-team';
+            if (dot.className !== cls) dot.className = cls;
+            if (dot.getAttribute('title') !== '使用团队模型 API 额度') dot.setAttribute('title', '使用团队模型 API 额度');
+            continue;
+          }
           const rawId = item.querySelector('[data-model-id]')?.dataset.modelId || item.dataset.ccModelId || (nameEl ? nameEl.textContent : item.textContent || '').split(' · ')[0].trim();
           if (!rawId) continue;
           const info = healthMap[rawId] || { status: 'unknown', label: '近期暂无调用记录' };
@@ -412,7 +425,7 @@ window.__ModuleLoader__.load({
         }
 
         const isProtected = (el) =>
-          Boolean(el.closest('[data-message-id], [data-model-menu], [data-provider-id], [data-model-id], [role="menuitemradio"], [role="listbox"], .markdown, pre, code, [contenteditable="true"], textarea, input'));
+          Boolean(el.closest('[data-message-id], [data-model-menu], [data-provider-id], [data-model-id], [data-cc-team-dock], [role="menuitemradio"], [role="listbox"], .markdown, pre, code, [contenteditable="true"], textarea, input'));
 
         // 1. Hide unwanted menu items, buttons, tabs, and mode options
         const actionNodes = document.body.querySelectorAll('[role="menuitem"], [role="option"], [role="tab"], button, a');
@@ -649,11 +662,267 @@ window.__ModuleLoader__.load({
       }
       mount('sidebar.footer.action',({wide})=>jsx(DesktopSeat,{kind:'sidebar',wide}),{id:'cocollab.sidebar',order:-100});
       mount('conversation.hero.options',()=>jsx(DesktopSeat,{kind:'hero'}),{id:'cocollab.hero',order:-50});
-      mount('conversation.input.model.label',({model,placement})=>{
+
+      // ---- Shared Team Model Status Store & Workspace Sync ----
+      const teamListeners = new Set();
+      let teamStatus = { activeTeamId: '', activeTeamName: '', activeWorkspacePath: '', providers: [], quota: null, lastErrors: {} };
+      let teamStatusSeq = 0;
+      const emitTeamStatus = () => {
+        for (const fn of teamListeners) {
+          try { fn(); } catch {}
+        }
+      };
+      const subscribeTeamStatus = (fn) => {
+        teamListeners.add(fn);
+        return () => teamListeners.delete(fn);
+      };
+      const getTeamStatus = () => teamStatus;
+      const applyTeamStatus = (d, seq) => {
+        if (!d || !d.ok || seq < teamStatusSeq) return;
+        teamStatus = {
+          activeTeamId: d.activeTeamId || '',
+          activeTeamName: d.activeTeamName || '',
+          activeWorkspacePath: d.activeWorkspacePath || '',
+          providers: Array.isArray(d.providers) ? d.providers : [],
+          quota: d.quota || null,
+          lastErrors: d.lastErrors || {},
+        };
+        emitTeamStatus();
+      };
+      const pullTeamStatus = () => {
+        const mySeq = ++teamStatusSeq;
+        return fetch('/api/cocollab/team-models/status', { credentials: 'same-origin' })
+          .then((r) => r.json())
+          .then((d) => applyTeamStatus(d, mySeq))
+          .catch(() => {});
+      };
+
+      let lastSyncedWsPath = '';
+      const syncTeamContext = async ({ teamId = '', teamName = '', workspacePath = '', force = false } = {}) => {
+        const mySeq = ++teamStatusSeq;
+        try {
+          const resp = await fetch('/api/cocollab/team-models/context', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ teamId, teamName, workspacePath, force }),
+          });
+          const d = await resp.json().catch(() => null);
+          applyTeamStatus(d, mySeq);
+          const md = ctx.get?.('modelDirectories') || ctx.modelDirectories;
+          if (md?.catalog?.refresh) md.catalog.refresh();
+        } catch {}
+      };
+
+      const onSyncTeamModelsEvent = (ev) => {
+        try {
+          const detail = JSON.parse(ev.detail || '{}');
+          syncTeamContext(detail);
+        } catch {}
+      };
+      document.addEventListener('collab:syncTeamModels', onSyncTeamModelsEvent);
+      pullTeamStatus();
+      const statusPoll = setInterval(pullTeamStatus, 15000);
+      registrations.push(
+        () => document.removeEventListener('collab:syncTeamModels', onSyncTeamModelsEvent),
+        () => clearInterval(statusPoll)
+      );
+
+      const parseTeamProvider = (providerId) => {
+        const s = String(providerId || '');
+        if (!s.startsWith('teamapi-')) return null;
+        const rest = s.slice('teamapi-'.length);
+        const sep = rest.indexOf('--');
+        if (sep <= 0) return null;
+        const teamId = rest.slice(0, sep);
+        const connId = rest.slice(sep + 2);
+        return teamId && connId ? { teamId, connId } : null;
+      };
+
+      const findTeamModelMeta = (providerId, modelId, statusSnap = teamStatus) => {
+        const pv = (statusSnap?.providers || []).find((p) => p.providerId === providerId);
+        if (!pv) return null;
+        const mdl = (pv.models || []).find((m) => m.id === modelId) || null;
+        return { provider: pv, model: mdl };
+      };
+
+      function ModelLabel({ provider, model, placement }) {
+        const tState = React.useSyncExternalStore(subscribeTeamStatus, getTeamStatus);
+        if (provider?.id && String(provider.id).startsWith('teamapi-')) {
+          const label = model.name || model.id;
+          const meta = findTeamModelMeta(provider.id, model.id, tState);
+          const caps = meta?.model?.capabilities;
+          const capList = [];
+          if (caps?.tools) capList.push('工具');
+          if (caps?.thinking) capList.push('思考');
+          if (caps?.image) capList.push('识图');
+          const tip = meta?.model
+            ? `${meta.provider.groupLabel} · ${meta.model.modelId}${capList.length ? '（' + capList.join('/') + '）' : ''}`
+            : label;
+          if (placement === 'trigger') {
+            return jsxs('span', {
+              className: 'cc-team-trigger',
+              title: `${tip} · 使用团队额度`,
+              children: [
+                jsx('span', { className: 'cc-team-trigger-name', children: label }),
+                jsx('span', { className: 'cc-team-tag', children: '团队额度' }),
+              ],
+            });
+          }
+          return jsxs('span', {
+            className: 'cc-model-row',
+            title: tip,
+            children: [
+              jsx('span', {
+                className: 'cc-health-dot is-team',
+                title: '使用团队模型 API 额度',
+              }),
+              jsx('span', { className: 'cc-model-name', children: label }),
+              jsx('span', {
+                className: 'cc-model-price is-team',
+                children: capList.length ? `团队 · ${capList.join('/')}` : '团队额度',
+              }),
+            ],
+          });
+        }
         const label=model.id==='free-auto'?'免费自动':model.name||model.id;
         if(placement==='trigger')return jsx('span',{title:label,children:label.split(' · ')[0]});
         return jsx('span',{title:model.id,children:label});
-      });
+      }
+
+      mount('conversation.input.model.label', ModelLabel);
+
+      // Team Model Dock: first-use disclosure ("使用团队额度" + provider data handling),
+      // unavailable model warning on workspace switch/session restore/disable/revocation, and error banner.
+      function TeamModelDock({ sessionId, directory, loadDirectory }) {
+        const dirState = React.useSyncExternalStore(
+          (fn) => directory.subscribe(fn),
+          () => directory.getSnapshot()
+        );
+        const tState = React.useSyncExternalStore(subscribeTeamStatus, getTeamStatus);
+        const [ackNonce, setAckNonce] = React.useState(0);
+        const [dismissedErrAt, setDismissedErrAt] = React.useState(0);
+
+        const cur = dirState?.current;
+        const isTeam = Boolean(cur?.provider && String(cur.provider).startsWith('teamapi-'));
+        const meta = isTeam ? findTeamModelMeta(cur.provider, cur.model, tState) : null;
+
+        React.useEffect(() => {
+          if (dirState?.status === 'idle' && typeof loadDirectory === 'function') {
+            loadDirectory();
+          }
+        }, [dirState?.status, loadDirectory]);
+
+        React.useEffect(() => {
+          if (isTeam && !meta) {
+            pullTeamStatus();
+          }
+        }, [isTeam, cur?.provider, cur?.model, Boolean(meta)]);
+
+        const sessErr = sessionId ? tState.lastErrors?.[sessionId] : null;
+        const showErr = Boolean(sessErr && sessErr.at > dismissedErrAt);
+
+        if (!isTeam && !showErr) return null;
+
+        if (isTeam && dirState.routable === false && dirState.status === 'ready') {
+          return jsxs('div', {
+            className: 'cc-team-dock is-warn',
+            role: 'alert',
+            'data-cc-team-dock': 'unavailable',
+            children: [
+              jsx('span', { className: 'cc-team-dock-tag is-warn', children: '团队模型不可用' }),
+              jsx('span', {
+                className: 'cc-team-dock-text',
+                children:
+                  '当前会话此前使用的团队模型已不可用（可能因切换工作区、API/模型停用或成员权限变更）。不会自动切换至平台付费、个人付费或其他团队渠道，请点击下方模型选择器主动重选。',
+              }),
+            ],
+          });
+        }
+
+        if (showErr) {
+          return jsxs('div', {
+            className: 'cc-team-dock is-warn',
+            role: 'alert',
+            'data-cc-team-dock': 'error',
+            children: [
+              jsx('span', { className: 'cc-team-dock-tag is-warn', children: '团队渠道提示' }),
+              jsx('span', {
+                className: 'cc-team-dock-text',
+                children: `${sessErr.message}${sessErr.message.includes('不会自动') ? '' : '（不会自动切换至平台付费、个人付费或其他团队渠道，请主动重选模型）'}`,
+              }),
+              jsx('button', {
+                type: 'button',
+                className: 'cc-team-dock-btn',
+                onClick: () => setDismissedErrAt(sessErr.at),
+                children: '知道了',
+              }),
+            ],
+          });
+        }
+
+        if (isTeam && dirState.routable === true) {
+          const parsed = parseTeamProvider(cur.provider);
+          const teamId = meta?.provider?.teamId || parsed?.teamId || '';
+          const connId = meta?.provider?.connId || parsed?.connId || '';
+          if (!teamId || !connId) return null;
+          const catalogGroup = (dirState.groups || []).find((g) => g.id === cur.provider);
+          const groupLabel = meta?.provider?.groupLabel || catalogGroup?.name || '团队模型';
+          const ackKey = `cocollab_team_api_ack:${teamId}:${connId}`;
+          let acknowledged = false;
+          try {
+            acknowledged = localStorage.getItem(ackKey) === '1';
+          } catch {}
+          void ackNonce;
+          if (!acknowledged) {
+            return jsxs('div', {
+              className: 'cc-team-dock is-info',
+              role: 'status',
+              'data-cc-team-dock': 'first-use',
+              children: [
+                jsx('span', { className: 'cc-team-dock-tag is-info', children: '使用团队额度' }),
+                jsx('span', {
+                  className: 'cc-team-dock-text',
+                  children: `当前使用「${groupLabel}」团队额度，对话内容将由该团队配置的模型供应商处理，不消耗个人平台余额或免费额度；失败时不会自动走平台或个人付费渠道。`,
+                }),
+                jsx('button', {
+                  type: 'button',
+                  className: 'cc-team-dock-btn',
+                  onClick: () => {
+                    try { localStorage.setItem(ackKey, '1'); } catch {}
+                    setAckNonce((n) => n + 1);
+                  },
+                  children: '我知道了',
+                }),
+              ],
+            });
+          }
+        }
+        return null;
+      }
+
+      const modelDirs = ctx.get?.('modelDirectories') || ctx.modelDirectories;
+      if (modelDirs) {
+        registrations.push(
+          ctx.slots.inject('conversation.input.dock', () =>
+            ctx.slots.register(
+              {
+                name: 'conversation.input.dock',
+                id: 'cocollab.team-model-dock',
+                order: -10,
+                inject: (sessionId) => {
+                  const dir = modelDirs.directoryFor(sessionId);
+                  return {
+                    directory: dir.store,
+                    loadDirectory: () => { dir.load().catch(() => {}); },
+                  };
+                },
+              },
+              TeamModelDock
+            )
+          )
+        );
+      }
       mount('conversation.input.left',()=>jsx(DesktopSeat,{kind:'tools'}),{id:'cocollab.tools',order:-50});
 
       const current=ctx.uiSession.adapter.current;
@@ -686,6 +955,11 @@ window.__ModuleLoader__.load({
         }
         document.documentElement.dataset.courseSession=activeSessionId;
         document.documentElement.dataset.activeWorkspacePath=activeWs?.path||'';
+        const nextWsPath = activeWs?.path || '';
+        if (normPath(nextWsPath) !== normPath(lastSyncedWsPath)) {
+          lastSyncedWsPath = nextWsPath;
+          syncTeamContext({ workspacePath: nextWsPath, force: true });
+        }
         const payload={activeSessionId,activeWorkspacePath:activeWs?.path||'',workspaces,rows};
         const serialized=JSON.stringify(payload);
         if(serialized!==prevState){prevState=serialized;emit('state',payload);}
@@ -748,7 +1022,7 @@ window.__ModuleLoader__.load({
         registrations.reverse().forEach(dispose=>dispose?.());
       };
     }
-    const inject = ['slots', 'theme','sidebarRightTabs','sidebarRight','uiSession','layout','uiWorkspace','sessions','workspaces'];
+    const inject = ['slots', 'theme','sidebarRightTabs','sidebarRight','uiSession','layout','uiWorkspace','sessions','workspaces','modelDirectories'];
     function apply(ctx) {
       let disposeTheme = () => {};
       let disposeOverride = () => {};
@@ -923,6 +1197,95 @@ window.__ModuleLoader__.load({
           }
           .cc-health-dot.is-unknown {
             background: #cbd5e1;
+          }
+          .cc-health-dot.is-team {
+            background: #3b6db3;
+            box-shadow: 0 0 0 2.5px rgba(59, 109, 179, 0.18);
+          }
+          .cc-model-price.is-team {
+            color: #2f558c;
+            font-weight: 550;
+          }
+          .cc-team-trigger {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            min-width: 0;
+            max-width: 100%;
+          }
+          .cc-team-trigger-name {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            min-width: 0;
+          }
+          .cc-team-tag {
+            flex: none;
+            font-size: 10px;
+            font-weight: 600;
+            line-height: 14px;
+            padding: 1px 5px;
+            border-radius: 999px;
+            background: #dbe8fa;
+            color: #274c82;
+            border: 1px solid rgba(54, 93, 147, 0.24);
+          }
+          .cc-team-dock {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            box-sizing: border-box;
+            width: 100%;
+            max-width: var(--dsh-composer-card-max-width, 768px);
+            padding: 7px 11px;
+            margin: 0 auto 6px;
+            border-radius: 11px;
+            font-size: 12px;
+            line-height: 1.5;
+          }
+          .cc-team-dock.is-info {
+            background: #eef5fd;
+            border: 1px solid rgba(54, 93, 147, 0.22);
+            color: #21406b;
+          }
+          .cc-team-dock.is-warn {
+            background: #fef6ea;
+            border: 1px solid rgba(180, 105, 24, 0.28);
+            color: #7a4612;
+          }
+          .cc-team-dock-tag {
+            flex: none;
+            font-size: 11px;
+            font-weight: 650;
+            padding: 1px 7px;
+            border-radius: 999px;
+            white-space: nowrap;
+          }
+          .cc-team-dock-tag.is-info {
+            background: #365d93;
+            color: #ffffff;
+          }
+          .cc-team-dock-tag.is-warn {
+            background: #c97b18;
+            color: #ffffff;
+          }
+          .cc-team-dock-text {
+            flex: 1;
+            min-width: 0;
+          }
+          .cc-team-dock-btn {
+            flex: none;
+            font-size: 11.5px;
+            font-weight: 600;
+            padding: 3px 9px;
+            border-radius: 7px;
+            border: 1px solid rgba(54, 93, 147, 0.25);
+            background: #ffffff;
+            color: #274c82;
+            cursor: pointer;
+          }
+          .cc-team-dock-btn:hover {
+            background: #f4f8fe;
           }
           .cc-model-name {
             flex: 1 1 auto;

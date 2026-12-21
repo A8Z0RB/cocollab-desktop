@@ -286,10 +286,11 @@
     teamDetail: null,
     teamTab: "assets", // "assets" | "members" | "workspaces" | "submissions" | "history" | "settings"
     teamAssetKind: "",
+    teamHistoryKind: "",
     teamContributorUid: "",
     profAvatarColor: "",
     assetHistoryData: null, // legacy fallback
-    assetDetailData: null, // { teamId, asset, main, branches, pendingMerges, staleDays, filterContributorUid, selectedBranchId, viewingBranchId, detailTab, showBranchDiff, syncPreview, editingMainDraft, compareVersion }
+    assetDetailData: null, // { teamId, asset, main, branches, pendingMerges, staleDays, filterContributorUid, selectedBranchId, viewingBranchId, detailTab, selectedGraphNodeId, graphNodeDiffOpen, showBranchDiff, syncPreview, editingMainDraft, compareVersion }
     localDetailData: null, // { workspaceId, assetKey }
     mergePreviewMap: {}, // { [subId]: { loading, preview, editedContent } }
     joinTab: "code",
@@ -311,6 +312,10 @@
     createWsCustomDir: "",
     editor: null,
     uploadPicker: null,
+    teamModelApiEditor: null, // { mode: "create"|"edit", teamId, connId, displayName, baseUrl, apiKey, models: [{id, modelId, displayName, tools, thinking, image}] }
+    teamModelApiTestResult: null, // { ok, category, message }
+    teamModelUsage: null, // { teamId, data }
+    teamModelUsageTab: "member", // "member" | "api" | "model"
   };
 
   const call = (action, args) => ipcRenderer.invoke("study", action, { id, ...args });
@@ -693,6 +698,7 @@
           if (state.page) renderPage();
           renderUpdateBar();
           const aw = activeWorkspace();
+          notifyTeamModelsContext(aw, true);
           if (aw && aw.scope === "team" && aw.teamId && !aw.pinned && !aw.archived) {
             call("checkTeamUpdate", { workspaceId: aw.id })
               .then((r) => {
@@ -719,8 +725,47 @@
     }
   }
 
+  function notifyTeamModelsContext(ws = null, force = false) {
+    const target = ws || activeWorkspace();
+    const detail = target && target.scope === "team" && target.teamId && !target.archived
+      ? { teamId: target.teamId, teamName: target.teamName || "", workspacePath: target.dir || "", force }
+      : { teamId: "", teamName: "", workspacePath: target?.dir || "", force };
+    document.dispatchEvent(new CustomEvent("collab:syncTeamModels", { detail: JSON.stringify(detail) }));
+  }
+
+  function readModelApiFormIntoEditor(area) {
+    if (!state.teamModelApiEditor || !area) return;
+    const ed = state.teamModelApiEditor;
+    const dn = area.querySelector("#mapiDisplayName");
+    const bu = area.querySelector("#mapiBaseUrl");
+    const ak = area.querySelector("#mapiApiKey");
+    if (dn) ed.displayName = dn.value;
+    if (bu) ed.baseUrl = bu.value;
+    if (ak) ed.apiKey = ak.value;
+    const rows = [...area.querySelectorAll("[data-mapi-row]")];
+    if (rows.length) {
+      ed.models = rows.map((row) => ({
+        id: row.dataset.mid || "",
+        modelId: row.querySelector("[data-mapi-mid]")?.value || "",
+        displayName: row.querySelector("[data-mapi-mname]")?.value || "",
+        tools: row.querySelector("[data-mapi-tools]")?.checked !== false,
+        thinking: Boolean(row.querySelector("[data-mapi-thinking]")?.checked),
+        image: Boolean(row.querySelector("[data-mapi-image]")?.checked),
+      }));
+    }
+  }
+
+  async function loadTeamModelUsage(teamId, days = 7) {
+    if (!teamId) return;
+    const res = await call("collabTeamModelUsage", { teamId, days });
+    if (res?.error) return notice(res.error);
+    state.teamModelUsage = { teamId, data: res.data };
+    if (state.page === "teamDetail" && state.teamTab === "settings") renderPage();
+  }
+
   function openDshWorkspace(ws, forceNewSession = false, initialPrompt = "") {
     if (!ws?.dir) return;
+    notifyTeamModelsContext(ws, true);
     document.dispatchEvent(
       new CustomEvent("collab:openWorkspace", {
         detail: JSON.stringify({
@@ -800,6 +845,16 @@
     const res = await call("collabTeamDetail", { teamId });
     if (res?.error) return notice(res.error);
     state.teamDetail = res.data.team;
+    if (state.teamDetail?.role === "owner" && state.teamTab === "settings") {
+      call("collabTeamModelUsage", { teamId, days: 7 })
+        .then((ur) => {
+          if (!ur?.error && ur?.data) {
+            state.teamModelUsage = { teamId, data: ur.data };
+            if (state.page === "teamDetail" && state.teamTab === "settings") renderPage();
+          }
+        })
+        .catch(() => {});
+    }
     refreshCounts("", { force: true });
     if (state.page === "teamDetail") renderPage();
   }
@@ -835,6 +890,8 @@
       selectedBranchId: defaultSel,
       viewingBranchId,
       detailTab: opts.detailTab || prev?.detailTab || "content",
+      selectedGraphNodeId: opts.selectedGraphNodeId !== undefined ? opts.selectedGraphNodeId : prev?.selectedGraphNodeId || "",
+      graphNodeDiffOpen: opts.graphNodeDiffOpen !== undefined ? Boolean(opts.graphNodeDiffOpen) : false,
       showBranchDiff: opts.showBranchDiff !== undefined ? opts.showBranchDiff : Boolean(prev?.showBranchDiff),
       syncPreview: opts.syncPreview !== undefined ? opts.syncPreview : null,
       editingMainDraft: opts.editingMainDraft !== undefined ? opts.editingMainDraft : Boolean(prev?.editingMainDraft),
@@ -1097,6 +1154,402 @@
         }
       </div>
     `;
+  }
+
+  const LANE_COLORS = ["#1b6a4d", "#6d4c9c", "#b55d2b", "#2a7b88", "#9c3d54", "#2563eb"];
+
+  function buildAssetHistoryGraph(asset, main, branches = []) {
+    const rawMainRevs = Array.isArray(main?.revisions) && main.revisions.length
+      ? main.revisions
+      : [{
+          revisionId: main?.headRevisionId || `v${asset?.version || 1}`,
+          version: asset?.version || 1,
+          action: "create",
+          authorUid: asset?.authorUid || "",
+          authorName: asset?.authorName || "",
+          authorAvatarColor: asset?.authorAvatarColor || "",
+          changeNote: "初始版本",
+          content: asset?.content || "",
+          createdAt: asset?.createdAt || asset?.updatedAt || Date.now(),
+        }];
+
+    const mainRevsAsc = [...rawMainRevs].sort(
+      (a, b) => (a.version || 0) - (b.version || 0) || (a.createdAt || 0) - (b.createdAt || 0)
+    );
+
+    const lanes = [
+      {
+        index: 0,
+        id: "main",
+        name: "主分支",
+        sub: `v${asset?.version || mainRevsAsc[mainRevsAsc.length - 1]?.version || 1}`,
+        color: "#365d93",
+        isMain: true,
+        status: "main",
+      },
+    ];
+
+    const nodes = [];
+    const nodeById = new Map();
+    const mainByRevId = new Map();
+    const mainByVer = new Map();
+    const edges = [];
+
+    const addNode = (n) => {
+      nodes.push(n);
+      nodeById.set(n.id, n);
+      return n;
+    };
+
+    const mainNodes = mainRevsAsc.map((rev, idx) => {
+      const n = addNode({
+        id: `main:${rev.revisionId || `v${rev.version || idx + 1}`}`,
+        type: "main",
+        lane: 0,
+        col: idx,
+        color: "#365d93",
+        label: `v${rev.version || idx + 1}`,
+        subLabel: rev.authorName || "",
+        version: rev.version || idx + 1,
+        revisionId: rev.revisionId || "",
+        isCurrent: (rev.version || idx + 1) === (asset?.version || 1),
+        isMerge: Boolean(rev.sourceBranchId),
+        isDraft: false,
+        authorName: rev.authorName || "",
+        authorAvatarColor: rev.authorAvatarColor || "",
+        approvedBy: rev.approvedBy || "",
+        note: rev.changeNote || (rev.action === "create" ? "首次上传" : rev.action === "revert" ? `回退自 v${rev.revertedFrom || "?"}` : "更新内容"),
+        content: rev.content ?? "",
+        createdAt: rev.createdAt || 0,
+        rev,
+        branch: null,
+      });
+      if (rev.revisionId) mainByRevId.set(rev.revisionId, n);
+      mainByVer.set(n.version, n);
+      return n;
+    });
+
+    for (let i = 1; i < mainNodes.length; i++) {
+      edges.push({ from: mainNodes[i - 1].id, to: mainNodes[i].id, kind: "main", color: "#365d93" });
+    }
+
+    const sortedBranches = [...(branches || [])].sort((a, b) => {
+      const rank = (x) => (x.isMerged ? 0 : x.hasPendingMerge ? 1 : x.isMine ? 2 : !x.isStale30d && x.status !== "closed" ? 3 : 4);
+      return rank(a) - rank(b) || (a.mergedAt || a.createdAt || 0) - (b.mergedAt || b.createdAt || 0);
+    });
+
+    const branchNodesMap = new Map();
+    const branchMeta = [];
+
+    sortedBranches.forEach((b, idx) => {
+      const laneIdx = idx + 1;
+      const color = LANE_COLORS[idx % LANE_COLORS.length];
+      const statusText = b.isMerged
+        ? b.promotedAssetId ? "已转正" : "已合并"
+        : b.hasPendingMerge ? "待合并"
+          : b.isStale30d || b.status === "closed" ? "已静置"
+            : "活跃";
+      lanes.push({
+        index: laneIdx,
+        id: b.id,
+        name: b.name || "复刻分支",
+        sub: `${b.ownerName || ""} · ${statusText}`,
+        color,
+        isMain: false,
+        status: b.isMerged ? "merged" : b.hasPendingMerge ? "pending" : b.isStale30d || b.status === "closed" ? "stale" : "active",
+        branch: b,
+      });
+
+      const bRevsAsc = [...(b.revisions || [])].sort(
+        (x, y) => (x.seq || 0) - (y.seq || 0) || (x.createdAt || 0) - (y.createdAt || 0)
+      );
+      const bNodes = [];
+      if (bRevsAsc.length > 0) {
+        for (const r of bRevsAsc) {
+          bNodes.push(addNode({
+            id: `br:${b.id}:${r.revisionId || `r${r.seq}`}`,
+            type: "branch",
+            lane: laneIdx,
+            col: 0,
+            color,
+            label: `r${r.seq || 1}`,
+            subLabel: b.ownerName || "",
+            revisionId: r.revisionId || "",
+            isCurrent: false,
+            isMerge: false,
+            isDraft: false,
+            authorName: r.authorName || b.ownerName || "",
+            authorAvatarColor: r.authorAvatarColor || b.ownerAvatarColor || "",
+            approvedBy: "",
+            note: r.note || `分支提交 r${r.seq || 1}`,
+            content: r.content ?? b.draft?.content ?? "",
+            createdAt: r.createdAt || b.updatedAt || 0,
+            rev: r,
+            branch: b,
+          }));
+        }
+      } else {
+        bNodes.push(addNode({
+          id: `br:${b.id}:head`,
+          type: "branch",
+          lane: laneIdx,
+          col: 0,
+          color,
+          label: b.isMerged ? "已合并" : b.draftDirty ? "草稿*" : "草稿",
+          subLabel: b.ownerName || "",
+          revisionId: b.headRevisionId || "",
+          isCurrent: false,
+          isMerge: false,
+          isDraft: !b.isMerged,
+          authorName: b.ownerName || "",
+          authorAvatarColor: b.ownerAvatarColor || "",
+          approvedBy: "",
+          note: b.isMerged
+            ? `已合入主分支${b.mergedIntoRevisionId ? `（${shortRev(b.mergedIntoRevisionId)}）` : ""}`
+            : b.draftDirty
+              ? "分支草稿有未提交修改"
+              : "已从上游复刻，等待创建提交",
+          content: b.headRevision?.content ?? b.draft?.content ?? "",
+          createdAt: b.mergedAt || b.updatedAt || b.createdAt || 0,
+          rev: b.headRevision || null,
+          branch: b,
+        }));
+      }
+      for (let j = 1; j < bNodes.length; j++) {
+        edges.push({ from: bNodes[j - 1].id, to: bNodes[j].id, kind: "branch", color });
+      }
+      branchNodesMap.set(b.id, bNodes);
+      branchMeta.push({ branch: b, laneIdx, color, bNodes });
+    });
+
+    const pendingArrows = [];
+
+    for (const { branch: b, color, bNodes } of branchMeta) {
+      let mergeTarget = null;
+      if (b.isMerged) {
+        if (b.mergedIntoRevisionId && mainByRevId.has(b.mergedIntoRevisionId)) {
+          mergeTarget = mainByRevId.get(b.mergedIntoRevisionId);
+        } else {
+          mergeTarget = mainNodes.find((mn) => mn.rev?.sourceBranchId === b.id) || null;
+        }
+        if (mergeTarget) mergeTarget.isMerge = true;
+      }
+
+      let forkParent = null;
+      if (b.derivedFromBranchId && branchNodesMap.has(b.derivedFromBranchId)) {
+        const pNodes = branchNodesMap.get(b.derivedFromBranchId);
+        forkParent = (b.derivedFromRevisionId && pNodes.find((x) => x.revisionId === b.derivedFromRevisionId)) || pNodes[pNodes.length - 1] || null;
+      }
+      if (!forkParent) {
+        if (b.baseMainRevisionId && mainByRevId.has(b.baseMainRevisionId)) {
+          forkParent = mainByRevId.get(b.baseMainRevisionId);
+        } else if (b.baseMainVersion && mainByVer.has(b.baseMainVersion)) {
+          forkParent = mainByVer.get(b.baseMainVersion);
+        } else if (mergeTarget) {
+          const mIdx = mainNodes.indexOf(mergeTarget);
+          forkParent = mIdx > 0 ? mainNodes[mIdx - 1] : mainNodes[0];
+        } else {
+          forkParent = mainNodes[mainNodes.length - 1] || mainNodes[0] || null;
+        }
+      }
+
+      // Guard against cycles when legacy merged branch has baseMain >= mergeTarget
+      if (forkParent && mergeTarget && forkParent.type === "main") {
+        const fIdx = mainNodes.indexOf(forkParent);
+        const mIdx = mainNodes.indexOf(mergeTarget);
+        if (fIdx >= mIdx && mIdx > 0) {
+          forkParent = mainNodes[mIdx - 1];
+        } else if (fIdx >= mIdx) {
+          mergeTarget = null;
+        }
+      }
+
+      if (forkParent && bNodes.length) {
+        edges.push({ from: forkParent.id, to: bNodes[0].id, kind: "fork", color });
+      }
+      if (mergeTarget && bNodes.length) {
+        edges.push({ from: bNodes[bNodes.length - 1].id, to: mergeTarget.id, kind: "merge", color });
+      }
+      if (b.hasPendingMerge && !b.isMerged && bNodes.length) {
+        pendingArrows.push({ fromId: bNodes[bNodes.length - 1].id, color, branch: b });
+      }
+    }
+
+    // Longest-path topological relaxation: guarantees every fork & merge flows strictly left -> right
+    for (const n of nodes) n.col = 0;
+    const maxIters = Math.max(nodes.length + 2, 10);
+    for (let iter = 0; iter < maxIters; iter++) {
+      let changed = false;
+      for (const e of edges) {
+        const u = nodeById.get(e.from);
+        const v = nodeById.get(e.to);
+        if (!u || !v) continue;
+        if (v.col <= u.col) {
+          v.col = u.col + 1;
+          changed = true;
+        }
+      }
+      if (!changed) break;
+    }
+
+    const maxNodeCol = nodes.reduce((m, n) => Math.max(m, n.col), 0);
+    const totalCols = maxNodeCol + (pendingArrows.length > 0 ? 2 : 1);
+    return { lanes, nodes, nodeById, edges, pendingArrows, totalCols, mainNodes };
+  }
+
+  function renderAssetHistoryGraphHtml(ad, { isTeamAdmin, isTeamArchived }) {
+    const { teamId, asset, main, branches = [], selectedGraphNodeId = "", graphNodeDiffOpen = false } = ad;
+    const isFile = asset.kind === "file";
+    const graph = buildAssetHistoryGraph(asset, main, branches);
+    const ROW_H = 54;
+    const COL_W = 92;
+    const PAD_X = 36;
+    const PAD_Y = 27;
+    const svgW = Math.max(440, PAD_X * 2 + Math.max(graph.totalCols - 1, 1) * COL_W + 36);
+    const svgH = Math.max(ROW_H, graph.lanes.length * ROW_H);
+    const xOf = (col) => PAD_X + col * COL_W;
+    const yOf = (lane) => PAD_Y + lane * ROW_H;
+
+    const defaultNode = graph.mainNodes[graph.mainNodes.length - 1] || graph.nodes[0] || null;
+    const selectedNode = (selectedGraphNodeId && graph.nodeById.get(selectedGraphNodeId)) || defaultNode;
+
+    const guidesSvg = graph.lanes
+      .map((ln) => `<line x1="0" y1="${yOf(ln.index)}" x2="${svgW}" y2="${yOf(ln.index)}" stroke="#eef3fa" stroke-width="1"/>`)
+      .join("");
+
+    const edgesSvg = graph.edges
+      .map((e) => {
+        const u = graph.nodeById.get(e.from);
+        const v = graph.nodeById.get(e.to);
+        if (!u || !v) return "";
+        const x1 = xOf(u.col);
+        const y1 = yOf(u.lane);
+        const x2 = xOf(v.col);
+        const y2 = yOf(v.lane);
+        const sw = e.kind === "main" ? 2.6 : 2;
+        if (y1 === y2) {
+          return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${e.color}" stroke-width="${sw}" stroke-linecap="round"/>`;
+        }
+        const dx = Math.max(26, (x2 - x1) * 0.55);
+        const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+        return `<path d="${d}" fill="none" stroke="${e.color}" stroke-width="${sw}" stroke-linecap="round" opacity="0.9"/>`;
+      })
+      .join("");
+
+    const pendingSvg = graph.pendingArrows
+      .map((p, pIdx) => {
+        const u = graph.nodeById.get(p.fromId);
+        if (!u) return "";
+        const x1 = xOf(u.col);
+        const y1 = yOf(u.lane);
+        const x2 = xOf(u.col + 1);
+        const y2 = yOf(0) + 10 + Math.min(pIdx, 2) * 14;
+        const dx = Math.max(24, (x2 - x1) * 0.55);
+        const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+        return `<g>
+          <path d="${d}" fill="none" stroke="#c97b18" stroke-width="1.8" stroke-dasharray="4 3" stroke-linecap="round"/>
+          <circle cx="${x2}" cy="${y2}" r="3.5" fill="#c97b18"/>
+          <text x="${x2 + 7}" y="${y2 + 3.5}" font-size="10.5" font-weight="600" fill="#8a5617">待合并</text>
+        </g>`;
+      })
+      .join("");
+
+    const nodesSvg = graph.nodes
+      .map((n) => {
+        const cx = xOf(n.col);
+        const cy = yOf(n.lane);
+        const isSel = selectedNode && selectedNode.id === n.id;
+        const lbl = n.isMerge ? `${n.label}·合` : n.label;
+        const tip = `${n.type === "main" ? "主分支" : n.branch?.name || "分支"} ${n.label}${n.authorName ? ` · ${n.authorName}` : ""}${n.note ? ` · ${n.note}` : ""}`;
+        let circleSvg;
+        if (n.isDraft) {
+          circleSvg = `<circle class="hg-node-core" cx="${cx}" cy="${cy}" r="7.5" fill="#ffffff" stroke="${n.color}" stroke-width="2" stroke-dasharray="3 2"/>`;
+        } else if (n.isMerge) {
+          circleSvg = `<circle class="hg-node-core" cx="${cx}" cy="${cy}" r="9" fill="#ffffff" stroke="${n.color}" stroke-width="2.6"/><circle cx="${cx}" cy="${cy}" r="4.2" fill="${n.color}"/>`;
+        } else {
+          circleSvg = `<circle class="hg-node-core" cx="${cx}" cy="${cy}" r="7.5" fill="${n.color}" stroke="#ffffff" stroke-width="2.2"/>`;
+        }
+        return `<g class="hg-node" data-do="selectGraphNode" data-nid="${esc(n.id)}">
+          <title>${esc(tip)}</title>
+          ${isSel ? `<circle cx="${cx}" cy="${cy}" r="14" fill="${n.color}" opacity="0.18"/>` : ""}
+          ${circleSvg}
+          <text x="${cx}" y="${cy + 21}" text-anchor="middle" font-size="11" font-weight="${isSel || n.isCurrent ? "700" : "550"}" fill="${isSel ? n.color : "#344a67"}">${esc(lbl)}</text>
+        </g>`;
+      })
+      .join("");
+
+    const lanesHtml = graph.lanes
+      .map((ln) => {
+        const clickAttr = ln.isMain
+          ? `data-do="selectGraphNode" data-nid="${esc(graph.mainNodes[graph.mainNodes.length - 1]?.id || "")}"`
+          : `data-do="openBranchDetail" data-bid="${esc(ln.id)}"`;
+        return `<button type="button" class="hg-lane-lbl" ${clickAttr} title="${esc(ln.name)} · ${esc(ln.sub)}${ln.isMain ? "" : "（点击进入分支详情）"}">
+          <span class="hg-lane-dot" style="background:${ln.color}"></span>
+          <div class="hg-lane-txt">
+            <strong>${esc(ln.name)}</strong>
+            <span>${esc(ln.sub)}</span>
+          </div>
+        </button>`;
+      })
+      .join("");
+
+    let inspectorHtml = "";
+    if (selectedNode) {
+      const sn = selectedNode;
+      const isMainNode = sn.type === "main";
+      const canDiff = !isFile && (isMainNode ? !sn.isCurrent : true);
+      const diffBase = isMainNode ? sn.content || "" : asset.content || "";
+      const diffTarget = isMainNode ? asset.content || "" : sn.content || "";
+      const diffTitle = isMainNode ? `v${sn.version} → 当前主分支 v${asset.version}` : `当前主分支 v${asset.version} → ${sn.branch?.name || "分支"} (${sn.label})`;
+      inspectorHtml = `<div class="hg-inspector">
+        <div class="row wrap" style="gap:6px">
+          <span class="badge ${isMainNode ? (sn.isCurrent ? "ok" : "") : sn.branch?.isMerged ? "ok" : sn.isDraft ? "warn" : "muted"}">${isMainNode ? `主分支 ${esc(sn.label)}` : `${esc(sn.branch?.name || "复刻分支")} · ${esc(sn.label)}`}</span>
+          ${sn.isMerge ? '<span class="badge">合并节点</span>' : ""}
+          ${sn.revisionId ? `<code>${esc(shortRev(sn.revisionId))}</code>` : ""}
+          <strong class="grow clip" style="font-size:13px">${esc(sn.note || "")}</strong>
+          ${sn.createdAt ? `<small style="margin:0;white-space:nowrap">${fmtTime(sn.createdAt)}</small>` : ""}
+        </div>
+        <div class="attrib-bar" style="margin-top:6px">
+          ${sn.authorName ? `<span class="attrib-pill">${avatarHtml(sn.authorName, sn.authorAvatarColor, 16)}${esc(sn.authorName)}</span>` : ""}
+          ${sn.approvedBy && sn.approvedBy !== sn.authorName ? `<span class="badge muted" style="font-size:11px">审阅合并：${esc(sn.approvedBy)}</span>` : ""}
+          <span class="grow"></span>
+          ${canDiff ? `<button class="sm" data-do="toggleGraphNodeDiff">${graphNodeDiffOpen ? "收起差异" : "差异对比"}</button>` : ""}
+          ${!isMainNode && sn.branch ? `<button class="sm primary" data-do="openBranchDetail" data-bid="${esc(sn.branch.id)}">进入复刻分支 →</button>` : ""}
+          ${!isMainNode && isTeamAdmin && sn.branch?.pendingSubmissionId ? `<button class="sm" data-do="openTeamSubmissions" data-tid="${esc(teamId)}">去审阅合并</button>` : ""}
+          ${isMainNode && isTeamAdmin && !isTeamArchived && !sn.isCurrent ? `<button class="sm" data-do="revertAssetVer" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-ver="${sn.version}">回退至此版</button>` : ""}
+        </div>
+        ${
+          graphNodeDiffOpen && canDiff
+            ? `<div style="margin-top:8px"><small style="margin:0 0 4px">差异对比：${esc(diffTitle)}</small>${renderDiffHtml(diffBase, diffTarget)}</div>`
+            : ""
+        }
+      </div>`;
+    }
+
+    return `<div class="hg-wrap">
+      <div class="hg-head">
+        <strong>变更图谱（从左到右：时间与分支演进 →）</strong>
+        <div class="grow"></div>
+        <div class="hg-legend">
+          <span class="hg-legend-item"><span class="hg-lane-dot" style="background:#365d93"></span>主分支</span>
+          <span class="hg-legend-item"><span class="hg-lane-dot" style="background:#1b6a4d"></span>复刻分支</span>
+          <span class="hg-legend-item"><span style="display:inline-block;width:9px;height:9px;border-radius:999px;border:2px solid #365d93;background:#fff"></span>合并</span>
+          <span class="hg-legend-item"><span style="display:inline-block;width:9px;height:9px;border-radius:999px;border:1.5px dashed #1b6a4d;background:#fff"></span>草稿</span>
+        </div>
+      </div>
+      <div class="hg-body">
+        <div class="hg-lanes">${lanesHtml}</div>
+        <div class="hg-canvas">
+          <svg class="hg-svg" width="${svgW}" height="${svgH}" viewBox="0 0 ${svgW} ${svgH}" xmlns="http://www.w3.org/2000/svg">
+            ${guidesSvg}
+            ${edgesSvg}
+            ${pendingSvg}
+            ${nodesSvg}
+          </svg>
+        </div>
+      </div>
+      ${inspectorHtml}
+    </div>`;
   }
 
   // ---- Reusable Slim GitHub-Style Horizontal Asset List ----
@@ -1418,6 +1871,10 @@
                 ${a.tags?.length ? `<div class="chip-bar" style="margin-top:8px">${a.tags.map((tg) => `<span class="tag"># ${esc(tg)}</span>`).join("")}</div>` : ""}
               </div>
               <div class="gh-aside-sec">
+                <h4>变更记录</h4>
+                <small style="margin:0;color:var(--cc-ink-3)">本地工作区单文件模式${a.updatedAt ? ` · 最近修改 ${fmtTime(a.updatedAt)}` : ""}。上传到团队后即可开启单文件分支、合并与从左到右变更图谱。</small>
+              </div>
+              <div class="gh-aside-sec">
                 <h4>操作</h4>
                 <div class="row wrap" style="gap:6px">
                   ${needsFormat ? `<button class="sm pill-ai ico-btn wide" data-do="aiNormalizeAsset" data-wid="${esc(ws.id)}" data-aid="${esc(assetRef)}">${icon("sparkle", 13)}AI 规范化</button>` : ""}
@@ -1525,6 +1982,7 @@
             ${!isTeamArchived ? `<button class="gh-counter-btn" data-do="forkFromOtherBranch" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-sbid="${esc(b.id)}" data-srid="${esc(b.headRevisionId || "")}" title="从此分支再复刻一条属于你的分支">${icon("fork", 13)}复刻 <span class="cnt">${childForks.length}</span></button>` : ""}
             ${canEditThisFork ? `<button class="primary sm ico-btn" data-do="submitBranchMerge" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-bid="${esc(b.id)}" title="向管理员发起合并请求">${icon("pr", 13)}发起合并请求</button>` : ""}
             ${isTeamAdmin && b.pendingSubmissionId ? `<button class="primary sm ico-btn" data-do="openTeamSubmissions" data-tid="${esc(teamId)}">${icon("pr", 13)}审阅合并请求</button>` : ""}
+            <button class="sm ico-btn" data-do="viewBranchInGraph" data-bid="${esc(b.id)}" title="在从左到右变更图中查看此分支的位置与父子关系">${icon("history", 13)}变更图</button>
             <button class="sm ico-btn" data-do="refreshAssetDetail" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}">${icon("sync", 13)}刷新</button>
           </div>
 
@@ -1753,8 +2211,9 @@
           `;
         } else if (detailTab === "commits") {
           tabContent = `
-            <div class="row wrap" style="margin-bottom:8px">
-              <strong class="grow">主分支提交历史（${filteredRevs.length}${filterContributorUid ? ` / 共 ${allRevs.length}` : ""}）</strong>
+            ${renderAssetHistoryGraphHtml(ad, { isTeamAdmin, isTeamArchived })}
+            <div class="row wrap" style="margin:14px 0 8px">
+              <strong class="grow">主分支变更明细（${filteredRevs.length}${filterContributorUid ? ` / 共 ${allRevs.length}` : ""}）</strong>
               ${filterContributorUid ? '<button class="sm plain" data-do="filterAssetContrib" data-uid="">清除贡献者筛选</button>' : ""}
             </div>
             ${
@@ -1767,7 +2226,7 @@
             }
             ${
               filteredRevs.length === 0
-                ? '<div class="note">暂无匹配的提交记录。</div>'
+                ? '<div class="note">暂无匹配的变更记录。</div>'
                 : `<div class="gh-list">
                     ${filteredRevs
                       .map(
@@ -1777,7 +2236,7 @@
                           <div class="grow" style="min-width:0">
                             <div class="row wrap" style="gap:6px">
                               <strong class="clip" style="font-size:13px">${esc(v.changeNote || (v.action === "create" ? "首次上传" : "更新内容"))}</strong>
-                              ${v.sourceBranchId ? '<span class="badge" style="font-size:10.5px;padding:1px 6px">合并请求</span>' : v.action === "revert" ? `<span class="badge warn" style="font-size:10.5px;padding:1px 6px">回退自 v${v.revertedFrom || "?"}</span>` : ""}
+                              ${v.sourceBranchId ? '<span class="badge" style="font-size:10.5px;padding:1px 6px">分支合并</span>' : v.action === "revert" ? `<span class="badge warn" style="font-size:10.5px;padding:1px 6px">回退自 v${v.revertedFrom || "?"}</span>` : ""}
                             </div>
                             <div class="attrib-bar" style="margin-top:2px">
                               <span class="attrib-pill">${avatarHtml(v.authorName, v.authorAvatarColor, 15)}${esc(v.authorName)}</span>
@@ -1836,6 +2295,7 @@
                     <span class="grow clip">${esc(latestRev?.changeNote || `当前版本 v${asset.version || 1}`)}</span>
                     <code>${esc(shortRev(main?.headRevisionId))}</code>
                     <span>${fmtTime(asset.updatedAt)}</span>
+                    <button type="button" class="gh-link" data-do="assetDetailTab" data-dtab="commits" title="查看此条目的从左到右分支与合并变更图">${icon("history", 13)}变更图 (${allRevs.length})</button>
                   </div>
                   <div class="gh-box-body">
                     ${
@@ -1931,9 +2391,9 @@
 
           <div class="tabs" style="margin-top:10px">
             <button class="${detailTab === "content" ? "active" : ""}" data-do="assetDetailTab" data-dtab="content">${icon("material", 14)}内容</button>
+            <button class="${detailTab === "commits" ? "active" : ""}" data-do="assetDetailTab" data-dtab="commits">${icon("history", 14)}变更记录 (${allRevs.length})</button>
             <button class="${detailTab === "forks" ? "active" : ""}" data-do="assetDetailTab" data-dtab="forks">${icon("fork", 14)}复刻列表 (${branches.length})</button>
             <button class="${detailTab === "prs" ? "active" : ""}" data-do="assetDetailTab" data-dtab="prs">${icon("pr", 14)}合并请求 ${pendingMerges.length ? `<span class="dot-count">${pendingMerges.length}</span>` : "(0)"}</button>
-            <button class="${detailTab === "commits" ? "active" : ""}" data-do="assetDetailTab" data-dtab="commits">${icon("history", 14)}提交历史 (${allRevs.length})</button>
           </div>
           ${tabContent}
         `;
@@ -2220,57 +2680,93 @@
           `;
         } else if (state.teamTab === "history") {
           const tl = t.timeline || [];
-          const archivedAssets = t.archivedAssets || [];
+          const activeAssets = (t.assets || []).map((a) => ({ ...a, _archived: false }));
+          const archivedAssets = (t.archivedAssets || []).map((a) => ({ ...a, _archived: true }));
+          const allTracked = [...activeAssets, ...archivedAssets];
+          const hk = state.teamHistoryKind || "";
+          const filteredTracked =
+            hk === "archived"
+              ? archivedAssets
+              : hk
+                ? activeAssets.filter((a) => matchesGroup(a.kind, hk))
+                : allTracked;
           tabBody = `
             <div class="row wrap" style="margin-bottom:8px">
-              <h3 style="margin:0" class="grow">变更与贡献记录</h3>
-              <span class="q-hint" title="记录每一次上传、更新、采纳贡献、成员加入与归档；管理员可一键无损回档到任意历史节点">?</span>
+              <h3 style="margin:0" class="grow">按文件 / Skill / 规范查看变更记录</h3>
+              <span class="q-hint" title="每个文件、Skill 与规范都有独立的变更记录界面，点入即可查看从左到右的分支、复刻与合并变更图">?</span>
+            </div>
+            <div class="chip-bar" style="margin-bottom:10px">
+              <button class="chip ${hk === "" ? "active" : ""}" data-do="teamHistoryKind" data-kind="">全部 (${allTracked.length})</button>
+              <button class="chip ${hk === "rule" ? "active" : ""}" data-do="teamHistoryKind" data-kind="rule">规范 (${activeAssets.filter((a) => matchesGroup(a.kind, "rule")).length})</button>
+              <button class="chip ${hk === "skill" ? "active" : ""}" data-do="teamHistoryKind" data-kind="skill">Skills (${activeAssets.filter((a) => matchesGroup(a.kind, "skill")).length})</button>
+              <button class="chip ${hk === "material" ? "active" : ""}" data-do="teamHistoryKind" data-kind="material">资料 (${activeAssets.filter((a) => matchesGroup(a.kind, "material")).length})</button>
+              <button class="chip ${hk === "archived" ? "active" : ""}" data-do="teamHistoryKind" data-kind="archived">已归档 (${archivedAssets.length})</button>
             </div>
             ${
-              tl.length === 0
-                ? '<div class="note">暂无变更记录。</div>'
-                : tl
-                    .map((e) => {
-                      const actMeta = TIMELINE_ACTION_LABELS[e.action] || { label: "变更", cls: "badge muted" };
-                      const contribName = e.contributorName || e.actorName || "";
-                      const revName = e.reviewerName && e.reviewerName !== contribName ? e.reviewerName : "";
-                      return `<div class="tl-item">
-                        <div class="grow">
-                          <div class="row wrap" style="gap:6px">
-                            <span class="badge muted">#${e.revision}</span>
-                            <span class="${actMeta.cls}">${actMeta.label}</span>
-                            <strong>${esc(e.summary)}</strong>
-                          </div>
-                          <div class="attrib-bar">
-                            ${contribName ? `<span class="attrib-pill">${avatarHtml(contribName, e.actorAvatarColor, 16)}${e.action === "submission_approved" ? "贡献" : "操作"} ${esc(contribName)}</span>` : ""}
-                            ${revName ? `<span class="badge muted" style="font-size:11px;padding:1px 7px">审阅 ${esc(revName)}</span>` : ""}
-                            <span>${fmtTime(e.createdAt)}</span>
-                            <span>当时生效 ${e.assetCount} 项</span>
-                          </div>
+              filteredTracked.length === 0
+                ? '<div class="note">当前分类暂无条目。</div>'
+                : `<div class="gh-list">${filteredTracked
+                    .map((a) => {
+                      const upName = a.updatedByName || a.authorName || "";
+                      const upColor = a.updatedByAvatarColor || a.authorAvatarColor || "";
+                      const brCnt = Number(a.branchCount || 0);
+                      const pmCnt = Number(a.pendingMergeCount || 0);
+                      return `<div class="gh-row" style="cursor:default">
+                        <button type="button" class="gh-row-main" style="border:0;background:transparent;padding:0;cursor:pointer;text-align:left;min-height:24px" data-do="openAssetHistory" data-tid="${esc(t.id)}" data-aid="${esc(a.id)}" title="打开「${esc(a.title)}」的变更图谱与历史记录">
+                          <span class="${KIND_BADGE[a.kind] || "badge"}" style="font-size:10.5px;padding:1px 6px">${KIND_LABELS[a.kind] || a.kind}</span>
+                          <span class="gh-row-title">${esc(a.title)}</span>
+                          <span class="badge muted" style="font-size:10.5px;padding:1px 6px">v${a.version || 1}</span>
+                          ${a._archived ? '<span class="badge warn" style="font-size:10.5px;padding:1px 6px">已归档</span>' : ""}
+                          ${brCnt > 0 ? `<span class="gh-pill-num" title="${brCnt} 条复刻分支">${icon("fork", 11)}${brCnt}</span>` : ""}
+                          ${pmCnt > 0 ? `<span class="badge warn" style="font-size:10.5px;padding:1px 6px">${pmCnt} 待合并</span>` : ""}
+                        </button>
+                        <div class="gh-row-meta">
+                          ${upName ? `<span class="row" style="gap:4px">${avatarHtml(upName, upColor, 16)}<span>${esc(upName)}</span></span>` : ""}
+                          <span style="white-space:nowrap">${fmtTime(a.archivedAt || a.updatedAt)}</span>
+                          <button type="button" class="sm" data-do="openAssetHistory" data-tid="${esc(t.id)}" data-aid="${esc(a.id)}">变更图 →</button>
+                          ${a._archived && t.isAdmin && !t.archived ? `<button type="button" class="primary sm" data-do="archiveTeamAsset" data-tid="${esc(t.id)}" data-aid="${esc(a.id)}" data-arch="0">恢复</button>` : ""}
                         </div>
-                        ${t.isAdmin && !t.archived && e.revision !== t.revision ? `<button class="sm" data-do="rollbackTeam" data-tid="${esc(t.id)}" data-rev="${e.revision}" title="无损恢复整组资料至此节点">回档</button>` : e.revision === t.revision ? '<span class="badge ok">当前</span>' : ""}
                       </div>`;
                     })
-                    .join("")
+                    .join("")}</div>`
             }
-            <h3 style="margin-top:22px">已归档资料（${archivedAssets.length}）</h3>
-            ${
-              archivedAssets.length === 0
-                ? '<small>暂无已归档资料。</small>'
-                : archivedAssets
-                    .map(
-                      (a) => `<div class="card white compact row wrap">
-                        <span class="${KIND_BADGE[a.kind] || "badge"}">${KIND_LABELS[a.kind] || a.kind}</span>
-                        <div class="grow">
-                          <strong>${esc(a.title)}</strong>
-                          <small>v${a.version || 1}${a.authorName ? ` · 上传：${esc(a.authorName)}` : ""}${a.archivedByName ? ` · 归档：${esc(a.archivedByName)}` : ""} · ${fmtTime(a.archivedAt || a.updatedAt)}</small>
-                        </div>
-                        <button class="sm" data-do="openAssetHistory" data-tid="${esc(t.id)}" data-aid="${esc(a.id)}">历史</button>
-                        ${t.isAdmin && !t.archived ? `<button class="primary sm" data-do="archiveTeamAsset" data-tid="${esc(t.id)}" data-aid="${esc(a.id)}" data-arch="0">恢复</button>` : ""}
-                      </div>`
-                    )
-                    .join("")
-            }
+            <details class="gh-box" style="margin-top:16px">
+              <summary class="gh-box-head" style="cursor:pointer;list-style:none">
+                <strong>团队整库动态与整组回档</strong>
+                <span class="badge muted">${tl.length} 条记录</span>
+                <span class="grow"></span>
+                <span style="color:var(--cc-accent);font-weight:500">展开查看 ▾</span>
+              </summary>
+              <div class="gh-box-body">
+                ${
+                  tl.length === 0
+                    ? '<small style="margin:0">暂无整库动态。</small>'
+                    : tl
+                        .map((e) => {
+                          const actMeta = TIMELINE_ACTION_LABELS[e.action] || { label: "变更", cls: "badge muted" };
+                          const contribName = e.contributorName || e.actorName || "";
+                          const revName = e.reviewerName && e.reviewerName !== contribName ? e.reviewerName : "";
+                          return `<div class="tl-item">
+                            <div class="grow">
+                              <div class="row wrap" style="gap:6px">
+                                <span class="badge muted">#${e.revision}</span>
+                                <span class="${actMeta.cls}">${actMeta.label}</span>
+                                <strong>${esc(e.summary)}</strong>
+                              </div>
+                              <div class="attrib-bar">
+                                ${contribName ? `<span class="attrib-pill">${avatarHtml(contribName, e.actorAvatarColor, 16)}${e.action === "submission_approved" ? "贡献" : "操作"} ${esc(contribName)}</span>` : ""}
+                                ${revName ? `<span class="badge muted" style="font-size:11px;padding:1px 7px">审阅 ${esc(revName)}</span>` : ""}
+                                <span>${fmtTime(e.createdAt)}</span>
+                                <span>当时生效 ${e.assetCount} 项</span>
+                              </div>
+                            </div>
+                            ${t.isAdmin && !t.archived && e.revision !== t.revision ? `<button class="sm" data-do="rollbackTeam" data-tid="${esc(t.id)}" data-rev="${e.revision}" title="无损恢复整组资料至此节点">整组回档</button>` : e.revision === t.revision ? '<span class="badge ok">当前</span>' : ""}
+                          </div>`;
+                        })
+                        .join("")
+                }
+              </div>
+            </details>
           `;
         } else if (state.teamTab === "members") {
           const members = t.members || [];
@@ -2344,10 +2840,227 @@
           `;
         } else if (state.teamTab === "settings") {
           const st = t.storage || { configured: false };
+          const isOwner = t.role === "owner";
+          const apis = Array.isArray(t.modelApis) ? t.modelApis : [];
+          const enabledApiCount = apis.filter((c) => c && c.enabled !== false).length;
+          const limits = t.modelApiLimits || { teamDailyRequests: 200, memberDailyRequests: 50, teamMaxConcurrency: 3, maxOutputTokens: 4096 };
+          const ed = state.teamModelApiEditor && state.teamModelApiEditor.teamId === t.id ? state.teamModelApiEditor : null;
+          const testRes = state.teamModelApiTestResult && state.teamModelApiTestResult.teamId === t.id ? state.teamModelApiTestResult : null;
+          const usageData = state.teamModelUsage && state.teamModelUsage.teamId === t.id ? state.teamModelUsage.data : null;
+          const fmtNum = (n) => Number(n || 0).toLocaleString("zh-CN");
+          const capBadges = (caps = {}) => {
+            const out = [];
+            if (caps.tools !== false) out.push("工具");
+            if (caps.thinking) out.push("思考");
+            if (caps.image) out.push("识图");
+            return out.length ? out.join("/") : "纯文本";
+          };
+          const catLabels = {
+            config: "配置问题",
+            auth: "鉴权失败",
+            rate_limit: "上游限流/余额",
+            model_unsupported: "模型不支持",
+            upstream_error: "上游异常",
+            ok: "连接成功",
+          };
+
+          const renderModelApiSection = () => {
+            if (!isOwner) {
+              return `<div class="card" style="margin-top:16px">
+                <div class="row wrap">
+                  <h3 style="margin:0" class="grow">团队模型 API</h3>
+                  <span class="badge ${enabledApiCount ? "ok" : "muted"}">${enabledApiCount ? `已启用 ${enabledApiCount} 个` : "暂未配置"}</span>
+                </div>
+                <small>仅团队负责人可新增、编辑、测试、停用或删除模型 API。你在本团队工作区的桌面模型选择器中可直接选用「${esc(t.name)} · API名」分组，免密钥使用团队额度（不会消耗个人平台余额或免费额度）。</small>
+                ${
+                  apis.length
+                    ? `<div class="mapi-models" style="margin-top:10px">${apis
+                        .map((c) =>
+                          (c.models || [])
+                            .filter((m) => m.enabled !== false)
+                            .map(
+                              (m) =>
+                                `<span class="mapi-chip"><strong>${esc(t.name)} · ${esc(c.displayName)}</strong> ${esc(m.displayName || m.modelId)} <small style="margin:0">(${esc(capBadges(m.capabilities))})</small></span>`
+                            )
+                            .join("")
+                        )
+                        .join("")}</div>`
+                    : ""
+                }
+              </div>`;
+            }
+
+            const usageHtml = usageData
+              ? (() => {
+                  const uTab = state.teamModelUsageTab || "member";
+                  const rows =
+                    uTab === "api"
+                      ? (usageData.byApi || []).map(
+                          (r) =>
+                            `<tr><td>${esc(r.displayName)}${r.deleted ? ' <span class="badge muted">已删</span>' : ""}</td><td class="num">${fmtNum(r.requests)}</td><td class="num">${fmtNum(r.success)} / ${fmtNum(r.errors)}</td><td class="num">${fmtNum(r.promptTokens)}</td><td class="num">${fmtNum(r.completionTokens)}</td><td class="num"><strong>${fmtNum(r.totalTokens)}</strong></td></tr>`
+                        )
+                      : uTab === "model"
+                        ? (usageData.byModel || []).map(
+                            (r) =>
+                              `<tr><td>${esc(r.apiDisplayName)} · <strong>${esc(r.displayName)}</strong>${r.modelId && r.modelId !== r.displayName ? ` <code>${esc(r.modelId)}</code>` : ""}</td><td class="num">${fmtNum(r.requests)}</td><td class="num">${fmtNum(r.success)} / ${fmtNum(r.errors)}</td><td class="num">${fmtNum(r.promptTokens)}</td><td class="num">${fmtNum(r.completionTokens)}</td><td class="num"><strong>${fmtNum(r.totalTokens)}</strong></td></tr>`
+                          )
+                        : (usageData.byMember || []).map(
+                            (r) =>
+                              `<tr><td>${avatarHtml(r.displayName, r.avatarColor, 18)} ${esc(r.displayName)}</td><td class="num">${fmtNum(r.requests)}</td><td class="num">${fmtNum(r.success)} / ${fmtNum(r.errors)}</td><td class="num">${fmtNum(r.promptTokens)}</td><td class="num">${fmtNum(r.completionTokens)}</td><td class="num"><strong>${fmtNum(r.totalTokens)}</strong></td></tr>`
+                          );
+                  return `<div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--cc-hairline)">
+                    <div class="row wrap">
+                      <strong class="grow">近 ${usageData.days || 7} 天团队模型用量统计</strong>
+                      <div class="row" style="gap:4px">
+                        <button class="sm ${uTab === "member" ? "primary" : ""}" data-do="switchModelUsageTab" data-utab="member">按成员</button>
+                        <button class="sm ${uTab === "api" ? "primary" : ""}" data-do="switchModelUsageTab" data-utab="api">按 API</button>
+                        <button class="sm ${uTab === "model" ? "primary" : ""}" data-do="switchModelUsageTab" data-utab="model">按模型</button>
+                        <button class="sm" data-do="loadModelApiUsage" data-tid="${esc(t.id)}">刷新</button>
+                      </div>
+                    </div>
+                    <div class="stat-grid" style="margin-top:8px">
+                      <div class="stat-cell"><strong>${fmtNum(usageData.todaySummary?.teamDailyUsed)} / ${fmtNum(usageData.todaySummary?.teamDailyLimit)}</strong><span>今日请求</span></div>
+                      <div class="stat-cell"><strong>${fmtNum(usageData.todaySummary?.activeConcurrency)} / ${fmtNum(usageData.todaySummary?.teamMaxConcurrency)}</strong><span>实时并发</span></div>
+                      <div class="stat-cell"><strong>${fmtNum(usageData.total?.requests)}</strong><span>近 ${usageData.days || 7} 天请求</span></div>
+                      <div class="stat-cell"><strong>${fmtNum(usageData.total?.totalTokens)}</strong><span>上游返回总 Token</span></div>
+                    </div>
+                    ${
+                      rows.length
+                        ? `<table class="mapi-table"><thead><tr><th>${uTab === "api" ? "模型 API" : uTab === "model" ? "模型" : "成员"}</th><th class="num">请求数</th><th class="num">成功/失败</th><th class="num">输入 Token</th><th class="num">输出 Token</th><th class="num">总 Token</th></tr></thead><tbody>${rows.join("")}</tbody></table>`
+                        : '<div class="note" style="margin-top:8px">近 7 天暂无团队模型 API 调用记录（不记录对话正文）。</div>'
+                    }
+                    <div class="note" style="margin-top:8px">${esc(usageData.budgetDisclaimer || t.modelApiBudgetDisclaimer || "")}</div>
+                  </div>`;
+                })()
+              : `<div class="row wrap" style="margin-top:12px">
+                  <button class="sm" data-do="loadModelApiUsage" data-tid="${esc(t.id)}">查看成员 / API / 模型用量统计</button>
+                </div>`;
+
+            return `<div class="card" style="margin-top:16px" data-team-model-apis>
+              <div class="row wrap">
+                <h3 style="margin:0" class="grow">模型 API（团队自有 OpenAI 兼容渠道）</h3>
+                <span class="badge ${enabledApiCount ? "ok" : "muted"}">已启用 ${enabledApiCount} / ${apis.length}</span>
+                ${!t.archived ? `<button class="primary sm" data-do="openAddModelApi" data-tid="${esc(t.id)}">＋ 新增模型 API</button>` : ""}
+              </div>
+              <small>仅负责人可管理。上游 API Key 在服务端加密保存，成员免密钥在团队工作区模型选择器中看到「<strong>${esc(t.name)} · API名</strong>」分组，使用团队额度（不扣平台钱包与免费额度）。仅允许公网 HTTPS 地址，拒绝私网/环回与重定向。</small>
+
+              ${
+                ed && !t.archived
+                  ? `<div class="mapi-form" data-mapi-form>
+                      <div class="row wrap" style="margin-bottom:8px">
+                        <strong class="grow">${ed.mode === "edit" ? "编辑模型 API" : "新增模型 API"}</strong>
+                        <button class="sm" data-do="cancelModelApiForm">取消</button>
+                      </div>
+                      <div class="grid2">
+                        <label class="field" style="margin:0">API 显示名（例：百炼、课题组 DeepSeek）<input id="mapiDisplayName" maxlength="40" value="${esc(ed.displayName || "")}" placeholder="例如：百炼"></label>
+                        <label class="field" style="margin:0">OpenAI 兼容 HTTPS Base URL<input id="mapiBaseUrl" maxlength="512" value="${esc(ed.baseUrl || "")}" placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1"></label>
+                      </div>
+                      <label class="field" style="margin-top:8px">API Key（仅服务端 AES-256-GCM 加密存储，绝不向成员明文下发）
+                        <input id="mapiApiKey" type="password" value="${esc(ed.apiKey || "")}" placeholder="${ed.mode === "edit" ? "留空保持原 API Key 不变；重填将替换并作废旧授权" : "sk-..."}">
+                      </label>
+                      <div style="margin-top:10px">
+                        <div class="row wrap" style="margin-bottom:4px">
+                          <strong style="font-size:12.5px" class="grow">允许使用的模型列表（按真实能力声明）</strong>
+                          <button class="sm" data-do="addModelApiRow">＋ 添加模型</button>
+                        </div>
+                        ${(ed.models || [])
+                          .map(
+                            (m, idx) => `<div class="mapi-mrow" data-mapi-row data-idx="${idx}" data-mid="${esc(m.id || "")}">
+                              <input data-mapi-mid value="${esc(m.modelId || "")}" placeholder="上游模型 ID（必填，如 qwen-plus）">
+                              <input data-mapi-mname value="${esc(m.displayName || "")}" placeholder="可选显示名（如 通义千问 Plus）">
+                              <div class="mapi-caps">
+                                <label><input type="checkbox" data-mapi-tools ${m.tools !== false ? "checked" : ""}>工具</label>
+                                <label><input type="checkbox" data-mapi-thinking ${m.thinking ? "checked" : ""}>思考</label>
+                                <label><input type="checkbox" data-mapi-image ${m.image ? "checked" : ""}>识图</label>
+                              </div>
+                              <button class="sm danger" data-do="removeModelApiRow" data-idx="${idx}" ${(ed.models || []).length <= 1 ? "disabled" : ""}>删除</button>
+                            </div>`
+                          )
+                          .join("")}
+                      </div>
+                      <div class="row wrap" style="margin-top:12px">
+                        <button class="primary sm" data-do="saveModelApi" data-tid="${esc(t.id)}">${ed.mode === "edit" ? "保存修改" : "保存并启用"}</button>
+                        <button class="sm" data-do="testModelApiForm" data-tid="${esc(t.id)}">轻量连接测试</button>
+                        <button class="sm" data-do="cancelModelApiForm">取消</button>
+                      </div>
+                      ${
+                        testRes
+                          ? `<div class="mapi-test-res ${testRes.ok ? "ok" : "err"}" data-mapi-test-result><strong>[${esc(catLabels[testRes.category] || (testRes.ok ? "连接成功" : "测试失败"))}]</strong> ${esc(testRes.message || "")}</div>`
+                          : ""
+                      }
+                    </div>`
+                  : ""
+              }
+
+              ${
+                apis.length
+                  ? apis
+                      .map(
+                        (c) => `<div class="mapi-card ${c.enabled === false ? "disabled" : ""}" data-mapi-card="${esc(c.id)}">
+                          <div class="row wrap">
+                            <strong class="grow">${esc(t.name)} · ${esc(c.displayName)}</strong>
+                            <span class="badge ${c.enabled !== false ? "ok" : "muted"}">${c.enabled !== false ? "已启用" : "已停用"}</span>
+                            <span class="badge muted" title="已加密保存的 Key 脱敏前缀">${esc(c.apiKeyMasked || "••••")}</span>
+                            ${
+                              !t.archived
+                                ? `<button class="sm" data-do="testModelApiCard" data-tid="${esc(t.id)}" data-cid="${esc(c.id)}">测试</button>
+                                   <button class="sm" data-do="openEditModelApi" data-tid="${esc(t.id)}" data-cid="${esc(c.id)}">编辑</button>
+                                   <button class="sm ${c.enabled !== false ? "warn" : "primary"}" data-do="toggleModelApi" data-tid="${esc(t.id)}" data-cid="${esc(c.id)}" data-en="${c.enabled !== false ? "0" : "1"}">${c.enabled !== false ? "停用" : "启用"}</button>
+                                   <button class="sm danger" data-do="deleteModelApi" data-tid="${esc(t.id)}" data-cid="${esc(c.id)}">删除</button>`
+                                : ""
+                            }
+                          </div>
+                          <div class="mapi-url">${esc(c.baseUrl || "")}</div>
+                          <div class="mapi-models">
+                            ${(c.models || [])
+                              .map(
+                                (m) => `<span class="mapi-chip"><strong>${esc(m.displayName || m.modelId)}</strong>${m.displayName && m.displayName !== m.modelId ? ` <code>${esc(m.modelId)}</code>` : ""} <small style="margin:0">· ${esc(capBadges(m.capabilities))}</small></span>`
+                              )
+                              .join("")}
+                          </div>
+                        </div>`
+                      )
+                      .join("")
+                  : '<div class="note" style="margin-top:10px">尚未配置团队模型 API。点击右上角「＋ 新增模型 API」接入学校或课题组的 OpenAI 兼容模型接口。</div>'
+              }
+
+              ${
+                !t.archived
+                  ? `<div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--cc-hairline)">
+                      <strong style="font-size:13px">团队配额与并发上限（并发安全控制）</strong>
+                      <div class="grid2" style="margin-top:8px">
+                        <label class="field" style="margin:0">团队每日请求上限<input id="limTeamDaily" type="number" min="1" max="10000" value="${esc(limits.teamDailyRequests)}"></label>
+                        <label class="field" style="margin:0">单成员每日请求上限<input id="limMemberDaily" type="number" min="1" max="5000" value="${esc(limits.memberDailyRequests)}"></label>
+                        <label class="field" style="margin:0">团队总并发上限<input id="limConcurrency" type="number" min="1" max="10" value="${esc(limits.teamMaxConcurrency)}"></label>
+                        <label class="field" style="margin:0">单次最大输出 Token<input id="limMaxOut" type="number" min="64" max="16384" value="${esc(limits.maxOutputTokens)}"></label>
+                      </div>
+                      <div class="row wrap" style="margin-top:10px">
+                        <button class="sm primary" data-do="saveModelApiLimits" data-tid="${esc(t.id)}">保存配额上限</button>
+                        <small style="margin:0">人民币硬限额请在供应商控制台对独立项目或 Key 设置预算上限</small>
+                      </div>
+                    </div>`
+                  : ""
+              }
+
+              ${usageHtml}
+            </div>`;
+          };
+
           tabBody = `
             ${
-              t.isAdmin && !t.archived
+              isOwner && !t.archived
                 ? `<div class="card">
+                    <h3 style="margin-top:0">团队基本信息</h3>
+                    <div class="row wrap" style="gap:8px">
+                      <input id="inpRenameTeam" class="grow" maxlength="60" value="${esc(t.name)}" placeholder="团队名称">
+                      <button class="sm primary" data-do="renameTeam" data-tid="${esc(t.id)}">保存团队名称</button>
+                    </div>
+                  </div>`
+                : ""
+            }
+            ${
+              t.isAdmin && !t.archived
+                ? `<div class="card" style="margin-top:14px">
                     <h3 style="margin-top:0">团队 8 位邀请码（成员输入即可直接加入）</h3>
                     <div class="invite-box">
                       <span class="invite-code grow">${esc(t.inviteCode || "")}</span>
@@ -2357,6 +3070,8 @@
                   </div>`
                 : ""
             }
+
+            ${renderModelApiSection()}
 
             ${
               t.isAdmin
@@ -2941,7 +3656,7 @@
     const b = e.target.closest("[data-do]");
     if (!b) return;
     e.stopPropagation();
-    const act = b.dataset.do;
+    const act = b.dataset?.do || b.getAttribute("data-do");
     try {
       switch (act) {
         case "closePage": closePage(); return;
@@ -3108,8 +3823,15 @@
           await loadTeamDetail(b.dataset.tid);
           return;
         case "refreshTeam": await loadTeamDetail(b.dataset.tid); await refreshMe(); return;
-        case "teamTab": state.teamTab = b.dataset.tab; renderPage(); return;
+        case "teamTab":
+          state.teamTab = b.dataset.tab;
+          renderPage();
+          if (state.teamTab === "settings" && state.teamDetail?.role === "owner") {
+            loadTeamModelUsage(state.teamDetail.id, 7);
+          }
+          return;
         case "teamAssetKind": state.teamAssetKind = b.dataset.kind || ""; renderPage(); return;
+        case "teamHistoryKind": state.teamHistoryKind = b.dataset.kind || ""; renderPage(); return;
         case "filterTeamByContributor":
           state.teamContributorUid = b.dataset.uid || "";
           state.teamTab = "assets";
@@ -3124,9 +3846,48 @@
           showPage("localAssetDetail");
           return;
         }
-        case "openAssetDetail":
+        case "openAssetDetail": {
+          await loadAssetDetail(b.dataset.tid, b.dataset.aid, { viewingBranchId: "", detailTab: "content", showBranchDiff: false, selectedGraphNodeId: "", graphNodeDiffOpen: false });
+          return;
+        }
         case "openAssetHistory": {
-          await loadAssetDetail(b.dataset.tid, b.dataset.aid, { viewingBranchId: "", detailTab: "content", showBranchDiff: false });
+          await loadAssetDetail(b.dataset.tid, b.dataset.aid, { viewingBranchId: "", detailTab: "commits", showBranchDiff: false, selectedGraphNodeId: "", graphNodeDiffOpen: false });
+          return;
+        }
+        case "selectGraphNode": {
+          if (state.assetDetailData) {
+            state.assetDetailData.selectedGraphNodeId = b.dataset?.nid || b.getAttribute("data-nid") || "";
+            state.assetDetailData.graphNodeDiffOpen = false;
+            renderPage();
+          }
+          return;
+        }
+        case "toggleGraphNodeDiff": {
+          if (state.assetDetailData) {
+            state.assetDetailData.graphNodeDiffOpen = !state.assetDetailData.graphNodeDiffOpen;
+            renderPage();
+          }
+          return;
+        }
+        case "viewBranchInGraph": {
+          const ad = state.assetDetailData;
+          if (ad) {
+            const bid = b.dataset.bid || "";
+            const br = (ad.branches || []).find((x) => x.id === bid);
+            let nid = "";
+            if (br) {
+              const bRevs = [...(br.revisions || [])].sort(
+                (x, y) => (x.seq || 0) - (y.seq || 0) || (x.createdAt || 0) - (y.createdAt || 0)
+              );
+              const last = bRevs[bRevs.length - 1];
+              nid = last ? `br:${br.id}:${last.revisionId || `r${last.seq}`}` : `br:${br.id}:head`;
+            }
+            ad.viewingBranchId = "";
+            ad.detailTab = "commits";
+            ad.selectedGraphNodeId = nid;
+            ad.graphNodeDiffOpen = false;
+            renderPage();
+          }
           return;
         }
         case "assetDetailTab": {
@@ -3760,6 +4521,219 @@
           if (res?.error) return notice(res.error);
           notice("已解绑团队存储");
           await loadTeamDetail(b.dataset.tid);
+          return;
+        }
+        case "renameTeam": {
+          const area = b.closest(".page");
+          const name = area?.querySelector("#inpRenameTeam")?.value.trim() || "";
+          if (!name) return notice("团队名称不能为空");
+          b.disabled = true;
+          const res = await call("collabUpdateTeam", { teamId: b.dataset.tid, name });
+          b.disabled = false;
+          if (res?.error) return notice(res.error);
+          for (const w of state.workspaces) {
+            if (w.scope === "team" && w.teamId === b.dataset.tid) w.teamName = name;
+          }
+          await loadTeamDetail(b.dataset.tid);
+          await refreshMe();
+          notifyTeamModelsContext(activeWorkspace(), true);
+          notice(`团队名称已更新为「${name}」（模型选中项已自动保留）`);
+          return;
+        }
+        case "openAddModelApi": {
+          state.teamModelApiTestResult = null;
+          state.teamModelApiEditor = {
+            mode: "create",
+            teamId: b.dataset.tid,
+            connId: "",
+            displayName: "",
+            baseUrl: "",
+            apiKey: "",
+            models: [{ id: "", modelId: "", displayName: "", tools: true, thinking: false, image: false }],
+          };
+          renderPage();
+          return;
+        }
+        case "openEditModelApi": {
+          const conn = (state.teamDetail?.modelApis || []).find((c) => c.id === b.dataset.cid);
+          if (!conn) return notice("未找到该模型 API 配置");
+          state.teamModelApiTestResult = null;
+          state.teamModelApiEditor = {
+            mode: "edit",
+            teamId: b.dataset.tid,
+            connId: conn.id,
+            displayName: conn.displayName || "",
+            baseUrl: conn.baseUrl || "",
+            apiKey: "",
+            models: (conn.models || []).map((m) => ({
+              id: m.id || "",
+              modelId: m.modelId || "",
+              displayName: m.displayName || "",
+              tools: m.capabilities?.tools !== false,
+              thinking: Boolean(m.capabilities?.thinking),
+              image: Boolean(m.capabilities?.image),
+            })),
+          };
+          if (!state.teamModelApiEditor.models.length) {
+            state.teamModelApiEditor.models.push({ id: "", modelId: "", displayName: "", tools: true, thinking: false, image: false });
+          }
+          renderPage();
+          return;
+        }
+        case "cancelModelApiForm": {
+          state.teamModelApiEditor = null;
+          state.teamModelApiTestResult = null;
+          renderPage();
+          return;
+        }
+        case "addModelApiRow": {
+          readModelApiFormIntoEditor(b.closest(".page"));
+          if (state.teamModelApiEditor) {
+            state.teamModelApiEditor.models.push({ id: "", modelId: "", displayName: "", tools: true, thinking: false, image: false });
+            renderPage();
+          }
+          return;
+        }
+        case "removeModelApiRow": {
+          readModelApiFormIntoEditor(b.closest(".page"));
+          const idx = Number(b.dataset.idx);
+          if (state.teamModelApiEditor && state.teamModelApiEditor.models.length > 1 && idx >= 0) {
+            state.teamModelApiEditor.models.splice(idx, 1);
+            renderPage();
+          }
+          return;
+        }
+        case "saveModelApi": {
+          const area = b.closest(".page");
+          readModelApiFormIntoEditor(area);
+          const ed = state.teamModelApiEditor;
+          if (!ed) return;
+          const payloadApi = {
+            displayName: ed.displayName.trim(),
+            baseUrl: ed.baseUrl.trim(),
+            ...(ed.apiKey.trim() ? { apiKey: ed.apiKey.trim() } : {}),
+            models: (ed.models || []).map((m) => ({
+              ...(m.id ? { id: m.id } : {}),
+              modelId: m.modelId.trim(),
+              displayName: m.displayName.trim(),
+              capabilities: { tools: m.tools !== false, thinking: Boolean(m.thinking), image: Boolean(m.image) },
+            })),
+          };
+          b.disabled = true;
+          const res =
+            ed.mode === "edit"
+              ? await call("collabUpdateTeamModelApi", { teamId: b.dataset.tid, connId: ed.connId, api: payloadApi })
+              : await call("collabCreateTeamModelApi", { teamId: b.dataset.tid, api: payloadApi });
+          b.disabled = false;
+          if (res?.error) return notice(res.error);
+          state.teamModelApiEditor = null;
+          state.teamModelApiTestResult = null;
+          await loadTeamDetail(b.dataset.tid);
+          notifyTeamModelsContext(activeWorkspace(), true);
+          notice(ed.mode === "edit" ? "模型 API 配置已保存" : "模型 API 已新增并启用，成员在团队工作区模型选择器即可选用");
+          return;
+        }
+        case "testModelApiForm": {
+          const area = b.closest(".page");
+          readModelApiFormIntoEditor(area);
+          const ed = state.teamModelApiEditor;
+          if (!ed) return;
+          const firstModel = (ed.models || []).find((m) => m.modelId.trim())?.modelId.trim() || "";
+          b.disabled = true;
+          b.textContent = "测试中…";
+          const res = await call("collabTestTeamModelApi", {
+            teamId: b.dataset.tid,
+            api: {
+              ...(ed.connId ? { connId: ed.connId } : {}),
+              baseUrl: ed.baseUrl.trim(),
+              ...(ed.apiKey.trim() ? { apiKey: ed.apiKey.trim() } : {}),
+              testModelId: firstModel,
+            },
+          });
+          b.disabled = false;
+          b.textContent = "轻量连接测试";
+          if (res?.error) {
+            state.teamModelApiTestResult = {
+              teamId: b.dataset.tid,
+              ok: false,
+              category: res.errorCategory || "config",
+              message: res.error,
+            };
+          } else {
+            state.teamModelApiTestResult = {
+              teamId: b.dataset.tid,
+              ok: true,
+              category: "ok",
+              message: res.data?.message || "连接测试成功",
+            };
+          }
+          renderPage();
+          return;
+        }
+        case "testModelApiCard": {
+          b.disabled = true;
+          b.textContent = "测试中…";
+          const res = await call("collabTestTeamModelApi", {
+            teamId: b.dataset.tid,
+            api: { connId: b.dataset.cid },
+          });
+          b.disabled = false;
+          b.textContent = "测试";
+          if (res?.error) return notice(`测试失败：${res.error}`);
+          notice(res.data?.message || "连接测试成功");
+          return;
+        }
+        case "toggleModelApi": {
+          const nextEnabled = b.dataset.en === "1";
+          b.disabled = true;
+          const res = await call("collabToggleTeamModelApi", {
+            teamId: b.dataset.tid,
+            connId: b.dataset.cid,
+            enabled: nextEnabled,
+          });
+          b.disabled = false;
+          if (res?.error) return notice(res.error);
+          await loadTeamDetail(b.dataset.tid);
+          notifyTeamModelsContext(activeWorkspace(), true);
+          notice(nextEnabled ? "已重新启用该模型 API" : "已停用该模型 API（进行中的连接已中止，新请求立即拒绝）");
+          return;
+        }
+        case "deleteModelApi": {
+          if (!confirm("确认删除此模型 API 配置？删除后成员将立即无法使用该渠道。")) return;
+          const res = await call("collabDeleteTeamModelApi", {
+            teamId: b.dataset.tid,
+            connId: b.dataset.cid,
+          });
+          if (res?.error) return notice(res.error);
+          await loadTeamDetail(b.dataset.tid);
+          notifyTeamModelsContext(activeWorkspace(), true);
+          notice("已删除该模型 API 配置");
+          return;
+        }
+        case "saveModelApiLimits": {
+          const area = b.closest(".page");
+          const limits = {
+            teamDailyRequests: Number(area?.querySelector("#limTeamDaily")?.value || 200),
+            memberDailyRequests: Number(area?.querySelector("#limMemberDaily")?.value || 50),
+            teamMaxConcurrency: Number(area?.querySelector("#limConcurrency")?.value || 3),
+            maxOutputTokens: Number(area?.querySelector("#limMaxOut")?.value || 4096),
+          };
+          b.disabled = true;
+          const res = await call("collabUpdateTeamModelLimits", { teamId: b.dataset.tid, limits });
+          b.disabled = false;
+          if (res?.error) return notice(res.error);
+          await loadTeamDetail(b.dataset.tid);
+          await loadTeamModelUsage(b.dataset.tid, 7);
+          notice("团队模型配额与并发上限已保存");
+          return;
+        }
+        case "loadModelApiUsage": {
+          await loadTeamModelUsage(b.dataset.tid, 7);
+          return;
+        }
+        case "switchModelUsageTab": {
+          state.teamModelUsageTab = b.dataset.utab || "member";
+          renderPage();
           return;
         }
         case "uploadTeamFile": {

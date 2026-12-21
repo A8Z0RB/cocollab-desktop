@@ -535,3 +535,93 @@
 }
 #collabPanel .gh-commit-row:last-child{border-bottom:0}
 #collabPanel .gh-commit-row:hover{background:#f8fbff}
+
+/* ---- Horizontal Left-to-Right Branch & Merge Graph ---- */
+#collabPanel .hg-wrap{
+  border:1px solid var(--cc-hairline-strong);border-radius:14px;background:#fff;
+  overflow:hidden;margin:10px 0 12px;
+}
+#collabPanel .hg-head{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  padding:9px 14px;background:var(--cc-subtle);border-bottom:1px solid var(--cc-hairline);
+  font-size:12.5px;color:var(--cc-ink-2);
+}
+#collabPanel .hg-legend{
+  display:inline-flex;align-items:center;gap:10px;font-size:11.5px;color:var(--cc-ink-3);
+}
+#collabPanel .hg-legend-item{display:inline-flex;align-items:center;gap:4px}
+#collabPanel .hg-body{
+  display:flex;align-items:stretch;background:#fff;
+}
+#collabPanel .hg-lanes{
+  flex:0 0 186px;border-right:1px solid var(--cc-hairline);background:#fbfdff;
+  padding:14px 0;
+}
+#collabPanel .hg-lane-lbl{
+  height:54px;display:flex;align-items:center;gap:7px;padding:0 10px 0 12px;
+  border:0;background:transparent;width:100%;text-align:left;border-radius:0;cursor:pointer;
+}
+#collabPanel .hg-lane-lbl:hover{background:rgba(54,93,147,.06)}
+#collabPanel .hg-lane-dot{
+  width:9px;height:9px;border-radius:999px;flex:none;
+}
+#collabPanel .hg-lane-txt{min-width:0;flex:1}
+#collabPanel .hg-lane-txt strong{
+  display:block;font-size:12.5px;font-weight:600;color:var(--cc-ink);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.25;
+}
+#collabPanel .hg-lane-txt span{
+  display:block;font-size:11px;color:var(--cc-ink-3);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.25;
+}
+#collabPanel .hg-canvas{
+  flex:1;min-width:0;overflow-x:auto;overflow-y:hidden;padding:14px 8px;
+  scrollbar-width:thin;scrollbar-color:rgba(54,93,147,.22) transparent;
+}
+#collabPanel .hg-svg{display:block}
+#collabPanel .hg-node{cursor:pointer}
+#collabPanel .hg-node:hover .hg-node-core{filter:brightness(1.1)}
+#collabPanel .hg-inspector{
+  border-top:1px solid var(--cc-hairline);background:#f9fbff;padding:12px 14px;
+}
+#collabPanel .gh-box > summary::-webkit-details-marker{display:none}
+
+
+/* ---- Team Model API Settings & Usage ---- */
+#collabPanel .mapi-card{
+  background:#fff;border:1px solid var(--cc-hairline);border-radius:14px;
+  padding:13px 15px;margin:10px 0;
+}
+#collabPanel .mapi-card.disabled{opacity:.72;background:#f9fbfd}
+#collabPanel .mapi-url{
+  font:12px/1.4 Consolas,monospace;color:var(--cc-ink-3);
+  word-break:break-all;margin:4px 0 8px;
+}
+#collabPanel .mapi-models{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+#collabPanel .mapi-chip{
+  display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;
+  font-size:12px;background:var(--cc-subtle);border:1px solid var(--cc-hairline);color:var(--cc-ink-2);
+}
+#collabPanel .mapi-chip code{font:11.5px/1 Consolas,monospace;color:var(--cc-ink-3)}
+#collabPanel .mapi-form{
+  background:#f8fbff;border:1px solid rgba(54,93,147,.22);border-radius:14px;
+  padding:14px 16px;margin:12px 0;
+}
+#collabPanel .mapi-mrow{
+  display:grid;grid-template-columns:1.2fr 1fr auto auto;gap:8px;align-items:center;
+  padding:8px 10px;background:#fff;border:1px solid var(--cc-hairline);border-radius:10px;margin:6px 0;
+}
+@media (max-width:720px){#collabPanel .mapi-mrow{grid-template-columns:1fr}}
+#collabPanel .mapi-caps{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--cc-ink-2)}
+#collabPanel .mapi-caps label{display:inline-flex;align-items:center;gap:3px;margin:0;cursor:pointer;font-weight:400}
+#collabPanel .mapi-test-res{
+  margin-top:10px;padding:9px 12px;border-radius:10px;font-size:12.5px;line-height:1.5;
+}
+#collabPanel .mapi-test-res.ok{background:#eaf7f0;border:1px solid rgba(27,106,77,.24);color:#165c42}
+#collabPanel .mapi-test-res.err{background:#fdf0f0;border:1px solid rgba(176,52,52,.25);color:#9c2f2f}
+#collabPanel .mapi-table{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:8px}
+#collabPanel .mapi-table th,#collabPanel .mapi-table td{
+  text-align:left;padding:7px 8px;border-bottom:1px solid var(--cc-hairline);
+}
+#collabPanel .mapi-table th{color:var(--cc-ink-3);font-weight:600;font-size:11.5px}
+#collabPanel .mapi-table td.num,#collabPanel .mapi-table th.num{text-align:right;font-variant-numeric:tabular-nums}

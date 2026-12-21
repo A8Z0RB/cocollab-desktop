@@ -71,7 +71,11 @@ async function collabRequest(account, apiPath, { method = "GET", body, requireAu
     });
     const json = await resp.json().catch(() => null);
     if (!resp.ok || !json?.ok) {
-      return { error: json?.error?.message || `请求失败（HTTP ${resp.status}）` };
+      return {
+        error: json?.error?.message || `请求失败（HTTP ${resp.status}）`,
+        errorCode: json?.error?.code || "",
+        errorCategory: json?.error?.category || "",
+      };
     }
     return { data: json.data };
   } catch {
@@ -1283,6 +1287,76 @@ function registerStudy({
         account,
         `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/storage`,
         { method: "DELETE" }
+      );
+    }
+    if (action === "collabUpdateTeam") {
+      return await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/update`,
+        {
+          method: "POST",
+          body: {
+            ...(typeof payload.name === "string" ? { name: payload.name } : {}),
+            ...(typeof payload.school === "string" ? { school: payload.school } : {}),
+            ...(typeof payload.description === "string" ? { description: payload.description } : {}),
+            ...(typeof payload.discoverable === "boolean" ? { discoverable: payload.discoverable } : {}),
+          },
+        }
+      );
+    }
+    if (action === "collabTeamModelApis") {
+      return await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/model-apis`
+      );
+    }
+    if (action === "collabCreateTeamModelApi") {
+      return await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/model-apis`,
+        { method: "POST", body: payload.api || {} }
+      );
+    }
+    if (action === "collabUpdateTeamModelApi") {
+      return await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/model-apis/${encodeURIComponent(payload.connId)}`,
+        { method: "PUT", body: payload.api || {} }
+      );
+    }
+    if (action === "collabToggleTeamModelApi") {
+      return await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/model-apis/${encodeURIComponent(payload.connId)}/toggle`,
+        { method: "POST", body: { enabled: payload.enabled } }
+      );
+    }
+    if (action === "collabDeleteTeamModelApi") {
+      return await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/model-apis/${encodeURIComponent(payload.connId)}`,
+        { method: "DELETE" }
+      );
+    }
+    if (action === "collabTestTeamModelApi") {
+      return await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/model-apis/test`,
+        { method: "POST", body: payload.api || {} }
+      );
+    }
+    if (action === "collabUpdateTeamModelLimits") {
+      return await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/model-apis/limits`,
+        { method: "PUT", body: payload.limits || {} }
+      );
+    }
+    if (action === "collabTeamModelUsage") {
+      const days = Number(payload.days || 7) || 7;
+      return await collabRequest(
+        account,
+        `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/model-apis/usage?days=${encodeURIComponent(String(days))}`
       );
     }
     if (action === "collabPickAndUploadTeamFile") {
