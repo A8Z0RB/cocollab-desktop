@@ -370,6 +370,90 @@ function readLocalFileHashes(workspaceDir) {
   return {};
 }
 
+function readLocalFileOrigins(workspaceDir) {
+  const p = path.join(workspaceDir, ".cocollab", "file-origins.json");
+  try {
+    if (fs.existsSync(p)) return JSON.parse(fs.readFileSync(p, "utf8")) || {};
+  } catch {}
+  return {};
+}
+
+function writeLocalFileOrigins(workspaceDir, origins) {
+  const p = path.join(workspaceDir, ".cocollab", "file-origins.json");
+  writeAtomic(p, JSON.stringify(origins || {}, null, 2));
+}
+
+function readLocalBranchOrigins(workspaceDir) {
+  const p = path.join(workspaceDir, ".cocollab", "branch-origins.json");
+  try {
+    if (fs.existsSync(p)) return JSON.parse(fs.readFileSync(p, "utf8")) || {};
+  } catch {}
+  return {};
+}
+
+function writeLocalBranchOrigins(workspaceDir, origins) {
+  const p = path.join(workspaceDir, ".cocollab", "branch-origins.json");
+  writeAtomic(p, JSON.stringify(origins || {}, null, 2));
+}
+
+function findBinaryFileOrigin(workspaces, filePath) {
+  if (!filePath || !Array.isArray(workspaces)) return null;
+  const resolved = path.resolve(filePath).toLowerCase();
+  for (const ws of workspaces) {
+    if (!ws?.dir) continue;
+    const filesDir = path.resolve(ws.dir, ".cocollab", "files").toLowerCase();
+    if (!resolved.startsWith(filesDir + path.sep)) continue;
+    const fname = path.basename(filePath);
+    const origins = readLocalFileOrigins(ws.dir);
+    if (origins[fname]?.assetId) {
+      return { ...origins[fname], workspaceId: ws.id, workspaceDir: ws.dir, fileName: fname };
+    }
+    const manifest = readWorkspaceManifest(ws.dir);
+    if (manifest?.scope === "team" && manifest.teamId) {
+      const hit = (manifest.assets || []).find(
+        (a) => a.kind === "file" && sanitizeFileName(a.fileMeta?.fileName || a.title) === fname
+      );
+      if (hit?.id) {
+        return {
+          teamId: manifest.teamId,
+          teamName: manifest.teamName || ws.teamName || "",
+          assetId: hit.id,
+          title: hit.title || fname,
+          version: hit.version || 1,
+          revisionId: hit.mainHeadRevisionId || hit.revisionId || "",
+          sha256: hit.fileMeta?.sha256 || "",
+          workspaceId: ws.id,
+          workspaceDir: ws.dir,
+          fileName: fname,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function isManagedTextFileLocallyModified(workspaceDir, prevAsset) {
+  if (!workspaceDir || !prevAsset || prevAsset.kind === "file" || prevAsset.kind === "link") return false;
+  const slug = sanitizeSlug(prevAsset.slug || prevAsset.title, prevAsset.kind);
+  const rel =
+    prevAsset.kind === "skill"
+      ? path.join(".agents", "skills", slug, "SKILL.md")
+      : prevAsset.kind === "workflow"
+        ? path.join(".cocollab", "workflows", `${slug}.md`)
+        : prevAsset.kind === "rule"
+          ? path.join(".cocollab", "rules", `${slug}.md`)
+          : path.join(".cocollab", "docs", `${slug}.md`);
+  const full = path.join(workspaceDir, rel);
+  if (!fs.existsSync(full)) return false;
+  try {
+    const raw = fs.readFileSync(full, "utf8");
+    const parsed = parseMarkdownFile(raw);
+    return normalizeTextContent(parsed.body) !== normalizeTextContent(prevAsset.content || "");
+  } catch {
+    return false;
+  }
+}
+
 function getLocalFileSyncStatus(workspaceDir, assets = []) {
   const hashes = readLocalFileHashes(workspaceDir);
   const filesDir = path.join(workspaceDir, ".cocollab", "files");
@@ -590,6 +674,17 @@ function syncManagedAssets(workspaceDir, assets = [], meta = {}) {
 
   const normalized = [];
   const nextFiles = new Set();
+  const prevByKey = new Map();
+  if (meta.scope === "team" && Array.isArray(prevManifest?.assets)) {
+    for (const pa of prevManifest.assets) {
+      if (!pa || !VALID_KINDS.has(pa.kind)) continue;
+      const pSlug = sanitizeSlug(pa.slug || pa.title, pa.kind);
+      prevByKey.set(`${pa.kind}:${pSlug}`, pa);
+    }
+  }
+  const branchOrigins = meta.scope === "team" ? readLocalBranchOrigins(workspaceDir) : {};
+  let branchOriginsChanged = false;
+  const effectiveForAgents = [];
 
   for (const raw of assets) {
     if (!raw || !VALID_KINDS.has(raw.kind) || !raw.title) continue;
@@ -599,6 +694,53 @@ function syncManagedAssets(workspaceDir, assets = [], meta = {}) {
     const item = { ...raw, slug };
     normalized.push(item);
 
+    // Protect locally modified team text files from being silently overwritten during sync
+    const itemKey = `${item.kind}:${slug}`;
+    const prevAsset = prevByKey.get(itemKey);
+    const locallyDirty =
+      meta.scope === "team" &&
+      !meta.forceOverwriteLocal &&
+      item.kind !== "file" &&
+      item.kind !== "link" &&
+      prevAsset &&
+      isManagedTextFileLocallyModified(workspaceDir, prevAsset);
+
+    if (locallyDirty) {
+      // Preserve the base main version/revision the user started editing from
+      if (!branchOrigins[itemKey]) {
+        branchOrigins[itemKey] = {
+          teamId: meta.teamId || prevManifest?.teamId || "",
+          teamName: meta.teamName || prevManifest?.teamName || "",
+          assetId: prevAsset.id || item.id,
+          title: prevAsset.title || item.title,
+          baseMainVersion: prevAsset.version || 1,
+          baseMainRevisionId: prevAsset.mainHeadRevisionId || prevAsset.revisionId || "",
+          branchId: "",
+          branchRevisionId: "",
+          branchName: "",
+          ownerName: "",
+          detectedAt: Date.now(),
+        };
+        branchOriginsChanged = true;
+      }
+      if (item.kind === "skill") nextFiles.add(path.join(".agents", "skills", slug, "SKILL.md"));
+      else if (item.kind === "workflow") {
+        nextFiles.add(path.join(".cocollab", "workflows", `${slug}.md`));
+        nextFiles.add(path.join(".agents", "skills", `workflow-${slug}`, "SKILL.md"));
+      } else if (item.kind === "rule") {
+        const rel = path.join(".cocollab", "rules", `${slug}.md`);
+        nextFiles.add(rel);
+        try {
+          const parsed = parseMarkdownFile(fs.readFileSync(path.join(workspaceDir, rel), "utf8"));
+          effectiveForAgents.push({ ...item, title: parsed.name || item.title, description: parsed.description || item.description, content: parsed.body || item.content });
+          continue;
+        } catch {}
+      } else if (item.kind === "doc") nextFiles.add(path.join(".cocollab", "docs", `${slug}.md`));
+      effectiveForAgents.push(item);
+      continue;
+    }
+
+    effectiveForAgents.push(item);
     if (item.kind === "skill") {
       const rel = path.join(".agents", "skills", slug, "SKILL.md");
       writeAtomic(path.join(workspaceDir, rel), ensureFrontmatter(slug, item.description || item.title, item.content));
@@ -639,6 +781,8 @@ function syncManagedAssets(workspaceDir, assets = [], meta = {}) {
     }
   }
 
+  if (branchOriginsChanged) writeLocalBranchOrigins(workspaceDir, branchOrigins);
+
   for (const oldRel of prevFiles) {
     if (!nextFiles.has(oldRel)) {
       safeUnlinkWithin(workspaceDir, oldRel);
@@ -646,7 +790,7 @@ function syncManagedAssets(workspaceDir, assets = [], meta = {}) {
   }
 
   const fileStatus = getLocalFileSyncStatus(workspaceDir, normalized);
-  updateAgentsMd(workspaceDir, buildAgentsManagedBlock(normalized, { ...meta, fileStatus }));
+  updateAgentsMd(workspaceDir, buildAgentsManagedBlock(effectiveForAgents, { ...meta, fileStatus }));
   clearPendingUpdateNotice(workspaceDir);
 
   const manifestAssets = normalized.map((a) => ({
@@ -697,6 +841,10 @@ async function syncTeamBinaryFiles(workspaceDir, assets, getDownloadUrl, fetchIm
   let skipped = 0;
   const errors = [];
   const nextHashes = {};
+  const fileOrigins = readLocalFileOrigins(workspaceDir);
+  const manifestForOrigins = readWorkspaceManifest(workspaceDir);
+  const teamIdForOrigins = manifestForOrigins?.teamId || "";
+  const teamNameForOrigins = manifestForOrigins?.teamName || "";
 
   if (fileAssets.length) fs.mkdirSync(filesDir, { recursive: true });
 
@@ -705,6 +853,17 @@ async function syncTeamBinaryFiles(workspaceDir, assets, getDownloadUrl, fetchIm
     const dest = path.join(filesDir, fname);
     if (fs.existsSync(dest) && localHashes[fname] === asset.fileMeta.sha256) {
       nextHashes[fname] = asset.fileMeta.sha256;
+      if (teamIdForOrigins && asset.id) {
+        fileOrigins[fname] = {
+          teamId: teamIdForOrigins,
+          teamName: teamNameForOrigins,
+          assetId: asset.id,
+          title: asset.title || fname,
+          version: asset.version || 1,
+          revisionId: asset.mainHeadRevisionId || asset.revisionId || "",
+          sha256: asset.fileMeta.sha256,
+        };
+      }
       skipped++;
       continue;
     }
@@ -724,6 +883,17 @@ async function syncTeamBinaryFiles(workspaceDir, assets, getDownloadUrl, fetchIm
       fs.writeFileSync(tmp, buf);
       fs.renameSync(tmp, dest);
       nextHashes[fname] = actualHash;
+      if (teamIdForOrigins && asset.id) {
+        fileOrigins[fname] = {
+          teamId: teamIdForOrigins,
+          teamName: teamNameForOrigins,
+          assetId: asset.id,
+          title: asset.title || fname,
+          version: asset.version || 1,
+          revisionId: asset.mainHeadRevisionId || asset.revisionId || "",
+          sha256: actualHash,
+        };
+      }
       downloaded++;
     } catch (err) {
       errors.push(`${fname}: ${err.message}`);
@@ -731,6 +901,7 @@ async function syncTeamBinaryFiles(workspaceDir, assets, getDownloadUrl, fetchIm
   }
 
   writeAtomic(hashMapPath, JSON.stringify(nextHashes, null, 2));
+  writeLocalFileOrigins(workspaceDir, fileOrigins);
   // Refresh AGENTS.md file synced indicators cleanly
   const manifest = readWorkspaceManifest(workspaceDir);
   if (manifest?.assets) {
@@ -776,6 +947,19 @@ async function syncSingleBinaryFile(workspaceDir, asset, getDownloadUrl, fetchIm
   writeAtomic(hashMapPath, JSON.stringify(localHashes, null, 2));
 
   const manifest = readWorkspaceManifest(workspaceDir);
+  if (manifest?.teamId && asset.id) {
+    const fileOrigins = readLocalFileOrigins(workspaceDir);
+    fileOrigins[fname] = {
+      teamId: manifest.teamId,
+      teamName: manifest.teamName || "",
+      assetId: asset.id,
+      title: asset.title || fname,
+      version: asset.version || 1,
+      revisionId: asset.mainHeadRevisionId || asset.revisionId || "",
+      sha256: actualHash,
+    };
+    writeLocalFileOrigins(workspaceDir, fileOrigins);
+  }
   if (manifest?.assets) {
     const fileStatus = getLocalFileSyncStatus(workspaceDir, manifest.assets);
     updateAgentsMd(workspaceDir, buildAgentsManagedBlock(manifest.assets, { ...manifest, fileStatus }));
@@ -1072,6 +1256,7 @@ function scanLocalWorkspaceAssets(workspaceDir, opts = {}) {
   const manifest = readWorkspaceManifest(workspaceDir);
   const personal = readPersonalAssets(workspaceDir);
   const isTeamWs = manifest?.scope === "team";
+  const branchOrigins = isTeamWs ? readLocalBranchOrigins(workspaceDir) : {};
 
   const byKey = new Map();
   const groupOf = (k) => (k === "rule" ? "rule" : k === "skill" || k === "workflow" ? "skill" : "material");
@@ -1084,7 +1269,29 @@ function scanLocalWorkspaceAssets(workspaceDir, opts = {}) {
       return;
     }
     if (onlyIfAbsent) return;
-    // Prefer richer metadata while preserving disk content if newer
+    // Detect local modification on a team-synced file (automatic provenance -> branch on upload!)
+    const prevWasTeamSynced = prev.source === "team_synced" || prev.source === "team_modified";
+    const diskDiffersFromOrigin =
+      prevWasTeamSynced &&
+      item.source === "ai_disk" &&
+      normalizeTextContent(item.content || "") !== normalizeTextContent(prev.originContent ?? prev.content ?? "");
+    const bo = branchOrigins[k] || null;
+    const isModifiedTeam = Boolean(prevWasTeamSynced && (diskDiffersFromOrigin || prev.source === "team_modified" || bo));
+    const originMeta = prevWasTeamSynced
+      ? {
+          teamId: bo?.teamId || prev.origin?.teamId || manifest?.teamId || "",
+          teamName: bo?.teamName || prev.origin?.teamName || manifest?.teamName || "",
+          assetId: bo?.assetId || prev.origin?.assetId || prev.id,
+          title: bo?.title || prev.origin?.title || prev.title,
+          version: bo?.baseMainVersion || prev.origin?.version || prev.version || 1,
+          revisionId: bo?.baseMainRevisionId || prev.origin?.revisionId || prev.mainHeadRevisionId || "",
+          branchId: bo?.branchId || prev.origin?.branchId || "",
+          branchRevisionId: bo?.branchRevisionId || prev.origin?.branchRevisionId || "",
+          branchName: bo?.branchName || prev.origin?.branchName || "",
+          ownerName: bo?.ownerName || prev.origin?.ownerName || "",
+        }
+      : prev.origin || item.origin || null;
+
     const merged = {
       ...prev,
       ...item,
@@ -1092,7 +1299,16 @@ function scanLocalWorkspaceAssets(workspaceDir, opts = {}) {
       tags: item.tags?.length ? item.tags : prev.tags || [],
       description: item.description || prev.description || "",
       linkMeta: item.linkMeta || prev.linkMeta || null,
-      source: prev.source === "team_synced" ? "team_synced" : prev.source === "personal" ? "personal" : item.source,
+      originContent: prev.originContent ?? (prevWasTeamSynced ? prev.content : undefined),
+      origin: originMeta,
+      localModified: isModifiedTeam,
+      source: isModifiedTeam
+        ? "team_modified"
+        : prev.source === "team_synced"
+          ? "team_synced"
+          : prev.source === "personal"
+            ? "personal"
+            : item.source,
     };
     merged.formatCheck = item._rawText !== undefined
       ? validateAssetSubmissionFormat(merged, item._rawText)
@@ -1126,9 +1342,27 @@ function scanLocalWorkspaceAssets(workspaceDir, opts = {}) {
       title: a.title,
       description: a.description || "",
       content: a.content || "",
+      originContent: a.content || "",
+      version: a.version || 1,
+      mainHeadRevisionId: a.mainHeadRevisionId || a.revisionId || "",
       tags: Array.isArray(a.tags) ? a.tags : [],
       linkMeta: a.linkMeta || null,
       source: isTeamWs ? "team_synced" : "personal",
+      origin: isTeamWs && manifest?.teamId
+        ? {
+            teamId: manifest.teamId,
+            teamName: manifest.teamName || "",
+            assetId: a.id,
+            title: a.title,
+            version: a.version || 1,
+            revisionId: a.mainHeadRevisionId || a.revisionId || "",
+            branchId: "",
+            branchRevisionId: "",
+            branchName: "",
+            ownerName: "",
+          }
+        : null,
+      localModified: false,
       relPath:
         a.kind === "skill"
           ? `.agents/skills/${slug}/SKILL.md`
@@ -1450,6 +1684,88 @@ function deleteLocalAiAsset(workspaceDir, slugOrKey) {
   return { deleted: target };
 }
 
+/**
+ * Reverts a locally modified team-synced file back to the clean Origin snapshot in manifest.json.
+ */
+function revertLocalModifiedAsset(workspaceDir, assetKey) {
+  const manifest = readWorkspaceManifest(workspaceDir);
+  if (!manifest || manifest.scope !== "team") throw new Error("仅团队工作区支持还原原版");
+  const q = String(assetKey || "").trim();
+  const originAsset = (manifest.assets || []).find(
+    (a) => a.id === q || `${a.kind}:${sanitizeSlug(a.slug || a.title, a.kind)}` === q
+  );
+  if (!originAsset) throw new Error("未在本地同步清单中找到该源条目");
+  const slug = sanitizeSlug(originAsset.slug || originAsset.title, originAsset.kind);
+  const itemKey = `${originAsset.kind}:${slug}`;
+  const branchOrigins = readLocalBranchOrigins(workspaceDir);
+  if (branchOrigins[itemKey]) {
+    delete branchOrigins[itemKey];
+    writeLocalBranchOrigins(workspaceDir, branchOrigins);
+  }
+  if (originAsset.kind === "skill") {
+    const rel = path.join(".agents", "skills", slug, "SKILL.md");
+    writeAtomic(path.join(workspaceDir, rel), ensureFrontmatter(slug, originAsset.description || originAsset.title, originAsset.content));
+  } else if (originAsset.kind === "workflow") {
+    const relDoc = path.join(".cocollab", "workflows", `${slug}.md`);
+    writeAtomic(path.join(workspaceDir, relDoc), `# ${originAsset.title}\n\n${originAsset.description ? `> ${originAsset.description}\n\n` : ""}${String(originAsset.content || "").trim()}\n`);
+  } else if (originAsset.kind === "rule") {
+    const rel = path.join(".cocollab", "rules", `${slug}.md`);
+    writeAtomic(path.join(workspaceDir, rel), `# ${originAsset.title}\n\n${originAsset.description ? `> ${originAsset.description}\n\n` : ""}${String(originAsset.content || "").trim()}\n`);
+    const fileStatus = getLocalFileSyncStatus(workspaceDir, manifest.assets || []);
+    updateAgentsMd(workspaceDir, buildAgentsManagedBlock(manifest.assets || [], { ...manifest, fileStatus }));
+  } else if (originAsset.kind === "doc") {
+    const rel = path.join(".cocollab", "docs", `${slug}.md`);
+    writeAtomic(path.join(workspaceDir, rel), `# ${originAsset.title}\n\n${originAsset.description ? `> ${originAsset.description}\n\n` : ""}${String(originAsset.content || "").trim()}\n`);
+  }
+  return { reverted: originAsset, key: itemKey };
+}
+
+/**
+ * Pulls a cloud branch's content into the local team workspace so the user can edit & test it locally,
+ * recording exact branch provenance in .cocollab/branch-origins.json for automatic derived branch upload.
+ */
+function pullBranchToWorkspace(workspaceDir, { teamId, teamName = "", asset, branch }) {
+  if (!workspaceDir || !asset || !branch) throw new Error("缺少拉取分支所需信息");
+  if (asset.kind === "file" || asset.kind === "link") throw new Error("该类型请使用文件拉取");
+  const slug = sanitizeSlug(asset.slug || asset.title, asset.kind);
+  const content = String(branch.headRevision?.content ?? branch.draft?.content ?? asset.content ?? "").trim();
+  const title = String(branch.draft?.title || asset.title || slug).trim();
+  const description = String(branch.draft?.description ?? asset.description ?? "").trim();
+  const itemKey = `${asset.kind}:${slug}`;
+
+  if (asset.kind === "skill") {
+    const rel = path.join(".agents", "skills", slug, "SKILL.md");
+    writeAtomic(path.join(workspaceDir, rel), ensureFrontmatter(slug, description || title, content));
+  } else if (asset.kind === "workflow") {
+    const relDoc = path.join(".cocollab", "workflows", `${slug}.md`);
+    writeAtomic(path.join(workspaceDir, relDoc), `# ${title}\n\n${description ? `> ${description}\n\n` : ""}${content}\n`);
+  } else if (asset.kind === "rule") {
+    const rel = path.join(".cocollab", "rules", `${slug}.md`);
+    writeAtomic(path.join(workspaceDir, rel), `# ${title}\n\n${description ? `> ${description}\n\n` : ""}${content}\n`);
+    syncLocalRulesToAgentsMd(workspaceDir);
+  } else {
+    const rel = path.join(".cocollab", "docs", `${slug}.md`);
+    writeAtomic(path.join(workspaceDir, rel), `# ${title}\n\n${description ? `> ${description}\n\n` : ""}${content}\n`);
+  }
+
+  const branchOrigins = readLocalBranchOrigins(workspaceDir);
+  branchOrigins[itemKey] = {
+    teamId: teamId || "",
+    teamName: teamName || "",
+    assetId: asset.id,
+    title: asset.title,
+    baseMainVersion: branch.baseMainVersion || asset.version || 1,
+    baseMainRevisionId: branch.baseMainRevisionId || asset.mainHeadRevisionId || "",
+    branchId: branch.id,
+    branchRevisionId: branch.headRevisionId || "",
+    branchName: branch.name || "",
+    ownerName: branch.ownerName || "",
+    pulledAt: Date.now(),
+  };
+  writeLocalBranchOrigins(workspaceDir, branchOrigins);
+  return { key: itemKey, slug, origin: branchOrigins[itemKey] };
+}
+
 module.exports = {
   sanitizeSlug,
   normalizeTextContent,
@@ -1460,6 +1776,11 @@ module.exports = {
   syncSingleBinaryFile,
   recordLocalUploadedBinaryFile,
   getLocalFileSyncStatus,
+  readLocalFileOrigins,
+  readLocalBranchOrigins,
+  findBinaryFileOrigin,
+  revertLocalModifiedAsset,
+  pullBranchToWorkspace,
   computeTeamUpdateDiff,
   writePendingUpdateNotice,
   clearPendingUpdateNotice,

@@ -644,3 +644,200 @@ test("normalized SHA-256 diff avoids false sync prompts on whitespace/CRLF, and 
   assert.equal(chk.data.hasUpdate, false);
   assert.equal(chk.data.unchanged, true);
 });
+
+test("local provenance detects modified team assets, protects edits on sync, and auto-uploads as zero-approval branch (falling back if origin deleted)", async (t) => {
+  const http = require("node:http");
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "ws-provenance-"));
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+  const {
+    scanLocalWorkspaceAssets,
+    revertLocalModifiedAsset,
+    pullBranchToWorkspace,
+    findBinaryFileOrigin,
+    syncSingleBinaryFile,
+  } = require("../electron/workspace-sync.cjs");
+  const { registerStudy } = require("../electron/study.cjs");
+
+  const wsDir = path.join(rootDir, "team-ws");
+  const initialAssets = [
+    {
+      id: "asset-latex",
+      kind: "skill",
+      slug: "latex-check",
+      title: "LaTeX 公式核对",
+      description: "检查公式引用",
+      version: 2,
+      mainHeadRevisionId: "rev-latex-v2",
+      content: "检查全文所有公式引用。",
+    },
+  ];
+  syncManagedAssets(wsDir, initialAssets, {
+    scope: "team",
+    workspaceName: "国赛工作区",
+    teamId: "team-math",
+    teamName: "数学建模队",
+    revision: 2,
+  });
+
+  // 1. Before local edits: item is clean team_synced
+  let scanned = scanLocalWorkspaceAssets(wsDir);
+  let item = scanned.find((x) => x.key === "skill:latex-check");
+  assert.equal(item.source, "team_synced");
+  assert.equal(item.localModified, false);
+
+  // 2. Edit file locally on disk -> detected as team_modified with exact origin provenance
+  const skillPath = path.join(wsDir, ".agents", "skills", "latex-check", "SKILL.md");
+  fs.writeFileSync(
+    skillPath,
+    '---\nname: "latex-check"\ndescription: "检查公式引用"\n---\n\n检查全文所有公式引用，并自动核对三线表。\n',
+    "utf8"
+  );
+  scanned = scanLocalWorkspaceAssets(wsDir);
+  item = scanned.find((x) => x.key === "skill:latex-check");
+  assert.equal(item.source, "team_modified");
+  assert.equal(item.localModified, true);
+  assert.equal(item.origin.teamId, "team-math");
+  assert.equal(item.origin.assetId, "asset-latex");
+  assert.equal(item.origin.revisionId, "rev-latex-v2");
+  assert.equal(item.origin.version, 2);
+
+  // 3. Team sync must NOT overwrite locally modified file and preserves base provenance (v2)
+  syncManagedAssets(
+    wsDir,
+    [{ ...initialAssets[0], version: 3, mainHeadRevisionId: "rev-latex-v3", content: "云端主分支 v3 内容。" }],
+    { scope: "team", workspaceName: "国赛工作区", teamId: "team-math", teamName: "数学建模队", revision: 3 }
+  );
+  assert.match(fs.readFileSync(skillPath, "utf8"), /自动核对三线表/);
+  scanned = scanLocalWorkspaceAssets(wsDir);
+  item = scanned.find((x) => x.key === "skill:latex-check");
+  assert.equal(item.source, "team_modified");
+  assert.equal(item.origin.revisionId, "rev-latex-v2", "Must preserve original baseMainRevisionId");
+
+  // 4. Mock server verifying auto-branch upload (branch-push, zero approval) and fallback on ORIGIN_NOT_FOUND
+  let branchPushCalls = 0;
+  let submissionCalls = 0;
+  let originDeleted = false;
+  const server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (d) => (body += d));
+    req.on("end", () => {
+      if (req.url === "/client-api/collab/teams/team-math/assets/asset-latex/branch-push") {
+        branchPushCalls++;
+        if (originDeleted) {
+          res.writeHead(404, { "Content-Type": "application/json" });
+          return res.end(JSON.stringify({ ok: false, error: { code: "ORIGIN_NOT_FOUND", message: "源条目已删除" } }));
+        }
+        const parsed = JSON.parse(body || "{}");
+        assert.equal(parsed.baseMainRevisionId, "rev-latex-v2");
+        res.writeHead(200, { "Content-Type": "application/json" });
+        return res.end(JSON.stringify({ ok: true, data: { mode: "branch", branch: { id: "br-auto-1", name: "Bob 的分支" } } }));
+      }
+      if (req.url === "/client-api/collab/teams/team-math/submissions") {
+        submissionCalls++;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        return res.end(JSON.stringify({ ok: true, data: { submission: { id: "sub-fallback" } } }));
+      }
+      res.writeHead(404);
+      res.end();
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+
+  const studyDir = path.join(rootDir, "study-state");
+  fs.mkdirSync(studyDir, { recursive: true });
+  const account = {
+    gatewayOrigin: `http://127.0.0.1:${server.address().port}`,
+    username: "bob",
+    apiKey: "k-bob",
+    groupKeys: { "free-auto": "sk-bob" },
+  };
+  const ownerId = owner(account);
+  fs.writeFileSync(
+    path.join(studyDir, `${ownerId}.workspaces.json`),
+    JSON.stringify({
+      workspaces: [{ id: "ws-m", scope: "team", name: "国赛工作区", dir: wsDir, teamId: "team-math", teamName: "数学建模队", syncedRevision: 3 }],
+      activeWorkspaceId: "ws-m",
+    })
+  );
+  let handler = null;
+  const fakeChat = { mainFrame: { id: 1 } };
+  registerStudy({
+    ipcMain: { handle: (_ch, fn) => { handler = fn; } },
+    directory: studyDir,
+    readAccount: () => account,
+    windowOf: () => ({ webContents: {} }),
+    chatOf: () => fakeChat,
+    workspace: () => path.join(rootDir, "default-ws"),
+    workspacesRoot: () => path.join(rootDir, "workspaces"),
+    agentsHome: () => path.join(rootDir, "empty-agents"),
+  });
+  const evt = { sender: fakeChat, senderFrame: fakeChat.mainFrame };
+
+  // Upload as non-admin (asSubmission: true) -> should auto-match and call branch-push (zero approval!)
+  const res1 = await handler(evt, "collabUploadSelectedToTeam", {
+    id: ownerId,
+    teamId: "team-math",
+    items: [item],
+    asSubmission: true,
+    note: "补充三线表检查",
+  });
+  assert.equal(branchPushCalls, 1);
+  assert.equal(submissionCalls, 0, "Origin-matched branch upload must bypass admin approval");
+  assert.equal(res1.data.branched.length, 1);
+
+  // If origin was deleted in team storage -> must fall back cleanly to new-item submission
+  originDeleted = true;
+  const res2 = await handler(evt, "collabUploadSelectedToTeam", {
+    id: ownerId,
+    teamId: "team-math",
+    items: [item],
+    asSubmission: true,
+    note: "源条目已删，作为新条目投稿",
+  });
+  assert.equal(branchPushCalls, 2);
+  assert.equal(submissionCalls, 1, "Must fall back to standalone upload when origin no longer exists");
+  assert.equal(res2.data.branched.length, 0);
+  assert.equal(res2.data.succeeded.length, 1);
+
+  // 5. Pull teammate branch records derivedFromBranchId provenance & revertLocalModifiedAsset restores clean origin
+  pullBranchToWorkspace(wsDir, {
+    teamId: "team-math",
+    teamName: "数学建模队",
+    asset: initialAssets[0],
+    branch: { id: "br-carol", name: "Carol 的分支", ownerName: "Carol", baseMainVersion: 2, baseMainRevisionId: "rev-latex-v2", headRevisionId: "brev-c1", draft: { content: "Carol 改进版内容。" } },
+  });
+  scanned = scanLocalWorkspaceAssets(wsDir);
+  item = scanned.find((x) => x.key === "skill:latex-check");
+  assert.equal(item.source, "team_modified");
+  assert.equal(item.origin.branchId, "br-carol");
+  assert.equal(item.origin.branchRevisionId, "brev-c1");
+
+  revertLocalModifiedAsset(wsDir, "skill:latex-check");
+  scanned = scanLocalWorkspaceAssets(wsDir);
+  item = scanned.find((x) => x.key === "skill:latex-check");
+  assert.equal(item.source, "team_synced");
+  assert.equal(item.localModified, false);
+
+  // 6. Binary file provenance lookup
+  const binBuf = Buffer.from("CAD-TEMPLATE-BINARY-V1");
+  const binHash = require("node:crypto").createHash("sha256").update(binBuf).digest("hex");
+  const binAsset = {
+    id: "asset-cad-1",
+    kind: "file",
+    title: "建筑图框模板",
+    version: 1,
+    mainHeadRevisionId: "rev-cad-v1",
+    fileMeta: { fileName: "图框.dwg", sha256: binHash, objectKey: "teams/team-math/cad.dwg", sizeBytes: binBuf.length },
+  };
+  await syncSingleBinaryFile(
+    wsDir,
+    binAsset,
+    async () => "https://mock/cad.dwg",
+    async () => ({ ok: true, status: 200, arrayBuffer: async () => binBuf })
+  );
+  const foundBin = findBinaryFileOrigin([{ id: "ws-m", dir: wsDir }], path.join(wsDir, ".cocollab", "files", "图框.dwg"));
+  assert.equal(foundBin.teamId, "team-math");
+  assert.equal(foundBin.assetId, "asset-cad-1");
+  assert.equal(foundBin.revisionId, "rev-cad-v1");
+});

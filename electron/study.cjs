@@ -18,6 +18,9 @@ const {
   syncSingleBinaryFile,
   recordLocalUploadedBinaryFile,
   getLocalFileSyncStatus,
+  findBinaryFileOrigin,
+  revertLocalModifiedAsset,
+  pullBranchToWorkspace,
   computeTeamUpdateDiff,
   writePendingUpdateNotice,
   clearPendingUpdateNotice,
@@ -191,14 +194,34 @@ function registerStudy({
       localAssets = [...extras, ...personal];
     } else {
       manifest = readWorkspaceManifest(ws.dir);
-      syncedAssets = (manifest?.assets || []).map((a) => ({
-        ...a,
-        key: `${a.kind}:${sanitizeSlug(a.slug || a.title, a.kind)}`,
-        source: "team_synced",
-        formatCheck: { ok: true, issues: [] },
-      }));
+      const modifiedByKey = new Map(
+        scannedDisk.filter((x) => x.source === "team_modified").map((x) => [x.key, x])
+      );
+      syncedAssets = (manifest?.assets || []).map((a) => {
+        const key = `${a.kind}:${sanitizeSlug(a.slug || a.title, a.kind)}`;
+        const mod = modifiedByKey.get(key);
+        if (mod) {
+          return {
+            ...a,
+            ...mod,
+            id: a.id,
+            key,
+            source: "team_modified",
+            localModified: true,
+          };
+        }
+        return {
+          ...a,
+          key,
+          source: "team_synced",
+          localModified: false,
+          formatCheck: { ok: true, issues: [] },
+        };
+      });
       const manifestKeys = new Set(syncedAssets.map((a) => a.key));
-      localAssets = scannedDisk.filter((x) => x.source !== "team_synced" && !manifestKeys.has(x.key));
+      localAssets = scannedDisk.filter(
+        (x) => x.source !== "team_synced" && x.source !== "team_modified" && !manifestKeys.has(x.key)
+      );
       fileStatus = getLocalFileSyncStatus(ws.dir, syncedAssets);
       backups = listLocalBackups(ws.dir);
     }
@@ -920,6 +943,45 @@ function registerStudy({
       }
     }
 
+    if (action === "revertWorkspaceLocalModified") {
+      const ws = state.workspaces.find((w) => w.id === payload.workspaceId);
+      if (!ws) return { error: "工作区不存在" };
+      try {
+        const res = revertLocalModifiedAsset(ws.dir, payload.assetKey || payload.assetId);
+        const info = collectWorkspaceAssets(ws);
+        return { data: { ...res, counts: info.counts, localCounts: info.localCounts, wsCountsMap: collectAllWorkspaceCounts(state.workspaces) } };
+      } catch (err) {
+        return { error: err.message || "还原原版失败" };
+      }
+    }
+
+    if (action === "pullBranchToLocalWorkspace") {
+      const ws =
+        state.workspaces.find((w) => w.id === payload.workspaceId && w.scope === "team" && !w.archived) ||
+        state.workspaces.find((w) => w.scope === "team" && w.teamId === payload.teamId && !w.archived);
+      if (!ws) return { error: "请先在该团队下创建一个工作区，再拉取分支到本地" };
+      try {
+        const res = pullBranchToWorkspace(ws.dir, {
+          teamId: payload.teamId,
+          teamName: ws.teamName || payload.teamName || "",
+          asset: payload.asset,
+          branch: payload.branch,
+        });
+        const info = collectWorkspaceAssets(ws);
+        return {
+          data: {
+            ...res,
+            workspace: ws,
+            counts: info.counts,
+            localCounts: info.localCounts,
+            wsCountsMap: collectAllWorkspaceCounts(state.workspaces),
+          },
+        };
+      } catch (err) {
+        return { error: err.message || "拉取分支到本地失败" };
+      }
+    }
+
     if (action === "collabUploadSelectedToTeam") {
       const teamId = String(payload.teamId || "").trim();
       const items = Array.isArray(payload.items) ? payload.items : [];
@@ -928,9 +990,44 @@ function registerStudy({
       if (!teamId) return { error: "请选择目标团队" };
       if (!items.length) return { error: "请至少勾选一项要上传的内容" };
       const succeeded = [];
+      const branched = [];
       const failed = [];
       for (const item of items) {
         if (!item || !item.title || (!item.content && item.kind !== "link")) continue;
+        // Provenance auto-match: if this item originated from an active asset in the same target team,
+        // push directly to that asset's branch WITHOUT requiring admin approval!
+        const origin = item.origin || null;
+        if (origin?.assetId && String(origin.teamId || "") === teamId) {
+          const brRes = await collabRequest(
+            account,
+            `/client-api/collab/teams/${encodeURIComponent(teamId)}/assets/${encodeURIComponent(origin.assetId)}/branch-push`,
+            {
+              method: "POST",
+              body: {
+                baseMainRevisionId: origin.revisionId || "",
+                baseMainVersion: origin.version || 0,
+                derivedFromBranchId: origin.branchId || "",
+                derivedFromRevisionId: origin.branchRevisionId || "",
+                title: item.title,
+                description: item.description || "",
+                tags: item.tags || [],
+                content: item.content || "",
+                linkMeta: item.linkMeta || undefined,
+                note: note || `本地修改上传分支：${item.relPath || item.title}`,
+              },
+            }
+          );
+          if (!brRes.error) {
+            branched.push({ title: item.title, originTitle: origin.title || item.title, assetId: origin.assetId, branch: brRes.data?.branch || null });
+            succeeded.push(item.title);
+            continue;
+          }
+          // Only fall back to standalone upload if origin no longer exists / was archived in team storage
+          if (brRes.errorCode !== "ORIGIN_NOT_FOUND") {
+            failed.push(`${item.title}（${brRes.error}）`);
+            continue;
+          }
+        }
         const apiPath = asSubmission
           ? `/client-api/collab/teams/${encodeURIComponent(teamId)}/submissions`
           : `/client-api/collab/teams/${encodeURIComponent(teamId)}/assets`;
@@ -961,12 +1058,14 @@ function registerStudy({
         else succeeded.push(item.title);
       }
       let reconciled = null;
-      if (!asSubmission && succeeded.length > 0) {
+      const nonBranchCount = succeeded.length - branched.length;
+      if (!asSubmission && nonBranchCount > 0) {
         reconciled = await reconcileTeamWorkspacesAfterWrite(account, state, stateFile, teamId);
       }
       return {
         data: {
           succeeded,
+          branched,
           failed,
           workspaces: reconciled?.workspaces || state.workspaces,
           wsCountsMap: reconciled?.wsCountsMap || collectAllWorkspaceCounts(state.workspaces),
@@ -1426,6 +1525,31 @@ function registerStudy({
           `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/assets/${encodeURIComponent(payload.assetId)}/branches/${encodeURIComponent(payload.branchId)}/draft`,
           { method: "PUT", body: { title, description, content: "", fileMeta } }
         );
+      }
+      // Auto-match binary file provenance: if picked from .cocollab/files/ and originated from an active
+      // asset in the same team (and not explicitly overwriting main as admin), push directly as a branch!
+      if (!payload.targetAssetId) {
+        const binOrigin = findBinaryFileOrigin(state.workspaces, filePath);
+        if (binOrigin?.assetId && String(binOrigin.teamId || "") === String(payload.teamId || "")) {
+          const brRes = await collabRequest(
+            account,
+            `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/assets/${encodeURIComponent(binOrigin.assetId)}/branch-push`,
+            {
+              method: "POST",
+              body: {
+                baseMainRevisionId: binOrigin.revisionId || "",
+                baseMainVersion: binOrigin.version || 0,
+                title: binOrigin.title || title,
+                description,
+                content: "",
+                fileMeta,
+                note: payload.note || `本地修改上传文件分支：${fileName}`,
+              },
+            }
+          );
+          if (!brRes.error) return brRes;
+          if (brRes.errorCode !== "ORIGIN_NOT_FOUND") return brRes;
+        }
       }
       if (payload.asSubmission) {
         return await collabRequest(account, `/client-api/collab/teams/${encodeURIComponent(payload.teamId)}/submissions`, {
