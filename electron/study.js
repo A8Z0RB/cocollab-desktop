@@ -327,7 +327,7 @@
       n.dataset.collabNotice = "";
       n.setAttribute("role", "status");
       n.style.cssText =
-        "position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#1f3756;color:#fff;max-width:74vw;border-radius:12px;padding:11px 18px;box-shadow:0 6px 26px #1829382a;z-index:2147483647;font:13.5px/1.55 system-ui";
+        'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#1C1B19;color:#FFFFFF;max-width:74vw;border-radius:10px;padding:10px 16px;box-shadow:0 10px 28px rgba(28,25,23,.2);z-index:2147483647;font:400 13px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","PingFang SC","Microsoft YaHei",sans-serif';
       document.body.append(n);
     }
     n.textContent = text;
@@ -354,20 +354,20 @@
       const root = wrap.attachShadow({ mode: "closed" });
       const st = document.createElement("style");
       st.textContent = `
-        :host{font:13.5px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#18283e}
+        :host{font:400 13px/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#1C1B19}
         *{box-sizing:border-box}
-        .mask{position:fixed;inset:0;background:rgba(16,30,52,.36);backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;padding:20px}
-        .box{width:min(440px,92vw);background:#fff;border:1px solid rgba(46,79,126,.16);border-radius:16px;padding:18px 20px;box-shadow:0 18px 50px rgba(16,32,58,.22)}
-        h3{margin:0 0 6px;font-size:15.5px;font-weight:600;color:#132338}
-        p{margin:0 0 12px;font-size:12.5px;color:#586d88;line-height:1.55}
-        input,textarea{width:100%;font:inherit;color:#18283e;background:#fbfdff;border:1px solid rgba(46,79,126,.22);border-radius:10px;padding:9px 11px;outline:none}
-        input:focus,textarea:focus{border-color:#365d93;background:#fff;box-shadow:0 0 0 3px rgba(54,93,147,.14)}
+        .mask{position:fixed;inset:0;background:rgba(28,25,23,.32);backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;padding:20px}
+        .box{width:min(440px,92vw);background:#FFFFFF;border:1px solid rgba(28,25,23,.12);border-radius:16px;padding:18px 20px;box-shadow:0 16px 40px rgba(28,25,23,.16)}
+        h3{margin:0 0 6px;font-size:16px;font-weight:600;color:#1C1B19}
+        p{margin:0 0 12px;font-size:12px;color:#57544E;line-height:1.55}
+        input,textarea{width:100%;font:inherit;color:#1C1B19;background:#FFFFFF;border:1px solid rgba(28,25,23,.14);border-radius:8px;padding:8px 11px;outline:none}
+        input:focus,textarea:focus{border-color:#1C1B19;box-shadow:0 0 0 3px rgba(28,25,23,.09)}
         textarea{resize:vertical;min-height:84px;line-height:1.55}
         .btns{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
-        button{font:inherit;font-size:13px;font-weight:500;padding:6px 14px;border-radius:9px;cursor:pointer;border:1px solid rgba(46,79,126,.2);background:#fff;color:#2e4f7e}
-        button:hover{background:#f3f7fd}
-        button.primary{background:#365d93;border-color:#365d93;color:#fff;font-weight:550}
-        button.primary:hover{background:#294b7d}
+        button{font:inherit;font-size:13px;font-weight:500;padding:6px 14px;border-radius:8px;cursor:pointer;border:1px solid rgba(28,25,23,.14);background:#FFFFFF;color:#1C1B19}
+        button:hover{background:#F5F4F0}
+        button.primary{background:#1C1B19;border-color:#1C1B19;color:#FFFFFF;font-weight:500}
+        button.primary:hover{background:#33312E}
       `;
       const mask = document.createElement("div");
       mask.className = "mask";
@@ -452,27 +452,27 @@
     `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${icons[k] || icons.folder}"/></svg>`;
 
   const controlsCss = `
-    :host{font:13px/1.45 "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:var(--dsw-alias-label-primary,#243954)}
+    :host{font:400 13px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#1C1B19}
     *{box-sizing:border-box}
     button,select{font:inherit;color:inherit;border:0;cursor:pointer;background:none;border-radius:8px}
-    button{display:flex;align-items:center;width:100%;gap:9px;padding:8px 9px;text-align:left;white-space:nowrap}
-    button:hover,button:focus-visible{background:var(--dsw-alias-interactive-bg-hover,#eef3fc)}
+    button{display:flex;align-items:center;width:100%;gap:8px;padding:7px 9px;text-align:left;white-space:nowrap}
+    button:hover,button:focus-visible{background:rgba(28,25,23,.05)}
     svg{flex:none}span{overflow:hidden;text-overflow:ellipsis;flex:1}
     .compact{width:32px;height:32px;padding:0;justify-content:center}
     .nav{padding:3px 0;display:grid;justify-items:center;gap:2px}
-    .nav button{font-weight:500;height:35px}
-    .nav button.acct-btn{height:auto;padding:6px 8px;gap:9px;align-items:center;border-radius:10px}
+    .nav button{font-weight:500;height:34px}
+    .nav button.acct-btn{height:auto;padding:6px 8px;gap:8px;align-items:center;border-radius:8px}
     .nav button.acct-btn.compact{width:34px;height:34px;padding:0;justify-content:center}
-    .av{display:inline-flex;align-items:center;justify-content:center;border-radius:999px;color:#fff;font-weight:650;flex:none;user-select:none;box-shadow:0 1px 2px rgba(20,38,66,.14)}
+    .av{display:inline-flex;align-items:center;justify-content:center;border-radius:999px;color:#fff;font-weight:600;flex:none;user-select:none}
     .acct-meta{display:flex;flex-direction:column;min-width:0;flex:1;overflow:hidden}
-    .acct-meta strong{display:block;font-size:12.5px;font-weight:600;color:#18283e;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .acct-meta small{display:block;font-size:11px;color:#7b8fa8;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0;margin:0}
-    .menu{position:fixed;inset:auto;margin:0;width:240px;background:#fff;color:#243954;padding:6px;border-radius:13px;border:1px solid #dfe6ef;box-shadow:0 6px 28px #1d395522;max-height:85vh;overflow:auto}
+    .acct-meta strong{display:block;font-size:12px;font-weight:600;color:#1C1B19;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .acct-meta small{display:block;font-size:11px;color:#8A867E;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0;margin:0}
+    .menu{position:fixed;inset:auto;margin:0;width:236px;background:#FFFFFF;color:#1C1B19;padding:6px;border-radius:12px;border:1px solid rgba(28,25,23,.12);box-shadow:0 12px 32px rgba(28,25,23,.12);max-height:85vh;overflow:auto}
     .menu button{padding:7px 10px}
-    .menu small{display:block;font-size:12px;color:#647791;padding:6px 10px 3px;overflow-wrap:anywhere}
-    .menu strong{display:block;padding:4px 10px;font-size:16px}
-    .menu hr{border:0;border-top:1px solid #e6ebf2;margin:5px}
-    select{width:100%;padding:7px;background:#f2f5fa}
+    .menu small{display:block;font-size:12px;color:#8A867E;padding:6px 10px 3px;overflow-wrap:anywhere}
+    .menu strong{display:block;padding:4px 10px;font-size:14px;font-weight:600}
+    .menu hr{border:0;border-top:1px solid rgba(28,25,23,.08);margin:4px}
+    select{width:100%;padding:7px;background:#F5F4F0}
   `;
 
   const navigation = document.createElement("section");
@@ -482,7 +482,7 @@
   const surface = document.createElement("div");
   surface.dataset.collabSurface = "";
   surface.style.cssText =
-    "position:fixed;top:0;bottom:0;right:0;z-index:15;background:#fff;overflow:auto;border-left:1px solid #e1e8f2";
+    "position:fixed;top:0;bottom:0;right:0;z-index:15;background:#FAF9F7;overflow:auto;border-left:1px solid rgba(28,25,23,.08)";
   const surfaceRoot = host(surface);
 
   const updateBar = document.createElement("div");
@@ -516,19 +516,19 @@
     sheet(
       updateBarRoot,
       `
-      :host{font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#18283e}
+      :host{font:400 13px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#1C1B19}
       *{box-sizing:border-box}
-      .bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 13px;border-radius:12px;background:rgba(255,255,255,.96);backdrop-filter:blur(10px);border:1px solid rgba(54,93,147,.22);box-shadow:0 8px 26px rgba(24,42,68,.09)}
-      .tag{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:600;background:#edf3fc;color:#365d93;white-space:nowrap}
-      .txt{flex:1;min-width:180px;font-size:13px;color:#223856;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 12px;border-radius:12px;background:rgba(255,255,255,.96);backdrop-filter:blur(10px);border:1px solid rgba(28,25,23,.12);box-shadow:0 8px 24px rgba(28,25,23,.08)}
+      .tag{display:inline-flex;align-items:center;padding:1px 7px;border-radius:6px;font-size:11px;font-weight:500;background:#F0EFEA;color:#57544E;white-space:nowrap}
+      .txt{flex:1;min-width:180px;font-size:13px;color:#1C1B19;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .btns{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-      button{font:inherit;font-size:12.5px;font-weight:500;padding:5px 10px;border-radius:8px;cursor:pointer;border:1px solid rgba(46,79,126,.2);background:#fff;color:#2e4f7e;transition:background-color .15s}
-      button:hover:not(:disabled){background:#f3f7fd}
-      button.primary{background:#365d93;color:#fff;border-color:#365d93}
-      button.primary:hover:not(:disabled){background:#294b7d}
-      button.ghost{border-color:transparent;color:#5e7390}
-      button.ghost:hover:not(:disabled){background:rgba(54,93,147,.06);color:#18283e}
-      button:disabled{opacity:.5;cursor:not-allowed}
+      button{font:inherit;font-size:12px;font-weight:500;padding:4px 10px;border-radius:8px;cursor:pointer;border:1px solid rgba(28,25,23,.14);background:#FFFFFF;color:#1C1B19;transition:background-color .15s}
+      button:hover:not(:disabled){background:#F5F4F0}
+      button.primary{background:#1C1B19;color:#FFFFFF;border-color:#1C1B19}
+      button.primary:hover:not(:disabled){background:#33312E}
+      button.ghost{border-color:transparent;color:#8A867E}
+      button.ghost:hover:not(:disabled){background:rgba(28,25,23,.05);color:#1C1B19}
+      button:disabled{opacity:.45;cursor:not-allowed}
       `
     );
     const hasFiles = (u.fileChanges || []).length > 0;
@@ -1026,10 +1026,10 @@
             const lc = getWsLocalCounts(w.id).total || 0;
             return `<div class="ws-row">
               <button class="entry ${isSel ? "selected" : ""}" data-do="switchWs" data-wid="${esc(w.id)}" title="${esc(w.dir)}">
-                ${icon("folder", 15)}<span class="clip">${esc(w.name)}</span>
-                ${lc > 0 ? `<span class="badge ok" style="padding:0 6px;font-size:10.5px" title="本地 ${lc} 项">${lc}</span>` : ""}
+                ${icon("folder", 14)}<span class="clip">${esc(w.name)}</span>
+                ${lc > 0 ? `<span class="side-cnt has" title="本地 ${lc} 项">${lc}</span>` : ""}
               </button>
-              <button class="gear" data-do="openWsAssets" data-wid="${esc(w.id)}" title="管理工作区配置">${icon("sliders", 13)}</button>
+              <button class="gear" data-do="openWsAssets" data-wid="${esc(w.id)}" aria-label="工作区设置" title="管理工作区">${icon("sliders", 13)}</button>
             </div>`;
           })
           .join("")}
@@ -1068,9 +1068,8 @@
                   return `<div class="team-block">
                     <div class="team-head">
                       ${icon("cloud", 14)}
-                      <button class="team-name" data-do="openTeamDetail" data-tid="${esc(t.id)}" title="打开团队云端资料库（云端 ${t.assetCount ?? 0} 项）">${esc(t.name)}</button>
+                      <button class="team-name" data-do="openTeamDetail" data-tid="${esc(t.id)}" title="${esc(ROLE_LABELS[t.role] || "成员")} · 云端 ${t.assetCount ?? 0} 项">${esc(t.name)}</button>
                       ${t.pendingApprovals ? `<span class="dot-count" title="${t.pendingApprovals} 条待审阅">${t.pendingApprovals}</span>` : ""}
-                      <span class="badge ${t.isAdmin ? "" : "muted"}" title="团队云端 ${t.assetCount ?? 0} 项">${t.role === "owner" ? "负责" : t.isAdmin ? "管理" : "成员"}</span>
                     </div>
                     ${childWs
                       .map((w) => {
@@ -1080,14 +1079,14 @@
                         return `<div class="ws-row">
                           <button class="entry ${isSel ? "selected" : ""}" data-do="switchWs" data-wid="${esc(w.id)}" title="${esc(w.dir)}">
                             ${icon("folder", 14)}<span class="clip">${esc(w.name)}</span>
-                            ${lc > 0 ? `<span class="badge ok" style="padding:0 6px;font-size:10.5px" title="本机工作区已有 ${lc} 项本地内容">${lc}</span>` : ""}
+                            ${lc > 0 ? `<span class="side-cnt has" title="本机 ${lc} 项">${lc}</span>` : ""}
                             ${w.pinned ? '<span class="s-dot" title="已锁定版本"></span>' : outdated ? '<span class="s-dot warn" title="团队有新更新"></span>' : ""}
                           </button>
-                          <button class="gear" data-do="openWsAssets" data-wid="${esc(w.id)}" title="管理工作区配置">${icon("sliders", 13)}</button>
+                          <button class="gear" data-do="openWsAssets" data-wid="${esc(w.id)}" aria-label="工作区设置" title="管理工作区">${icon("sliders", 13)}</button>
                         </div>`;
                       })
                       .join("")}
-                    <button class="plain sm wide" style="text-align:left;margin-top:2px" data-do="openCreateTeamWs" data-tid="${esc(t.id)}" data-tname="${esc(t.name)}" title="在此团队下创建自动同步的本地工作区">＋ 新工作区</button>
+                    <button class="plain sm wide" style="text-align:left;margin-top:2px;color:var(--cc-ink-3)" data-do="openCreateTeamWs" data-tid="${esc(t.id)}" data-tname="${esc(t.name)}" title="在此团队下创建自动同步工作区">＋ 新工作区</button>
                   </div>`;
                 })
                 .join("")
@@ -1126,17 +1125,17 @@
             ? (() => {
                 const lc = getWsLocalCounts(aw.id);
                 return `<div class="sec-head">
-                  <small class="clip" title="本机本地列表（与团队云端分开展示）· 当前工作区：${esc(aw.name)}（${esc(aw.dir)}）">本地 · ${esc(aw.name)}</small>
-                  <button class="ico-mini" data-do="refreshSideCounts" title="重新扫描本地磁盘">${icon("sync", 12)}</button>
+                  <small class="clip" title="本地工作区目录：${esc(aw.dir)}">本地 · ${esc(aw.name)}</small>
+                  <button class="ico-mini" data-do="refreshSideCounts" aria-label="刷新本地列表" title="重新扫描本地磁盘">${icon("sync", 12)}</button>
                 </div>
-                <button class="entry ${state.page === "wsAssets" && state.wsAssetsWsId === aw.id && state.wsAssetsKind === "rule" ? "selected" : ""}" data-do="openWsCategory" data-wid="${esc(aw.id)}" data-kind="rule" title="本机工作区的规范列表（不混入团队云端）">
-                  ${icon("rule", 15)}<span class="clip">本地规范</span><span class="badge ${lc.rule ? "ok" : "muted"}">${lc.rule ?? 0}</span>
+                <button class="entry ${state.page === "wsAssets" && state.wsAssetsWsId === aw.id && state.wsAssetsKind === "rule" ? "selected" : ""}" data-do="openWsCategory" data-wid="${esc(aw.id)}" data-kind="rule" title="本机规范列表">
+                  ${icon("rule", 14)}<span class="clip">规范</span>${lc.rule ? `<span class="side-cnt has">${lc.rule}</span>` : ""}
                 </button>
-                <button class="entry ${state.page === "wsAssets" && state.wsAssetsWsId === aw.id && state.wsAssetsKind === "skill" ? "selected" : ""}" data-do="openWsCategory" data-wid="${esc(aw.id)}" data-kind="skill" title="本机工作区的 Skills 列表（不混入团队云端）">
-                  ${icon("skill", 15)}<span class="clip">本地 Skills</span><span class="badge ${lc.skill ? "ok" : "muted"}">${lc.skill ?? 0}</span>
+                <button class="entry ${state.page === "wsAssets" && state.wsAssetsWsId === aw.id && state.wsAssetsKind === "skill" ? "selected" : ""}" data-do="openWsCategory" data-wid="${esc(aw.id)}" data-kind="skill" title="本机 Skills 列表">
+                  ${icon("skill", 14)}<span class="clip">Skills</span>${lc.skill ? `<span class="side-cnt has">${lc.skill}</span>` : ""}
                 </button>
-                <button class="entry ${state.page === "wsAssets" && state.wsAssetsWsId === aw.id && state.wsAssetsKind === "material" ? "selected" : ""}" data-do="openWsCategory" data-wid="${esc(aw.id)}" data-kind="material" title="本机工作区的本地文本资料">
-                  ${icon("material", 15)}<span class="clip">本地资料</span><span class="badge ${lc.material ? "ok" : "muted"}">${lc.material ?? 0}</span>
+                <button class="entry ${state.page === "wsAssets" && state.wsAssetsWsId === aw.id && state.wsAssetsKind === "material" ? "selected" : ""}" data-do="openWsCategory" data-wid="${esc(aw.id)}" data-kind="material" title="本机文本资料">
+                  ${icon("material", 14)}<span class="clip">资料</span>${lc.material ? `<span class="side-cnt has">${lc.material}</span>` : ""}
                 </button>`;
               })()
             : ""
@@ -1156,7 +1155,7 @@
     `;
   }
 
-  const LANE_COLORS = ["#1b6a4d", "#6d4c9c", "#b55d2b", "#2a7b88", "#9c3d54", "#2563eb"];
+  const LANE_COLORS = ["#26684E", "#6E56A3", "#B85D3B", "#2F5D8A", "#9C4A5B", "#7A6A3A"];
 
   function buildAssetHistoryGraph(asset, main, branches = []) {
     const rawMainRevs = Array.isArray(main?.revisions) && main.revisions.length
@@ -1183,7 +1182,7 @@
         id: "main",
         name: "主分支",
         sub: `v${asset?.version || mainRevsAsc[mainRevsAsc.length - 1]?.version || 1}`,
-        color: "#365d93",
+        color: "#1C1B19",
         isMain: true,
         status: "main",
       },
@@ -1207,7 +1206,7 @@
         type: "main",
         lane: 0,
         col: idx,
-        color: "#365d93",
+        color: "#1C1B19",
         label: `v${rev.version || idx + 1}`,
         subLabel: rev.authorName || "",
         version: rev.version || idx + 1,
@@ -1230,7 +1229,7 @@
     });
 
     for (let i = 1; i < mainNodes.length; i++) {
-      edges.push({ from: mainNodes[i - 1].id, to: mainNodes[i].id, kind: "main", color: "#365d93" });
+      edges.push({ from: mainNodes[i - 1].id, to: mainNodes[i].id, kind: "main", color: "#1C1B19" });
     }
 
     const sortedBranches = [...(branches || [])].sort((a, b) => {
@@ -1414,7 +1413,7 @@
     const selectedNode = (selectedGraphNodeId && graph.nodeById.get(selectedGraphNodeId)) || defaultNode;
 
     const guidesSvg = graph.lanes
-      .map((ln) => `<line x1="0" y1="${yOf(ln.index)}" x2="${svgW}" y2="${yOf(ln.index)}" stroke="#eef3fa" stroke-width="1"/>`)
+      .map((ln) => `<line x1="0" y1="${yOf(ln.index)}" x2="${svgW}" y2="${yOf(ln.index)}" stroke="#F0EFEA" stroke-width="1"/>`)
       .join("");
 
     const edgesSvg = graph.edges
@@ -1447,9 +1446,9 @@
         const dx = Math.max(24, (x2 - x1) * 0.55);
         const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
         return `<g>
-          <path d="${d}" fill="none" stroke="#c97b18" stroke-width="1.8" stroke-dasharray="4 3" stroke-linecap="round"/>
-          <circle cx="${x2}" cy="${y2}" r="3.5" fill="#c97b18"/>
-          <text x="${x2 + 7}" y="${y2 + 3.5}" font-size="10.5" font-weight="600" fill="#8a5617">待合并</text>
+          <path d="${d}" fill="none" stroke="#9A5B13" stroke-width="1.8" stroke-dasharray="4 3" stroke-linecap="round"/>
+          <circle cx="${x2}" cy="${y2}" r="3.5" fill="#9A5B13"/>
+          <text x="${x2 + 7}" y="${y2 + 3.5}" font-size="11" font-weight="500" fill="#9A5B13">待合并</text>
         </g>`;
       })
       .join("");
@@ -1473,7 +1472,7 @@
           <title>${esc(tip)}</title>
           ${isSel ? `<circle cx="${cx}" cy="${cy}" r="14" fill="${n.color}" opacity="0.18"/>` : ""}
           ${circleSvg}
-          <text x="${cx}" y="${cy + 21}" text-anchor="middle" font-size="11" font-weight="${isSel || n.isCurrent ? "700" : "550"}" fill="${isSel ? n.color : "#344a67"}">${esc(lbl)}</text>
+          <text x="${cx}" y="${cy + 21}" text-anchor="middle" font-size="11" font-weight="${isSel || n.isCurrent ? "600" : "500"}" fill="${isSel ? n.color : "#57544E"}">${esc(lbl)}</text>
         </g>`;
       })
       .join("");
@@ -1528,13 +1527,13 @@
 
     return `<div class="hg-wrap">
       <div class="hg-head">
-        <strong>变更图谱（从左到右：时间与分支演进 →）</strong>
+        <strong>变更图谱</strong>
         <div class="grow"></div>
         <div class="hg-legend">
-          <span class="hg-legend-item"><span class="hg-lane-dot" style="background:#365d93"></span>主分支</span>
-          <span class="hg-legend-item"><span class="hg-lane-dot" style="background:#1b6a4d"></span>复刻分支</span>
-          <span class="hg-legend-item"><span style="display:inline-block;width:9px;height:9px;border-radius:999px;border:2px solid #365d93;background:#fff"></span>合并</span>
-          <span class="hg-legend-item"><span style="display:inline-block;width:9px;height:9px;border-radius:999px;border:1.5px dashed #1b6a4d;background:#fff"></span>草稿</span>
+          <span class="hg-legend-item"><span class="hg-lane-dot" style="background:#1C1B19"></span>主分支</span>
+          <span class="hg-legend-item"><span class="hg-lane-dot" style="background:#26684E"></span>复刻</span>
+          <span class="hg-legend-item"><span style="display:inline-block;width:8px;height:8px;border-radius:999px;border:2px solid #1C1B19;background:#fff"></span>合并</span>
+          <span class="hg-legend-item"><span style="display:inline-block;width:8px;height:8px;border-radius:999px;border:1.5px dashed #26684E;background:#fff"></span>草稿</span>
         </div>
       </div>
       <div class="hg-body">
@@ -1571,13 +1570,17 @@
         const openAttr = targetTeamId
           ? `data-do="openAssetDetail" data-tid="${esc(targetTeamId)}" data-aid="${esc(a.id)}"`
           : `data-do="openLocalAssetDetail" data-wid="${esc(workspaceId)}" data-aid="${esc(assetRef)}"`;
-        const contribs = getFormalContributors(a);
-        const avHtml = contribs.length
-          ? `<span class="contrib-avs" title="贡献者：${esc(contribs.map((c) => c.name).join("、"))}">${contribs
-              .slice(0, 3)
-              .map((c) => avatarHtml(c.name, c.avatarColor, 18))
-              .join("")}${contribs.length > 3 ? `<span class="av av-more" style="width:18px;height:18px;font-size:9px">+${contribs.length - 3}</span>` : ""}</span>`
-          : "";
+        const kindIco = a.kind === "rule" ? "rule" : a.kind === "skill" || a.kind === "workflow" ? "skill" : isLink ? "link" : "material";
+        const kindTxt = isFile ? "附件" : isLink ? lm.provider || "外链" : KIND_LABELS[a.kind] || a.kind;
+        // Strict anti-clutter budget: at most 1 actionable status badge per row
+        const statusBadge =
+          isTeamAdmin && a.pendingMergeCount
+            ? `<span class="badge warn">${a.pendingMergeCount} 待合并</span>`
+            : needsFormat
+              ? `<span class="badge warn" title="格式待整理：${esc(fmtIssues)}">待规范</span>`
+              : isFile && fst && fst.downloaded && fst.outdated
+                ? '<span class="badge warn">旧版</span>'
+                : "";
         const subDesc =
           a.description ||
           (isFile && a.fileMeta ? `${a.fileMeta.fileName} (${fmtSize(a.fileMeta.sizeBytes)})` : "") ||
@@ -1585,26 +1588,14 @@
           (workspaceId && a.relPath ? a.relPath : "");
         return `<button type="button" class="gh-row" ${openAttr} title="${esc(a.title)}${subDesc ? ` — ${esc(subDesc)}` : ""}">
           <div class="gh-row-main">
-            <span class="${KIND_BADGE[a.kind] || "badge"}" style="font-size:11px;padding:1px 7px">${KIND_LABELS[a.kind] || a.kind}</span>
-            ${isFile ? '<span class="badge muted" style="font-size:10.5px;padding:1px 6px">附件</span>' : isLink ? `<span class="badge muted" style="font-size:10.5px;padding:1px 6px">${esc(lm.provider || "外链")}</span>` : ""}
+            <span class="kind-tag">${icon(kindIco, 13)}${esc(kindTxt)}</span>
             <span class="gh-row-title">${esc(a.title)}</span>
             ${subDesc ? `<span class="gh-row-desc">${esc(subDesc)}</span>` : ""}
-            ${needsFormat ? `<span class="badge warn" style="font-size:10.5px;padding:1px 6px" title="格式待整理：${esc(fmtIssues)}">待规范</span>` : ""}
-            ${
-              isFile && fst
-                ? fst.downloaded
-                  ? fst.outdated
-                    ? '<span class="badge warn" style="font-size:10.5px;padding:1px 6px">旧版</span>'
-                    : '<span class="badge ok" style="font-size:10.5px;padding:1px 6px">已下载</span>'
-                  : '<span class="badge muted" style="font-size:10.5px;padding:1px 6px">未下载</span>'
-                : ""
-            }
-            ${isTeamAdmin && a.pendingMergeCount ? `<span class="badge warn" style="font-size:10.5px;padding:1px 6px">${a.pendingMergeCount} 待合并</span>` : ""}
           </div>
           <div class="gh-row-meta">
-            ${avHtml}
-            ${a.branchCount ? `<span class="gh-pill-num" title="${a.branchCount} 个复刻分支">${icon("fork", 11)}${a.branchCount}</span>` : ""}
-            ${a.version ? `<span class="gh-pill-num">v${a.version}</span>` : ""}
+            ${statusBadge}
+            ${a.branchCount ? `<span class="gh-pill-num" title="${a.branchCount} 个复刻分支">${icon("fork", 12)}${a.branchCount}</span>` : ""}
+            ${a.version ? `<span>v${a.version}</span>` : ""}
             ${a.updatedAt ? `<span style="white-space:nowrap">${fmtTime(a.updatedAt)}</span>` : ""}
             <span class="gh-chev">${icon("chevron", 14)}</span>
           </div>
@@ -1625,7 +1616,7 @@
     area.className = "page";
     surfaceRoot.append(area);
 
-    const topBar = `<div class="row"><button class="plain" data-do="closePage" title="返回工作区对话">← 返回</button><div class="grow"></div>${state.page !== "hub" ? '<button class="sm" data-do="openHub" title="浏览全校公共资源区">公共区</button>' : ""}</div>`;
+    const topBar = `<div class="bc-bar"><button class="bc-btn" data-do="closePage" title="返回工作区对话">← 返回</button></div>`;
 
     if (state.page === "wsAssets") {
       const ws = state.workspaces.find((w) => w.id === state.wsAssetsWsId) || activeWorkspace();
@@ -1679,7 +1670,7 @@
             <h1 class="grow" style="margin:0">${esc(ws.name)}</h1>
             ${
               activeWsOptions.length > 1
-                ? `<select id="wsSwitchSelect" style="padding:4px 10px;font-size:12.5px;max-width:240px" title="切换查看其他工作区的本地列表">
+                ? `<select id="wsSwitchSelect" style="padding:4px 10px;font-size:12px;max-width:240px" title="切换工作区">
                      ${activeWsOptions
                        .map((w) => {
                          const lc = getWsLocalCounts(w.id).total || 0;
@@ -1692,13 +1683,12 @@
             <span class="badge ${isTeam ? "ok" : ""}" title="${isTeam ? `所属团队：${esc(ws.teamName)}` : "独立个人工作区"}">${isTeam ? esc(ws.teamName) : "个人"}</span>
             ${ws.pinned ? '<span class="badge warn" title="已锁定版本，暂停接收团队更新">已锁定</span>' : isTeam ? `<span class="badge muted" title="点击下方切换更新策略">${ws.autoSyncText ? "自动同步" : "更新询问"}</span>` : ""}
             ${ws.archived ? '<span class="badge muted">已归档</span>' : ""}
-            <span class="q-hint" title="目录：${esc(ws.dir)}${isTeam ? ` · 已同步 #${ws.syncedRevision || 0}` : ""}">?</span>
           </div>
           ${
             pu?.hasChanges
-              ? `<div class="bar-sub" style="border-color:rgba(54,93,147,.28);background:#f4f8ff;margin-top:10px">
+              ? `<div class="bar-sub" style="margin-top:10px">
                   <span class="s-dot warn"></span>
-                  <strong style="color:#1b3a66">#${pu.revision}</strong>
+                  <strong class="meta-num">#${pu.revision}</strong>
                   <span class="grow clip" title="${esc(pu.summaryText)}">${esc(pu.summaryText)}</span>
                   <button class="primary sm" data-do="forceSyncWs" data-wid="${esc(ws.id)}" data-files="0" title="同步团队最新规范、Skills 与文件索引">同步</button>
                   ${(pu.fileChanges || []).length ? `<button class="sm" data-do="forceSyncWs" data-wid="${esc(ws.id)}" data-files="1" title="同时下载新增的专业附件">含附件</button>` : ""}
@@ -1746,9 +1736,8 @@
 
           <div class="zone-box local">
             <div class="zone-head">
-              <span class="zone-title">${icon("local", 15)}本地列表</span>
-              <span class="badge ok">${localFiltered.length}</span>
-              <span class="q-hint" title="仅包含本机工作区磁盘与本机全局条目（.cocollab/rules、.agents/skills 等），与团队云端分开展示">?</span>
+              <span class="zone-title" title="仅包含本机工作区磁盘与本机全局条目">${icon("local", 15)}本地列表</span>
+              <span class="badge muted">${localFiltered.length}</span>
               <div class="grow"></div>
               <div class="row wrap">${localActionsHtml}</div>
             </div>
@@ -1769,9 +1758,8 @@
             isTeam
               ? `<div class="zone-box cloud">
                   <div class="zone-head">
-                    <span class="zone-title">${icon("cloud", 15)}团队云端同步 · ${esc(ws.teamName)}</span>
-                    <span class="badge">${syncedFiltered.length}</span>
-                    <span class="q-hint" title="由团队云端资料库同步而来的只读镜像（第 ${ws.syncedRevision || 0} 次变更），与上方本地条目完全分开">?</span>
+                    <span class="zone-title" title="由团队云端资料库同步而来的只读镜像（第 ${ws.syncedRevision || 0} 次变更）">${icon("cloud", 15)}团队云端 · ${esc(ws.teamName)}</span>
+                    <span class="badge muted">${syncedFiltered.length}</span>
                     <div class="grow"></div>
                     ${activeTab === "material" ? `<button class="sm ico-btn" data-do="uploadTeamFile" data-tid="${esc(ws.teamId)}" data-sub="${(state.me?.teams || []).find((x) => x.id === ws.teamId)?.isAdmin ? "0" : "1"}" title="选择本地文件直传团队存储">${icon("upload", 13)}上传文件</button>` : ""}
                     <button class="sm ico-btn" data-do="forceSyncWs" data-wid="${esc(ws.id)}" data-files="0" title="拉取团队云端最新变更">${icon("sync", 13)}同步</button>
@@ -1823,16 +1811,15 @@
           team_synced: "团队云端同步",
         };
         area.innerHTML = `
-          ${topBar}
-          <div class="row wrap" style="margin-top:6px">
-            <button class="plain sm" data-do="openWsAssets" data-wid="${esc(ws.id)}">← 返回 ${esc(ws.name)}</button>
-            <span class="${KIND_BADGE[a.kind] || "badge"}">${KIND_LABELS[a.kind] || a.kind}</span>
-            <span class="badge ${a.source === "team_synced" ? "muted" : "ok"}">${SRC_ZH[a.source] || "本地"}</span>
-            ${needsFormat ? `<span class="badge warn" title="${esc(fmtIssues)}">格式待规范</span>` : '<span class="badge ok">符合标准</span>'}
+          <div class="bc-bar">
+            <button class="bc-btn" data-do="openWsAssets" data-wid="${esc(ws.id)}">← ${esc(ws.name)}</button>
+            <span class="bc-sep">/</span>
+            <span class="bc-cur">${KIND_LABELS[a.kind] || a.kind} · ${SRC_ZH[a.source] || "本地"}</span>
+            ${needsFormat ? `<span class="badge warn" title="${esc(fmtIssues)}">待规范</span>` : ""}
             <div class="grow"></div>
-            ${teams.length && !isFile && !isLink && a.source !== "team_synced" ? `<button class="primary sm ico-btn" data-do="uploadSingleLocalToTeam" data-wid="${esc(ws.id)}" data-aid="${esc(assetRef)}">${icon("upload", 13)}上传到团队</button>` : ""}
+            ${teams.length && !isFile && !isLink && a.source !== "team_synced" ? `<button class="primary sm ico-btn" data-do="uploadSingleLocalToTeam" data-wid="${esc(ws.id)}" data-aid="${esc(assetRef)}">${icon("upload", 13)}上传团队</button>` : ""}
           </div>
-          <h1 style="margin:10px 0 4px">${esc(a.title)}</h1>
+          <h1 style="margin:4px 0 4px">${esc(a.title)}</h1>
           ${a.description ? `<p style="margin:2px 0 8px">${esc(a.description)}</p>` : ""}
           ${
             needsFormat
@@ -1948,12 +1935,12 @@
           <div class="gh-row-main">
             ${avatarHtml(b.ownerName, b.ownerAvatarColor, 20)}
             <span class="gh-row-title">${esc(b.name)}</span>
-            ${b.isMine ? '<span class="badge" style="font-size:10.5px;padding:1px 6px">我的</span>' : ""}
-            <span class="badge ${st.cls}" style="font-size:10.5px;padding:1px 6px">${st.text}</span>
+            ${b.isMine ? '<span class="badge">我的</span>' : ""}
+            <span class="badge ${st.cls}">${st.text}</span>
             <span class="gh-row-desc">${esc(parentText)}</span>
           </div>
           <div class="gh-row-meta">
-            ${b.behindMain && !b.isMerged ? '<span class="badge warn" style="font-size:10.5px;padding:1px 6px">落后主分支</span>' : ""}
+            ${b.behindMain && !b.isMerged ? '<span class="badge warn">落后主分支</span>' : ""}
             ${childCnt > 0 ? `<span class="gh-pill-num" title="有 ${childCnt} 个复刻从此分支派生">${icon("fork", 11)}${childCnt}</span>` : ""}
             <span>${esc(b.ownerName)}</span>
             <span style="white-space:nowrap">${fmtTime(b.updatedAt)}</span>
@@ -1973,24 +1960,23 @@
         const canEditThisFork = Boolean(b.isMine && !b.isMerged && !isTeamArchived);
 
         area.innerHTML = `
-          ${topBar}
-          <div class="row wrap" style="margin-top:6px;gap:6px">
-            <button class="plain sm" data-do="backToMainAsset">← 返回主分支 · ${esc(asset.title)}</button>
-            <span class="badge muted">/</span>
-            <span class="badge">复刻分支</span>
+          <div class="bc-bar">
+            <button class="bc-btn" data-do="backToMainAsset">← ${esc(asset.title)}</button>
+            <span class="bc-sep">/</span>
+            <span class="bc-cur">复刻分支</span>
             <div class="grow"></div>
-            ${!isTeamArchived ? `<button class="gh-counter-btn" data-do="forkFromOtherBranch" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-sbid="${esc(b.id)}" data-srid="${esc(b.headRevisionId || "")}" title="从此分支再复刻一条属于你的分支">${icon("fork", 13)}复刻 <span class="cnt">${childForks.length}</span></button>` : ""}
-            ${canEditThisFork ? `<button class="primary sm ico-btn" data-do="submitBranchMerge" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-bid="${esc(b.id)}" title="向管理员发起合并请求">${icon("pr", 13)}发起合并请求</button>` : ""}
-            ${isTeamAdmin && b.pendingSubmissionId ? `<button class="primary sm ico-btn" data-do="openTeamSubmissions" data-tid="${esc(teamId)}">${icon("pr", 13)}审阅合并请求</button>` : ""}
-            <button class="sm ico-btn" data-do="viewBranchInGraph" data-bid="${esc(b.id)}" title="在从左到右变更图中查看此分支的位置与父子关系">${icon("history", 13)}变更图</button>
-            <button class="sm ico-btn" data-do="refreshAssetDetail" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}">${icon("sync", 13)}刷新</button>
+            ${!isTeamArchived ? `<button class="gh-counter-btn" data-do="forkFromOtherBranch" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-sbid="${esc(b.id)}" data-srid="${esc(b.headRevisionId || "")}" title="从此分支再复刻一条分支">${icon("fork", 13)}复刻 <span class="cnt">${childForks.length}</span></button>` : ""}
+            ${canEditThisFork ? `<button class="sm ico-btn" data-do="submitBranchMerge" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-bid="${esc(b.id)}" title="向管理员发起合并请求">${icon("pr", 13)}合并请求</button>` : ""}
+            ${isTeamAdmin && b.pendingSubmissionId ? `<button class="primary sm ico-btn" data-do="openTeamSubmissions" data-tid="${esc(teamId)}">${icon("pr", 13)}审阅合并</button>` : ""}
+            <button class="sm ico-btn" data-do="viewBranchInGraph" data-bid="${esc(b.id)}" title="在变更图中查看此分支">${icon("history", 13)}变更图</button>
+            <button class="sm ico-btn" data-do="refreshAssetDetail" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" aria-label="刷新" title="刷新">${icon("sync", 13)}</button>
           </div>
 
-          <div class="row wrap" style="margin-top:10px;gap:8px">
-            ${avatarHtml(b.ownerName, b.ownerAvatarColor, 28)}
-            <h1 style="margin:0;font-size:21px">${esc(b.name)}</h1>
+          <div class="row wrap" style="margin-top:4px;gap:10px">
+            ${avatarHtml(b.ownerName, b.ownerAvatarColor, 26)}
+            <h1 style="margin:0">${esc(b.name)}</h1>
             <span class="badge ${st.cls}">${st.text}</span>
-            ${!b.isMerged ? (b.behindMain ? `<span class="badge warn">落后主分支（基准 v${b.baseMainVersion || 1}）</span>` : '<span class="badge ok">已与主分支同步</span>') : ""}
+            ${!b.isMerged && b.behindMain ? `<span class="badge warn">落后主分支 v${b.baseMainVersion || 1}</span>` : ""}
           </div>
 
           <div class="gh-lineage">
@@ -2071,7 +2057,7 @@
                                  : ""
                              }
                              <label class="field" style="margin:0 0 8px">内容<textarea id="brContent" rows="11">${esc(d.content || "")}</textarea></label>
-                             <label class="field" style="margin:0 0 10px">提交说明（创建提交时记录）<input id="brNote" maxlength="240" placeholder="例如：优化了第 2 步计算流程"></label>
+                             <label class="field" style="margin:0 0 10px">提交说明<input id="brNote" maxlength="240" placeholder="记录本次改动要点（创建提交时写入历史）"></label>
                              <div class="row wrap">
                                <button class="sm" data-do="saveBranchDraft" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-bid="${esc(b.id)}" title="仅保存草稿，不生成新提交">保存草稿</button>
                                <button class="primary sm" data-do="commitBranchRevision" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-bid="${esc(b.id)}" title="在当前分支上记录一次不可变提交">创建提交</button>
@@ -2118,7 +2104,7 @@
                 <button type="button" class="gh-mini-item" data-do="backToMainAsset" title="返回上游主分支">
                   ${icon("cloud", 13)}
                   <span class="grow clip">主分支 · ${esc(asset.title)}</span>
-                  <span class="badge muted" style="font-size:10.5px;padding:1px 6px">v${b.baseMainVersion || 1}</span>
+                  <span class="badge muted">v${b.baseMainVersion || 1}</span>
                 </button>
               </div>
               <div class="gh-aside-sec">
@@ -2236,7 +2222,7 @@
                           <div class="grow" style="min-width:0">
                             <div class="row wrap" style="gap:6px">
                               <strong class="clip" style="font-size:13px">${esc(v.changeNote || (v.action === "create" ? "首次上传" : "更新内容"))}</strong>
-                              ${v.sourceBranchId ? '<span class="badge" style="font-size:10.5px;padding:1px 6px">分支合并</span>' : v.action === "revert" ? `<span class="badge warn" style="font-size:10.5px;padding:1px 6px">回退自 v${v.revertedFrom || "?"}</span>` : ""}
+                              ${v.sourceBranchId ? '<span class="badge">分支合并</span>' : v.action === "revert" ? `<span class="badge warn">回退自 v${v.revertedFrom || "?"}</span>` : ""}
                             </div>
                             <div class="attrib-bar" style="margin-top:2px">
                               <span class="attrib-pill">${avatarHtml(v.authorName, v.authorAvatarColor, 15)}${esc(v.authorName)}</span>
@@ -2340,7 +2326,7 @@
                             return `<button type="button" class="gh-mini-item" data-do="openBranchDetail" data-bid="${esc(b.id)}" title="${esc(b.name)} · ${esc(b.ownerName)}">
                               ${avatarHtml(b.ownerName, b.ownerAvatarColor, 18)}
                               <span class="grow clip">${esc(b.name)}</span>
-                              <span class="badge ${st.cls}" style="font-size:10px;padding:0 5px">${b.isMerged ? "已合并" : `r${b.revisionCount || 0}`}</span>
+                              <span class="badge ${st.cls}">${b.isMerged ? "已合并" : `r${b.revisionCount || 0}`}</span>
                             </button>`;
                           })
                           .join("")}
@@ -2375,25 +2361,23 @@
         }
 
         area.innerHTML = `
-          ${topBar}
-          <div class="row wrap" style="margin-top:6px;gap:6px">
-            <button class="plain sm" data-do="openTeamDetail" data-tid="${esc(teamId)}">← ${esc(teamName)}</button>
-            <span class="badge muted">/</span>
-            <span class="${KIND_BADGE[asset.kind] || "badge"}">${KIND_LABELS[asset.kind] || asset.kind}</span>
-            <span class="badge muted">主分支 · v${asset.version || 1}</span>
+          <div class="bc-bar">
+            <button class="bc-btn" data-do="openTeamDetail" data-tid="${esc(teamId)}">← ${esc(teamName)}</button>
+            <span class="bc-sep">/</span>
+            <span class="bc-cur">${KIND_LABELS[asset.kind] || asset.kind} · v${asset.version || 1}</span>
             <div class="grow"></div>
             ${!isTeamArchived ? `<button class="gh-counter-btn" data-do="createAssetBranch" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" title="复刻一条自己的平行分支进行修改">${icon("fork", 13)}复刻 <span class="cnt">${branches.length}</span></button>` : ""}
             ${isTeamAdmin && !isTeamArchived && !isFile ? `<button class="primary sm" data-do="toggleMainDraftEditor">${editingMainDraft ? "收起编辑" : "编辑"}</button>` : ""}
             ${isTeamAdmin && !isTeamArchived && isFile ? `<button class="primary sm" data-do="uploadNewMainFile" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}">上传新版</button>` : ""}
-            <button class="sm ico-btn" data-do="refreshAssetDetail" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}">${icon("sync", 13)}刷新</button>
+            <button class="sm ico-btn" data-do="refreshAssetDetail" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" aria-label="刷新" title="刷新">${icon("sync", 13)}</button>
           </div>
-          <h1 style="margin:10px 0 4px">${esc(asset.title)}</h1>
+          <h1 style="margin:4px 0 4px">${esc(asset.title)}</h1>
 
-          <div class="tabs" style="margin-top:10px">
+          <div class="tabs" style="margin-top:12px">
             <button class="${detailTab === "content" ? "active" : ""}" data-do="assetDetailTab" data-dtab="content">${icon("material", 14)}内容</button>
-            <button class="${detailTab === "commits" ? "active" : ""}" data-do="assetDetailTab" data-dtab="commits">${icon("history", 14)}变更记录 (${allRevs.length})</button>
-            <button class="${detailTab === "forks" ? "active" : ""}" data-do="assetDetailTab" data-dtab="forks">${icon("fork", 14)}复刻列表 (${branches.length})</button>
-            <button class="${detailTab === "prs" ? "active" : ""}" data-do="assetDetailTab" data-dtab="prs">${icon("pr", 14)}合并请求 ${pendingMerges.length ? `<span class="dot-count">${pendingMerges.length}</span>` : "(0)"}</button>
+            <button class="${detailTab === "commits" ? "active" : ""}" data-do="assetDetailTab" data-dtab="commits">${icon("history", 14)}变更记录 <span class="meta-num">(${allRevs.length})</span></button>
+            <button class="${detailTab === "forks" ? "active" : ""}" data-do="assetDetailTab" data-dtab="forks">${icon("fork", 14)}复刻列表 <span class="meta-num">(${branches.length})</span></button>
+            <button class="${detailTab === "prs" ? "active" : ""}" data-do="assetDetailTab" data-dtab="prs">${icon("pr", 14)}合并请求 ${pendingMerges.length ? `<span class="dot-count">${pendingMerges.length}</span>` : '<span class="meta-num">(0)</span>'}</button>
           </div>
           ${tabContent}
         `;
@@ -2477,13 +2461,17 @@
               : state.teamAssetKind === "skill"
                 ? `<button class="primary sm ico-btn" data-do="openLocalPickerFromTeam" data-tid="${esc(t.id)}" data-group="skill" title="从本地 Skills 列表选择${verb}">${icon("upload", 13)}${verb} Skill</button>`
                 : state.teamAssetKind === "material"
-                  ? `<button class="primary sm ico-btn" data-do="uploadTeamFile" data-tid="${esc(t.id)}" data-sub="${subFlag}" title="选择本地文件直传团队网盘/对象存储">${icon("upload", 13)}${verb}文件</button>
-                     <button class="sm ico-btn" data-do="${t.isAdmin ? "openNewTeamLink" : "openSubmitTeamLink"}" data-tid="${esc(t.id)}" title="添加飞书、腾讯文档或网盘分享外链">${icon("link", 13)}外链</button>
-                     <button class="sm plain" data-do="openLocalPickerFromTeam" data-tid="${esc(t.id)}" data-group="material" title="从本地文本资料列表选择${verb}">选本地</button>`
-                  : `<button class="primary sm ico-btn" data-do="openLocalPickerFromTeam" data-tid="${esc(t.id)}" data-group="rule" title="从本地规范列表选择${verb}">${icon("rule", 13)}${verb}规范</button>
-                     <button class="primary sm ico-btn" data-do="openLocalPickerFromTeam" data-tid="${esc(t.id)}" data-group="skill" title="从本地 Skills 列表选择${verb}">${icon("skill", 13)}${verb} Skill</button>
-                     <button class="sm ico-btn" data-do="uploadTeamFile" data-tid="${esc(t.id)}" data-sub="${subFlag}" title="选择本地文件上传到团队存储">${icon("upload", 13)}${verb}文件</button>
-                     <button class="sm ico-btn" data-do="${t.isAdmin ? "openNewTeamLink" : "openSubmitTeamLink"}" data-tid="${esc(t.id)}" title="添加网盘或在线文档外链">${icon("link", 13)}外链</button>`
+                  ? `<details class="cc-dd"><summary>${icon("upload", 13)}＋ ${verb}资料 ▾</summary><div class="cc-dd-menu">
+                       <button type="button" class="cc-dd-item" data-do="uploadTeamFile" data-tid="${esc(t.id)}" data-sub="${subFlag}">${icon("upload", 13)}${verb}文件</button>
+                       <button type="button" class="cc-dd-item" data-do="${t.isAdmin ? "openNewTeamLink" : "openSubmitTeamLink"}" data-tid="${esc(t.id)}">${icon("link", 13)}添加外链</button>
+                       <button type="button" class="cc-dd-item" data-do="openLocalPickerFromTeam" data-tid="${esc(t.id)}" data-group="material">${icon("material", 13)}从本地选择</button>
+                     </div></details>`
+                  : `<details class="cc-dd"><summary>＋ ${verb} ▾</summary><div class="cc-dd-menu">
+                       <button type="button" class="cc-dd-item" data-do="openLocalPickerFromTeam" data-tid="${esc(t.id)}" data-group="rule">${icon("rule", 13)}${verb}规范</button>
+                       <button type="button" class="cc-dd-item" data-do="openLocalPickerFromTeam" data-tid="${esc(t.id)}" data-group="skill">${icon("skill", 13)}${verb} Skill</button>
+                       <button type="button" class="cc-dd-item" data-do="uploadTeamFile" data-tid="${esc(t.id)}" data-sub="${subFlag}">${icon("upload", 13)}${verb}文件</button>
+                       <button type="button" class="cc-dd-item" data-do="${t.isAdmin ? "openNewTeamLink" : "openSubmitTeamLink"}" data-tid="${esc(t.id)}">${icon("link", 13)}添加外链</button>
+                     </div></details>`
             : "";
           const bestLocalWs = pickBestLocalWorkspaceForTeam(t.id, state.teamAssetKind);
           const bestLc = bestLocalWs ? getWsLocalCounts(bestLocalWs.id) : { rule: 0, skill: 0, material: 0, total: 0 };
@@ -2493,8 +2481,7 @@
             bestLc.material ? `${bestLc.material} 份文本` : "",
           ].filter(Boolean);
           tabBody = `
-            <div class="row wrap" style="margin-bottom:8px">
-              <span class="badge" title="此处为团队云端共享库，与本机本地列表分开展示">${icon("cloud", 12)}云端</span>
+            <div class="row wrap" style="margin-bottom:10px">
               <div class="chip-bar grow" style="margin:0">
                 ${["", "rule", "skill", "material"]
                   .map(
@@ -2503,9 +2490,8 @@
                   )
                   .join("")}
               </div>
-              <span class="q-hint" title="此处显示团队云端资料库；本机工作区的规范与 Skills 请在左侧「本地」列表查看，或点下方按钮从本地选择上传">?</span>
+              ${actionBtns}
             </div>
-            ${actionBtns ? `<div class="row wrap" style="margin:6px 0 10px">${actionBtns}</div>` : ""}
             ${
               filterMember
                 ? `<div class="bar-sub">
@@ -2549,7 +2535,6 @@
             <div class="row wrap" style="margin-bottom:10px">
               ${!t.archived ? `<button class="primary sm" data-do="openCreateTeamWs" data-tid="${esc(t.id)}" data-tname="${esc(t.name)}" title="在该团队下创建自动同步的本地工作区">＋ 新工作区</button>` : ""}
               <div class="grow"></div>
-              <span class="q-hint" title="团队工作区会自动同步全组规范、方法与索引，并支持一键锁定防覆盖">?</span>
             </div>
             ${
               myTeamWs.length === 0
@@ -2581,7 +2566,7 @@
             <div class="row wrap" style="margin-bottom:10px">
               ${!t.archived ? `<button class="primary sm ico-btn" data-do="openLocalPickerFromTeam" data-tid="${esc(t.id)}" data-group="" title="从本地列表选择投稿">${icon("upload", 13)}选择投稿</button>` : ""}
               <div class="grow"></div>
-              <span class="q-hint" title="审阅或跟踪成员投稿、修订建议与归档建议；修改类自动标出红删绿增对比">?</span>
+
             </div>
             ${
               subs.length === 0
@@ -2691,51 +2676,44 @@
                 ? activeAssets.filter((a) => matchesGroup(a.kind, hk))
                 : allTracked;
           tabBody = `
-            <div class="row wrap" style="margin-bottom:8px">
-              <h3 style="margin:0" class="grow">按文件 / Skill / 规范查看变更记录</h3>
-              <span class="q-hint" title="每个文件、Skill 与规范都有独立的变更记录界面，点入即可查看从左到右的分支、复刻与合并变更图">?</span>
-            </div>
-            <div class="chip-bar" style="margin-bottom:10px">
+            <div class="chip-bar" style="margin:0 0 10px">
               <button class="chip ${hk === "" ? "active" : ""}" data-do="teamHistoryKind" data-kind="">全部 (${allTracked.length})</button>
               <button class="chip ${hk === "rule" ? "active" : ""}" data-do="teamHistoryKind" data-kind="rule">规范 (${activeAssets.filter((a) => matchesGroup(a.kind, "rule")).length})</button>
               <button class="chip ${hk === "skill" ? "active" : ""}" data-do="teamHistoryKind" data-kind="skill">Skills (${activeAssets.filter((a) => matchesGroup(a.kind, "skill")).length})</button>
               <button class="chip ${hk === "material" ? "active" : ""}" data-do="teamHistoryKind" data-kind="material">资料 (${activeAssets.filter((a) => matchesGroup(a.kind, "material")).length})</button>
-              <button class="chip ${hk === "archived" ? "active" : ""}" data-do="teamHistoryKind" data-kind="archived">已归档 (${archivedAssets.length})</button>
+              ${archivedAssets.length ? `<button class="chip ${hk === "archived" ? "active" : ""}" data-do="teamHistoryKind" data-kind="archived">已归档 (${archivedAssets.length})</button>` : ""}
             </div>
             ${
               filteredTracked.length === 0
                 ? '<div class="note">当前分类暂无条目。</div>'
                 : `<div class="gh-list">${filteredTracked
                     .map((a) => {
+                      const kindIco = a.kind === "rule" ? "rule" : a.kind === "skill" || a.kind === "workflow" ? "skill" : a.kind === "link" ? "link" : "material";
                       const upName = a.updatedByName || a.authorName || "";
-                      const upColor = a.updatedByAvatarColor || a.authorAvatarColor || "";
                       const brCnt = Number(a.branchCount || 0);
                       const pmCnt = Number(a.pendingMergeCount || 0);
                       return `<div class="gh-row" style="cursor:default">
-                        <button type="button" class="gh-row-main" style="border:0;background:transparent;padding:0;cursor:pointer;text-align:left;min-height:24px" data-do="openAssetHistory" data-tid="${esc(t.id)}" data-aid="${esc(a.id)}" title="打开「${esc(a.title)}」的变更图谱与历史记录">
-                          <span class="${KIND_BADGE[a.kind] || "badge"}" style="font-size:10.5px;padding:1px 6px">${KIND_LABELS[a.kind] || a.kind}</span>
+                        <button type="button" class="gh-row-main" style="border:0;background:transparent;padding:0;cursor:pointer;text-align:left;min-height:24px" data-do="openAssetHistory" data-tid="${esc(t.id)}" data-aid="${esc(a.id)}" title="查看「${esc(a.title)}」的变更图谱与历史记录">
+                          <span class="kind-tag">${icon(kindIco, 13)}${KIND_LABELS[a.kind] || a.kind}</span>
                           <span class="gh-row-title">${esc(a.title)}</span>
-                          <span class="badge muted" style="font-size:10.5px;padding:1px 6px">v${a.version || 1}</span>
-                          ${a._archived ? '<span class="badge warn" style="font-size:10.5px;padding:1px 6px">已归档</span>' : ""}
-                          ${brCnt > 0 ? `<span class="gh-pill-num" title="${brCnt} 条复刻分支">${icon("fork", 11)}${brCnt}</span>` : ""}
-                          ${pmCnt > 0 ? `<span class="badge warn" style="font-size:10.5px;padding:1px 6px">${pmCnt} 待合并</span>` : ""}
+                          ${a._archived ? '<span class="badge muted">已归档</span>' : pmCnt > 0 ? `<span class="badge warn">${pmCnt} 待合并</span>` : ""}
                         </button>
                         <div class="gh-row-meta">
-                          ${upName ? `<span class="row" style="gap:4px">${avatarHtml(upName, upColor, 16)}<span>${esc(upName)}</span></span>` : ""}
+                          ${brCnt > 0 ? `<span class="gh-pill-num" title="${brCnt} 条复刻分支">${icon("fork", 12)}${brCnt}</span>` : ""}
+                          <span>v${a.version || 1}</span>
+                          ${upName ? `<span>${esc(upName)}</span>` : ""}
                           <span style="white-space:nowrap">${fmtTime(a.archivedAt || a.updatedAt)}</span>
-                          <button type="button" class="sm" data-do="openAssetHistory" data-tid="${esc(t.id)}" data-aid="${esc(a.id)}">变更图 →</button>
-                          ${a._archived && t.isAdmin && !t.archived ? `<button type="button" class="primary sm" data-do="archiveTeamAsset" data-tid="${esc(t.id)}" data-aid="${esc(a.id)}" data-arch="0">恢复</button>` : ""}
+                          <button type="button" class="plain sm" data-do="openAssetHistory" data-tid="${esc(t.id)}" data-aid="${esc(a.id)}">变更图 →</button>
+                          ${a._archived && t.isAdmin && !t.archived ? `<button type="button" class="sm" data-do="archiveTeamAsset" data-tid="${esc(t.id)}" data-aid="${esc(a.id)}" data-arch="0">恢复</button>` : ""}
                         </div>
                       </div>`;
                     })
                     .join("")}</div>`
             }
             <details class="gh-box" style="margin-top:16px">
-              <summary class="gh-box-head" style="cursor:pointer;list-style:none">
+              <summary class="gh-box-head" style="cursor:pointer">
                 <strong>团队整库动态与整组回档</strong>
                 <span class="badge muted">${tl.length} 条记录</span>
-                <span class="grow"></span>
-                <span style="color:var(--cc-accent);font-weight:500">展开查看 ▾</span>
               </summary>
               <div class="gh-box-body">
                 ${
@@ -3144,21 +3122,20 @@
           `;
         }
 
-        const headerMembers = (t.members || []).slice(0, 6);
+        const headerMembers = (t.members || []).slice(0, 5);
+        const subMeta = [t.school, t.description, ROLE_LABELS[t.role] || "成员", t.archived ? "只读归档" : `版本 #${t.revision || 1}`].filter(Boolean).join(" · ");
         area.innerHTML = `
           ${topBar}
-          <div class="row wrap" style="margin-top:8px">
+          <div class="row wrap" style="margin-top:4px">
             <h1 class="grow" style="margin:0">${esc(t.name)}</h1>
-            <span class="badge ${t.isAdmin ? "ok" : "muted"}">${ROLE_LABELS[t.role] || "成员"}</span>
-            ${t.archived ? '<span class="badge warn" title="已结题归档，处于只读封存状态">只读归档</span>' : `<span class="badge" title="团队累计变更版本">#${t.revision || 1}</span>`}
-            ${!t.archived ? `<button class="primary sm" data-do="openCreateTeamWs" data-tid="${esc(t.id)}" data-tname="${esc(t.name)}" title="在此团队下新建自动同步的本地工作区">＋ 新工作区</button>` : ""}
-            <button class="sm ico-btn" data-do="refreshTeam" data-tid="${esc(t.id)}" title="刷新团队最新资料">${icon("sync", 13)}刷新</button>
+            ${!t.archived ? `<button class="sm" data-do="openCreateTeamWs" data-tid="${esc(t.id)}" data-tname="${esc(t.name)}" title="在此团队下新建自动同步的本地工作区">＋ 新工作区</button>` : ""}
+            <button class="sm ico-btn" data-do="refreshTeam" data-tid="${esc(t.id)}" aria-label="刷新" title="刷新团队资料">${icon("sync", 13)}</button>
           </div>
-          <div class="row wrap" style="margin-top:6px">
-            ${t.school || t.description ? `<small class="grow" style="margin:0">${[t.school, t.description].filter(Boolean).join(" · ")}</small>` : '<span class="grow"></span>'}
-            <button class="av-stack" data-do="teamTab" data-tab="members" title="查看团队全部 ${(t.members || []).length} 位成员与贡献统计">
-              ${headerMembers.map((m) => avatarHtml(m.displayName, m.avatarColor, 22)).join("")}
-              <span class="av-stack-lbl">${(t.members || []).length} 位成员</span>
+          <div class="row wrap" style="margin-top:4px">
+            <small class="grow meta-num" style="margin:0">${esc(subMeta)}</small>
+            <button class="av-stack" data-do="teamTab" data-tab="members" title="查看团队全部 ${(t.members || []).length} 位成员">
+              ${headerMembers.map((m) => avatarHtml(m.displayName, m.avatarColor, 20)).join("")}
+              <span class="av-stack-lbl">${(t.members || []).length} 人</span>
             </button>
           </div>
           ${t.archived ? '<div class="banner-arch">团队已只读封存，历史永久可查，可在「设置」中解档或复用开新届。</div>' : ""}
@@ -3249,34 +3226,32 @@
         const myTeams = (state.me?.teams || []).filter((t) => !t.archived);
         const isAuthor = state.me?.user?.uid && String(a.authorUid) === String(state.me.user.uid);
         area.innerHTML = `
-          ${topBar}
-          <div class="row wrap" style="margin-top:8px">
-            <button class="plain" data-do="hubBack">← 返回公共区列表</button>
-            <span class="${KIND_BADGE[a.kind] || "badge"}">${KIND_LABELS[a.kind] || a.kind}</span>
-            ${a.school ? `<span class="badge muted">${esc(a.school)}</span>` : ""}
-            <span class="badge ok">已下载 ${a.downloadCount || 0} 次</span>
+          <div class="bc-bar">
+            <button class="bc-btn" data-do="hubBack">← 全校公共区</button>
+            <span class="bc-sep">/</span>
+            <span class="bc-cur">${KIND_LABELS[a.kind] || a.kind}${a.school ? ` · ${esc(a.school)}` : ""}</span>
           </div>
-          <h1>${esc(a.title)}</h1>
-          <small>分享者：${esc(a.authorName)}${a.sourceTeamName ? ` · 来自团队「${esc(a.sourceTeamName)}」` : ""} · ${fmtTime(a.createdAt)}</small>
+          <h1 style="margin:4px 0 4px">${esc(a.title)}</h1>
+          <small class="meta-num">分享者：${esc(a.authorName)}${a.sourceTeamName ? ` · ${esc(a.sourceTeamName)}` : ""} · ${fmtTime(a.createdAt)} · 下载 ${a.downloadCount || 0} 次</small>
           ${a.description ? `<p>${esc(a.description)}</p>` : ""}
           ${a.tags?.length ? `<div class="chip-bar">${a.tags.map((t) => `<span class="tag"># ${esc(t)}</span>`).join("")}</div>` : ""}
           <div class="dl-box">
             <h3 style="margin-top:0">一键下载并安装到工作区</h3>
             <div class="grid2">
               <div class="card white" style="margin:0">
-                <strong style="font-size:13.5px">下载到我的个人工作区</strong>
+                <strong style="font-size:13px">下载到个人工作区</strong>
                 <small>自动写入该工作区目录，对话中立即生效</small>
                 <select id="selDlPersonal" class="wide">${personalWs.map((w) => `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join("")}</select>
-                <button class="primary wide" data-do="hubDlPersonal" data-hid="${esc(a.id)}" ${personalWs.length ? "" : "disabled"}>下载到该个人工作区</button>
+                <button class="primary wide" data-do="hubDlPersonal" data-hid="${esc(a.id)}" ${personalWs.length ? "" : "disabled"}>下载到个人工作区</button>
               </div>
               <div class="card white" style="margin:0">
-                <strong style="font-size:13.5px">下载到我管理的团队</strong>
-                <small>管理员直接入库并自动同步全组工作区；成员将自动提交引入建议给管理员</small>
+                <strong style="font-size:13px">引入到我的团队</strong>
+                <small>管理员直接入库同步全组；成员将提交引入建议</small>
                 ${
                   myTeams.length
-                    ? `<select id="selDlTeam" class="wide">${myTeams.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}（${t.isAdmin ? "管理·直装" : "成员·提交建议"}）</option>`).join("")}</select>
-                       <button class="primary wide" data-do="hubDlTeam" data-hid="${esc(a.id)}">引入到选定团队</button>`
-                    : '<small style="margin-top:10px">你还没有加入活跃团队，可在左侧「团队」中创建或加入。</small>'
+                    ? `<select id="selDlTeam" class="wide">${myTeams.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}（${t.isAdmin ? "管理·直装" : "成员·建议"}）</option>`).join("")}</select>
+                       <button class="wide" data-do="hubDlTeam" data-hid="${esc(a.id)}">引入到选定团队</button>`
+                    : '<small style="margin-top:10px">尚未加入活跃团队，可在左侧「团队」中创建或加入。</small>'
                 }
               </div>
             </div>
@@ -3294,39 +3269,50 @@
         const allSchools = [...new Set([mySchool, ...schools.map((s) => s.name)].filter(Boolean))];
         area.innerHTML = `
           ${topBar}
-          <div class="row wrap" style="margin-top:8px">
+          <div class="row wrap" style="margin-top:4px">
             <h1 class="grow" style="margin:0">全校公共资源区</h1>
-            <button class="sm ico-btn" data-do="refreshHub" ${state.hubLoading ? "disabled" : ""} title="刷新公共区">${icon("sync", 13)}${state.hubLoading ? "…" : "刷新"}</button>
-            <button class="primary sm" data-do="openPublishHub" title="公开分享规范、方法或模板">＋ 发布</button>
+            <button class="sm ico-btn" data-do="refreshHub" ${state.hubLoading ? "disabled" : ""} aria-label="刷新" title="刷新公共区">${icon("sync", 13)}</button>
+            <button class="primary sm" data-do="openPublishHub" title="公开分享规范、Skills 或资料">＋ 发布</button>
           </div>
-          <div class="row" style="margin-top:10px">
-            <input class="grow" id="inpHubQ" type="search" value="${esc(state.hubQ)}" placeholder="搜索规范、方法与流程、模板或标签…">
-            <button class="primary sm" data-do="hubSearch">搜索</button>
+          <div class="row" style="margin-top:12px">
+            <input class="grow" id="inpHubQ" type="search" value="${esc(state.hubQ)}" placeholder="搜索规范、Skills、资料或标签…">
+            <button class="sm" data-do="hubSearch">搜索</button>
           </div>
-          <div class="chip-bar">
-            <button class="chip ${!state.hubSchool ? "active" : ""}" data-do="hubSchool" data-school="">全站</button>
-            ${allSchools.map((sc) => { const cnt = schools.find((x) => x.name === sc)?.count; return `<button class="chip ${state.hubSchool === sc ? "active" : ""}" data-do="hubSchool" data-school="${esc(sc)}">${esc(sc)}${cnt != null ? ` (${cnt})` : ""}</button>`; }).join("")}
-          </div>
-          <div class="chip-bar">
-            ${["", "rule", "skill", "material"].map((g) => `<button class="chip ${state.hubKind === g ? "active" : ""}" data-do="hubKind" data-kind="${g}">${g ? GROUP_LABELS[g] : "全部"}</button>`).join("")}
-            <span style="width:8px"></span>
-            <button class="chip ${state.hubSort === "latest" ? "active" : ""}" data-do="hubSort" data-sort="latest">最新</button>
-            <button class="chip ${state.hubSort === "popular" ? "active" : ""}" data-do="hubSort" data-sort="popular">热门</button>
+          <div class="row wrap" style="margin:10px 0 6px;gap:12px">
+            <div class="chip-bar" style="margin:0">
+              <button class="chip ${!state.hubSchool ? "active" : ""}" data-do="hubSchool" data-school="">全站</button>
+              ${allSchools.map((sc) => { const cnt = schools.find((x) => x.name === sc)?.count; return `<button class="chip ${state.hubSchool === sc ? "active" : ""}" data-do="hubSchool" data-school="${esc(sc)}">${esc(sc)}${cnt != null ? ` (${cnt})` : ""}</button>`; }).join("")}
+            </div>
+            <div class="chip-bar" style="margin:0">
+              ${["", "rule", "skill", "material"].map((g) => `<button class="chip ${state.hubKind === g ? "active" : ""}" data-do="hubKind" data-kind="${g}">${g ? GROUP_LABELS[g] : "全部"}</button>`).join("")}
+            </div>
+            <div class="grow"></div>
+            <div class="chip-bar" style="margin:0">
+              <button class="chip ${state.hubSort === "latest" ? "active" : ""}" data-do="hubSort" data-sort="latest">最新</button>
+              <button class="chip ${state.hubSort === "popular" ? "active" : ""}" data-do="hubSort" data-sort="popular">热门</button>
+            </div>
           </div>
           ${state.hubError ? `<div class="note err">${esc(state.hubError)}</div>` : ""}
           ${
             !state.hubLoading && !state.hubError && state.hubItems.length === 0
               ? `<div class="note">${state.hubSchool || state.hubQ || state.hubKind ? "暂无匹配资源" : "公共资源区暂无内容，欢迎分享第一份"}</div>`
-              : `<div class="grid2">${state.hubItems
-                  .map(
-                    (it) => `<div class="card white compact" style="margin:0;display:flex;flex-direction:column;gap:6px">
-                      <div class="row wrap"><span class="${KIND_BADGE[it.kind] || "badge"}">${KIND_LABELS[it.kind] || it.kind}</span><strong class="grow clip">${esc(it.title)}</strong>${it.downloadCount ? `<span class="badge ok">↓ ${it.downloadCount}</span>` : ""}</div>
-                      <small>${[it.school, it.authorName, it.sourceTeamName || ""].filter(Boolean).join(" · ")}</small>
-                      <p style="font-size:12.5px;margin:0;flex:1">${esc(it.description || it.excerpt)}</p>
-                      ${it.tags?.length ? `<div class="chip-bar" style="margin:0">${it.tags.map((t) => `<span class="tag"># ${esc(t)}</span>`).join("")}</div>` : ""}
-                      <div class="row" style="margin-top:4px"><button class="primary sm grow" data-do="hubOpen" data-hid="${esc(it.id)}">查看与下载</button></div>
-                    </div>`
-                  )
+              : `<div class="gh-list">${state.hubItems
+                  .map((it) => {
+                    const kindIco = it.kind === "rule" ? "rule" : it.kind === "skill" || it.kind === "workflow" ? "skill" : "material";
+                    const metaTxt = [it.school, it.authorName, it.sourceTeamName || ""].filter(Boolean).join(" · ");
+                    return `<button type="button" class="gh-row" data-do="hubOpen" data-hid="${esc(it.id)}" title="${esc(it.title)}${it.description ? ` — ${esc(it.description)}` : ""}">
+                      <div class="gh-row-main">
+                        <span class="kind-tag">${icon(kindIco, 13)}${KIND_LABELS[it.kind] || it.kind}</span>
+                        <span class="gh-row-title">${esc(it.title)}</span>
+                        <span class="gh-row-desc">${esc(it.description || it.excerpt || metaTxt)}</span>
+                      </div>
+                      <div class="gh-row-meta">
+                        <span>${esc(it.authorName || "")}</span>
+                        ${it.downloadCount ? `<span>↓ ${it.downloadCount}</span>` : ""}
+                        <span class="gh-chev">${icon("chevron", 14)}</span>
+                      </div>
+                    </button>`;
+                  })
                   .join("")}</div>`
           }
         `;
@@ -3492,7 +3478,7 @@
         <div class="row wrap">
           <button class="plain sm" data-do="closePicker" title="返回上一页">← 返回</button>
           <h1 style="margin:0;font-size:21px">${esc(pkHead)}</h1>
-          <span class="q-hint" title="${esc(pkTip)}">?</span>
+          
           <div class="grow"></div>
           ${
             isChatCreatable
@@ -5522,7 +5508,7 @@
     }
 
     if (role === "hero") {
-      nav.style.cssText = "display:flex;gap:4px;color:#3c5d8c;font-size:12.5px";
+      nav.style.cssText = "display:flex;gap:4px;color:#57544E;font-size:12px";
       await initData();
       heroBtn = button("folder", "工作区资料", async () => {
         await initData();
