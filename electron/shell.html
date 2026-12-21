@@ -7,30 +7,31 @@
 
   <style>
     :root {
-      /* Claude warm paper neutral × macOS precision × Option C minimal charcoal */
-      --bg-canvas: #FAF9F7;
-      --bg-shell: #F3F2EE;
-      --bg-subtle: #F5F4F0;
-      --bg-surface: #FFFFFF;
-      --bg-hover: rgba(28, 25, 23, 0.045);
-      --bg-active: rgba(28, 25, 23, 0.085);
-      --border-hairline: rgba(28, 25, 23, 0.08);
-      --border-strong: rgba(28, 25, 23, 0.14);
-      --text-primary: #1C1B19;
-      --text-secondary: #57544E;
-      --text-muted: #8A867E;
-      --accent: #1C1B19;
-      --accent-hover: #33312E;
-      --accent-soft: #F0EFEA;
-      --accent-ring: rgba(28, 25, 23, 0.14);
-      --danger: #B43C38;
-      --danger-bg: #FCEFEF;
-      --danger-border: rgba(180, 60, 56, 0.24);
+      color-scheme: dark;
+      /* Google AI Studio × Gemini Pure Graphite Dark */
+      --bg-canvas: #121213;
+      --bg-shell: #181818;
+      --bg-subtle: #242426;
+      --bg-surface: #1C1C1E;
+      --bg-hover: rgba(255, 255, 255, 0.06);
+      --bg-active: rgba(255, 255, 255, 0.10);
+      --border-hairline: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.14);
+      --text-primary: #ECECEC;
+      --text-secondary: #9E9E9E;
+      --text-muted: #6E6E73;
+      --accent: #EAEAEA;
+      --accent-hover: #FFFFFF;
+      --accent-soft: #253047;
+      --accent-ring: rgba(138, 180, 248, 0.22);
+      --danger: #F28B82;
+      --danger-bg: rgba(242, 139, 130, 0.13);
+      --danger-border: rgba(242, 139, 130, 0.28);
       --ease-out-expo: cubic-bezier(0.2, 0.8, 0.2, 1);
       --ease-gemini: cubic-bezier(0.2, 0.8, 0.2, 1);
       --ease-spring: cubic-bezier(0.2, 0.8, 0.2, 1);
-      --shadow-card: 0 12px 32px rgba(28, 25, 23, 0.08), 0 0 0 1px rgba(28, 25, 23, 0.08);
-      --shadow-pill: 0 1px 2px rgba(28, 25, 23, 0.05);
+      --shadow-card: 0 20px 52px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(255, 255, 255, 0.09);
+      --shadow-pill: 0 1px 2px rgba(0, 0, 0, 0.28);
     }
 
     * { box-sizing: border-box; }
@@ -157,18 +158,20 @@
     .btn-icon.spinning svg { animation: spin360 600ms var(--ease-out-expo); }
 
     .btn-primary {
-      background: var(--accent); border-color: var(--accent); color: #ffffff;
-      box-shadow: 0 1px 2px rgba(28, 25, 23, 0.16);
+      background: var(--accent); border-color: var(--accent); color: #121213;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
     }
     .btn-primary:hover:not(:disabled) {
       background: var(--accent-hover); border-color: var(--accent-hover);
-      box-shadow: 0 2px 6px rgba(28, 25, 23, 0.20);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.36);
     }
 
     /* ---- Workspace / Overlays ---- */
     .workspace {
       position: relative; flex: 1; width: 100%;
-      background: var(--bg-canvas);
+      background:
+        radial-gradient(660px 380px at 50% 48%, rgba(22, 34, 76, 0.30), transparent 72%),
+        var(--bg-canvas);
     }
 
     .overlay {

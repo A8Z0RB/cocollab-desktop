@@ -327,7 +327,7 @@
       n.dataset.collabNotice = "";
       n.setAttribute("role", "status");
       n.style.cssText =
-        'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#1C1B19;color:#FFFFFF;max-width:74vw;border-radius:10px;padding:10px 16px;box-shadow:0 10px 28px rgba(28,25,23,.2);z-index:2147483647;font:400 13px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","PingFang SC","Microsoft YaHei",sans-serif';
+        'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#2B2B2E;color:#ECECEC;border:1px solid rgba(255,255,255,.12);max-width:74vw;border-radius:10px;padding:10px 16px;box-shadow:0 12px 32px rgba(0,0,0,.48);z-index:2147483647;font:400 13px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","PingFang SC","Microsoft YaHei",sans-serif';
       document.body.append(n);
     }
     n.textContent = text;
@@ -354,20 +354,20 @@
       const root = wrap.attachShadow({ mode: "closed" });
       const st = document.createElement("style");
       st.textContent = `
-        :host{font:400 13px/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#1C1B19}
+        :host{color-scheme:dark;font:400 13px/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#ECECEC}
         *{box-sizing:border-box}
-        .mask{position:fixed;inset:0;background:rgba(28,25,23,.32);backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;padding:20px}
-        .box{width:min(440px,92vw);background:#FFFFFF;border:1px solid rgba(28,25,23,.12);border-radius:16px;padding:18px 20px;box-shadow:0 16px 40px rgba(28,25,23,.16)}
-        h3{margin:0 0 6px;font-size:16px;font-weight:600;color:#1C1B19}
-        p{margin:0 0 12px;font-size:12px;color:#57544E;line-height:1.55}
-        input,textarea{width:100%;font:inherit;color:#1C1B19;background:#FFFFFF;border:1px solid rgba(28,25,23,.14);border-radius:8px;padding:8px 11px;outline:none}
-        input:focus,textarea:focus{border-color:#1C1B19;box-shadow:0 0 0 3px rgba(28,25,23,.09)}
+        .mask{position:fixed;inset:0;background:rgba(0,0,0,.56);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:20px}
+        .box{width:min(440px,92vw);background:#1C1C1E;border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:18px 20px;box-shadow:0 20px 56px rgba(0,0,0,.56)}
+        h3{margin:0 0 6px;font-size:16px;font-weight:600;color:#ECECEC}
+        p{margin:0 0 12px;font-size:12px;color:#9E9E9E;line-height:1.55}
+        input,textarea{width:100%;font:inherit;color:#ECECEC;background:#242426;border:1px solid rgba(255,255,255,.13);border-radius:8px;padding:8px 11px;outline:none}
+        input:focus,textarea:focus{border-color:rgba(138,180,248,.52);box-shadow:0 0 0 3px rgba(138,180,248,.14)}
         textarea{resize:vertical;min-height:84px;line-height:1.55}
         .btns{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
-        button{font:inherit;font-size:13px;font-weight:500;padding:6px 14px;border-radius:8px;cursor:pointer;border:1px solid rgba(28,25,23,.14);background:#FFFFFF;color:#1C1B19}
-        button:hover{background:#F5F4F0}
-        button.primary{background:#1C1B19;border-color:#1C1B19;color:#FFFFFF;font-weight:500}
-        button.primary:hover{background:#33312E}
+        button{font:inherit;font-size:13px;font-weight:500;padding:6px 14px;border-radius:8px;cursor:pointer;border:1px solid rgba(255,255,255,.13);background:#242426;color:#ECECEC}
+        button:hover{background:#2B2B2E}
+        button.primary{background:#EAEAEA;border-color:#EAEAEA;color:#121213;font-weight:600}
+        button.primary:hover{background:#FFFFFF}
       `;
       const mask = document.createElement("div");
       mask.className = "mask";
@@ -452,27 +452,28 @@
     `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${icons[k] || icons.folder}"/></svg>`;
 
   const controlsCss = `
-    :host{font:400 13px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#1C1B19}
+    :host{color-scheme:dark;font:400 13px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#ECECEC}
     *{box-sizing:border-box}
     button,select{font:inherit;color:inherit;border:0;cursor:pointer;background:none;border-radius:8px}
     button{display:flex;align-items:center;width:100%;gap:8px;padding:7px 9px;text-align:left;white-space:nowrap}
-    button:hover,button:focus-visible{background:rgba(28,25,23,.05)}
+    button:hover,button:focus-visible{background:rgba(255,255,255,.06)}
     svg{flex:none}span{overflow:hidden;text-overflow:ellipsis;flex:1}
     .compact{width:32px;height:32px;padding:0;justify-content:center}
     .nav{padding:3px 0;display:grid;justify-items:center;gap:2px}
-    .nav button{font-weight:500;height:34px}
+    .nav button{font-weight:500;height:34px;color:#9E9E9E}
+    .nav button:hover{color:#ECECEC}
     .nav button.acct-btn{height:auto;padding:6px 8px;gap:8px;align-items:center;border-radius:8px}
     .nav button.acct-btn.compact{width:34px;height:34px;padding:0;justify-content:center}
     .av{display:inline-flex;align-items:center;justify-content:center;border-radius:999px;color:#fff;font-weight:600;flex:none;user-select:none}
     .acct-meta{display:flex;flex-direction:column;min-width:0;flex:1;overflow:hidden}
-    .acct-meta strong{display:block;font-size:12px;font-weight:600;color:#1C1B19;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .acct-meta small{display:block;font-size:11px;color:#8A867E;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0;margin:0}
-    .menu{position:fixed;inset:auto;margin:0;width:236px;background:#FFFFFF;color:#1C1B19;padding:6px;border-radius:12px;border:1px solid rgba(28,25,23,.12);box-shadow:0 12px 32px rgba(28,25,23,.12);max-height:85vh;overflow:auto}
-    .menu button{padding:7px 10px}
-    .menu small{display:block;font-size:12px;color:#8A867E;padding:6px 10px 3px;overflow-wrap:anywhere}
-    .menu strong{display:block;padding:4px 10px;font-size:14px;font-weight:600}
-    .menu hr{border:0;border-top:1px solid rgba(28,25,23,.08);margin:4px}
-    select{width:100%;padding:7px;background:#F5F4F0}
+    .acct-meta strong{display:block;font-size:12px;font-weight:600;color:#ECECEC;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .acct-meta small{display:block;font-size:11px;color:#6E6E73;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0;margin:0}
+    .menu{position:fixed;inset:auto;margin:0;width:236px;background:#1C1C1E;color:#ECECEC;padding:6px;border-radius:12px;border:1px solid rgba(255,255,255,.12);box-shadow:0 16px 40px rgba(0,0,0,.52);max-height:85vh;overflow:auto}
+    .menu button{padding:7px 10px;color:#ECECEC}
+    .menu small{display:block;font-size:12px;color:#6E6E73;padding:6px 10px 3px;overflow-wrap:anywhere}
+    .menu strong{display:block;padding:4px 10px;font-size:14px;font-weight:600;color:#ECECEC}
+    .menu hr{border:0;border-top:1px solid rgba(255,255,255,.08);margin:4px}
+    select{width:100%;padding:7px;background:#242426;color:#ECECEC}
   `;
 
   const navigation = document.createElement("section");
@@ -482,7 +483,7 @@
   const surface = document.createElement("div");
   surface.dataset.collabSurface = "";
   surface.style.cssText =
-    "position:fixed;top:0;bottom:0;right:0;z-index:15;background:#FAF9F7;overflow:auto;border-left:1px solid rgba(28,25,23,.08)";
+    "position:fixed;top:0;bottom:0;right:0;z-index:15;background:#121213;overflow:auto;border-left:1px solid rgba(255,255,255,.07)";
   const surfaceRoot = host(surface);
 
   const updateBar = document.createElement("div");
@@ -516,19 +517,19 @@
     sheet(
       updateBarRoot,
       `
-      :host{font:400 13px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#1C1B19}
+      :host{color-scheme:dark;font:400 13px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#ECECEC}
       *{box-sizing:border-box}
-      .bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 12px;border-radius:12px;background:rgba(255,255,255,.96);backdrop-filter:blur(10px);border:1px solid rgba(28,25,23,.12);box-shadow:0 8px 24px rgba(28,25,23,.08)}
-      .tag{display:inline-flex;align-items:center;padding:1px 7px;border-radius:6px;font-size:11px;font-weight:500;background:#F0EFEA;color:#57544E;white-space:nowrap}
-      .txt{flex:1;min-width:180px;font-size:13px;color:#1C1B19;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 12px;border-radius:12px;background:rgba(28,28,30,.96);backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.12);box-shadow:0 12px 32px rgba(0,0,0,.48)}
+      .tag{display:inline-flex;align-items:center;padding:1px 7px;border-radius:6px;font-size:11px;font-weight:500;background:#253047;color:#B9D4FF;white-space:nowrap}
+      .txt{flex:1;min-width:180px;font-size:13px;color:#ECECEC;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .btns{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-      button{font:inherit;font-size:12px;font-weight:500;padding:4px 10px;border-radius:8px;cursor:pointer;border:1px solid rgba(28,25,23,.14);background:#FFFFFF;color:#1C1B19;transition:background-color .15s}
-      button:hover:not(:disabled){background:#F5F4F0}
-      button.primary{background:#1C1B19;color:#FFFFFF;border-color:#1C1B19}
-      button.primary:hover:not(:disabled){background:#33312E}
-      button.ghost{border-color:transparent;color:#8A867E}
-      button.ghost:hover:not(:disabled){background:rgba(28,25,23,.05);color:#1C1B19}
-      button:disabled{opacity:.45;cursor:not-allowed}
+      button{font:inherit;font-size:12px;font-weight:500;padding:4px 10px;border-radius:8px;cursor:pointer;border:1px solid rgba(255,255,255,.13);background:#242426;color:#ECECEC;transition:background-color .15s}
+      button:hover:not(:disabled){background:#2B2B2E}
+      button.primary{background:#EAEAEA;color:#121213;border-color:#EAEAEA;font-weight:600}
+      button.primary:hover:not(:disabled){background:#FFFFFF}
+      button.ghost{border-color:transparent;background:transparent;color:#9E9E9E}
+      button.ghost:hover:not(:disabled){background:rgba(255,255,255,.06);color:#ECECEC}
+      button:disabled{opacity:.42;cursor:not-allowed}
       `
     );
     const hasFiles = (u.fileChanges || []).length > 0;
@@ -1155,7 +1156,7 @@
     `;
   }
 
-  const LANE_COLORS = ["#26684E", "#6E56A3", "#B85D3B", "#2F5D8A", "#9C4A5B", "#7A6A3A"];
+  const LANE_COLORS = ["#6DD5A0", "#C09CF7", "#F2A679", "#7CC8E8", "#F28B82", "#E5D07B"];
 
   function buildAssetHistoryGraph(asset, main, branches = []) {
     const rawMainRevs = Array.isArray(main?.revisions) && main.revisions.length
@@ -1182,7 +1183,7 @@
         id: "main",
         name: "主分支",
         sub: `v${asset?.version || mainRevsAsc[mainRevsAsc.length - 1]?.version || 1}`,
-        color: "#1C1B19",
+        color: "#8AB4F8",
         isMain: true,
         status: "main",
       },
@@ -1206,7 +1207,7 @@
         type: "main",
         lane: 0,
         col: idx,
-        color: "#1C1B19",
+        color: "#8AB4F8",
         label: `v${rev.version || idx + 1}`,
         subLabel: rev.authorName || "",
         version: rev.version || idx + 1,
@@ -1229,7 +1230,7 @@
     });
 
     for (let i = 1; i < mainNodes.length; i++) {
-      edges.push({ from: mainNodes[i - 1].id, to: mainNodes[i].id, kind: "main", color: "#1C1B19" });
+      edges.push({ from: mainNodes[i - 1].id, to: mainNodes[i].id, kind: "main", color: "#8AB4F8" });
     }
 
     const sortedBranches = [...(branches || [])].sort((a, b) => {
@@ -1413,7 +1414,7 @@
     const selectedNode = (selectedGraphNodeId && graph.nodeById.get(selectedGraphNodeId)) || defaultNode;
 
     const guidesSvg = graph.lanes
-      .map((ln) => `<line x1="0" y1="${yOf(ln.index)}" x2="${svgW}" y2="${yOf(ln.index)}" stroke="#F0EFEA" stroke-width="1"/>`)
+      .map((ln) => `<line x1="0" y1="${yOf(ln.index)}" x2="${svgW}" y2="${yOf(ln.index)}" stroke="rgba(255,255,255,0.05)" stroke-width="1"/>`)
       .join("");
 
     const edgesSvg = graph.edges
@@ -1446,9 +1447,9 @@
         const dx = Math.max(24, (x2 - x1) * 0.55);
         const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
         return `<g>
-          <path d="${d}" fill="none" stroke="#9A5B13" stroke-width="1.8" stroke-dasharray="4 3" stroke-linecap="round"/>
-          <circle cx="${x2}" cy="${y2}" r="3.5" fill="#9A5B13"/>
-          <text x="${x2 + 7}" y="${y2 + 3.5}" font-size="11" font-weight="500" fill="#9A5B13">待合并</text>
+          <path d="${d}" fill="none" stroke="#F2C16B" stroke-width="1.8" stroke-dasharray="4 3" stroke-linecap="round"/>
+          <circle cx="${x2}" cy="${y2}" r="3.5" fill="#F2C16B"/>
+          <text x="${x2 + 7}" y="${y2 + 3.5}" font-size="11" font-weight="500" fill="#F2C16B">待合并</text>
         </g>`;
       })
       .join("");
@@ -1462,17 +1463,17 @@
         const tip = `${n.type === "main" ? "主分支" : n.branch?.name || "分支"} ${n.label}${n.authorName ? ` · ${n.authorName}` : ""}${n.note ? ` · ${n.note}` : ""}`;
         let circleSvg;
         if (n.isDraft) {
-          circleSvg = `<circle class="hg-node-core" cx="${cx}" cy="${cy}" r="7.5" fill="#ffffff" stroke="${n.color}" stroke-width="2" stroke-dasharray="3 2"/>`;
+          circleSvg = `<circle class="hg-node-core" cx="${cx}" cy="${cy}" r="7.5" fill="#1C1C1E" stroke="${n.color}" stroke-width="2" stroke-dasharray="3 2"/>`;
         } else if (n.isMerge) {
-          circleSvg = `<circle class="hg-node-core" cx="${cx}" cy="${cy}" r="9" fill="#ffffff" stroke="${n.color}" stroke-width="2.6"/><circle cx="${cx}" cy="${cy}" r="4.2" fill="${n.color}"/>`;
+          circleSvg = `<circle class="hg-node-core" cx="${cx}" cy="${cy}" r="9" fill="#1C1C1E" stroke="${n.color}" stroke-width="2.6"/><circle cx="${cx}" cy="${cy}" r="4.2" fill="${n.color}"/>`;
         } else {
-          circleSvg = `<circle class="hg-node-core" cx="${cx}" cy="${cy}" r="7.5" fill="${n.color}" stroke="#ffffff" stroke-width="2.2"/>`;
+          circleSvg = `<circle class="hg-node-core" cx="${cx}" cy="${cy}" r="7.5" fill="${n.color}" stroke="#1C1C1E" stroke-width="2.2"/>`;
         }
         return `<g class="hg-node" data-do="selectGraphNode" data-nid="${esc(n.id)}">
           <title>${esc(tip)}</title>
-          ${isSel ? `<circle cx="${cx}" cy="${cy}" r="14" fill="${n.color}" opacity="0.18"/>` : ""}
+          ${isSel ? `<circle cx="${cx}" cy="${cy}" r="14" fill="${n.color}" opacity="0.22"/>` : ""}
           ${circleSvg}
-          <text x="${cx}" y="${cy + 21}" text-anchor="middle" font-size="11" font-weight="${isSel || n.isCurrent ? "600" : "500"}" fill="${isSel ? n.color : "#57544E"}">${esc(lbl)}</text>
+          <text x="${cx}" y="${cy + 21}" text-anchor="middle" font-size="11" font-weight="${isSel || n.isCurrent ? "600" : "500"}" fill="${isSel ? "#ECECEC" : "#9E9E9E"}">${esc(lbl)}</text>
         </g>`;
       })
       .join("");
@@ -1530,10 +1531,10 @@
         <strong>变更图谱</strong>
         <div class="grow"></div>
         <div class="hg-legend">
-          <span class="hg-legend-item"><span class="hg-lane-dot" style="background:#1C1B19"></span>主分支</span>
-          <span class="hg-legend-item"><span class="hg-lane-dot" style="background:#26684E"></span>复刻</span>
-          <span class="hg-legend-item"><span style="display:inline-block;width:8px;height:8px;border-radius:999px;border:2px solid #1C1B19;background:#fff"></span>合并</span>
-          <span class="hg-legend-item"><span style="display:inline-block;width:8px;height:8px;border-radius:999px;border:1.5px dashed #26684E;background:#fff"></span>草稿</span>
+          <span class="hg-legend-item"><span class="hg-lane-dot" style="background:#8AB4F8"></span>主分支</span>
+          <span class="hg-legend-item"><span class="hg-lane-dot" style="background:#6DD5A0"></span>复刻</span>
+          <span class="hg-legend-item"><span style="display:inline-block;width:8px;height:8px;border-radius:999px;border:2px solid #8AB4F8;background:#1C1C1E"></span>合并</span>
+          <span class="hg-legend-item"><span style="display:inline-block;width:8px;height:8px;border-radius:999px;border:1.5px dashed #6DD5A0;background:#1C1C1E"></span>草稿</span>
         </div>
       </div>
       <div class="hg-body">
@@ -5508,7 +5509,7 @@
     }
 
     if (role === "hero") {
-      nav.style.cssText = "display:flex;gap:4px;color:#57544E;font-size:12px";
+      nav.style.cssText = "display:flex;gap:4px;color:#9E9E9E;font-size:12px";
       await initData();
       heroBtn = button("folder", "工作区资料", async () => {
         await initData();

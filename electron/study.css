@@ -1,33 +1,37 @@
-/* Cocollab Desktop UI — Claude editorial calm × macOS precision × Option C minimal charcoal */
+/* Cocollab Desktop UI — Google AI Studio × Gemini Pure Graphite Dark */
 :host{
-  display:block;height:100%;min-width:0;color-scheme:light;
-  /* Surface ladder (warm paper neutrals) */
-  --cc-bg-canvas:#FAF9F7;
-  --cc-bg-sidebar:#F3F2EE;
-  --cc-surface:#FFFFFF;
-  --cc-subtle:#F5F4F0;
-  --cc-hover:rgba(28,25,23,.045);
-  --cc-active:rgba(28,25,23,.085);
-  /* Ink ladder (4-step warm charcoal) */
-  --cc-ink:#1C1B19;
-  --cc-ink-2:#57544E;
-  --cc-ink-3:#8A867E;
-  --cc-ink-4:#B5B1A8;
-  /* Option C minimal charcoal accent */
-  --cc-accent:#1C1B19;
-  --cc-accent-hover:#33312E;
-  --cc-accent-soft:#F0EFEA;
-  /* Translucent hairlines */
-  --cc-hairline:rgba(28,25,23,.08);
-  --cc-hairline-strong:rgba(28,25,23,.14);
-  --cc-hairline-hover:rgba(28,25,23,.24);
-  /* Muted semantic tones */
-  --cc-ok:#26684E;
-  --cc-ok-bg:#EDF6F1;
-  --cc-warn:#9A5B13;
-  --cc-warn-bg:#FCF4E7;
-  --cc-err:#B43C38;
-  --cc-err-bg:#FCEFEF;
+  display:block;height:100%;min-width:0;color-scheme:dark;
+  /* Pure neutral R≈G≈B graphite surface ladder */
+  --cc-bg-canvas:#121213;
+  --cc-bg-sidebar:#181818;
+  --cc-surface:#1C1C1E;
+  --cc-subtle:#242426;
+  --cc-elevated:#2B2B2E;
+  --cc-hover:rgba(255,255,255,.055);
+  --cc-active:rgba(255,255,255,.095);
+  /* 4-step soft white-to-gray ink ladder */
+  --cc-ink:#ECECEC;
+  --cc-ink-2:#9E9E9E;
+  --cc-ink-3:#6E6E73;
+  --cc-ink-4:#48484C;
+  /* Soft off-white primary CTA + restrained ice-blue accent */
+  --cc-accent:#EAEAEA;
+  --cc-accent-hover:#FFFFFF;
+  --cc-accent-ink:#121213;
+  --cc-accent-soft:#253047;
+  --cc-blue:#8AB4F8;
+  --cc-blue-soft:rgba(138,180,248,.14);
+  /* Crisp translucent white hairlines */
+  --cc-hairline:rgba(255,255,255,.08);
+  --cc-hairline-strong:rgba(255,255,255,.13);
+  --cc-hairline-hover:rgba(255,255,255,.22);
+  /* Low-glare dark semantic tones */
+  --cc-ok:#6DD5A0;
+  --cc-ok-bg:rgba(109,213,160,.12);
+  --cc-warn:#F2C16B;
+  --cc-warn-bg:rgba(242,193,107,.12);
+  --cc-err:#F28B82;
+  --cc-err-bg:rgba(242,139,130,.13);
   /* Concentric radii & typography tokens */
   --cc-r-xs:6px;
   --cc-r-sm:8px;
@@ -48,31 +52,30 @@
   -webkit-font-smoothing:antialiased;
   overflow:auto;overscroll-behavior:contain;
   padding:12px;user-select:text;overflow-wrap:anywhere;
-  scrollbar-width:thin;scrollbar-color:rgba(28,25,23,.16) transparent;
+  scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.16) transparent;
 }
 
 #collabPanel :is(button,select,input,textarea){
   font:inherit;color:inherit;border-radius:var(--cc-r-sm);
-  border:1px solid var(--cc-hairline-strong);background:var(--cc-surface);min-width:0;
+  border:1px solid var(--cc-hairline-strong);background:var(--cc-subtle);min-width:0;
   padding:6px 12px;
   transition:background-color .15s var(--cc-ease),border-color .15s var(--cc-ease),color .15s var(--cc-ease),box-shadow .15s var(--cc-ease);
 }
 #collabPanel :is(button,select){cursor:pointer;font-size:13px;font-weight:500;line-height:18px}
 #collabPanel button:hover:not(:disabled){
-  border-color:var(--cc-hairline-hover);background:var(--cc-subtle);
+  border-color:var(--cc-hairline-hover);background:var(--cc-elevated);
 }
-#collabPanel button:active:not(:disabled){background:var(--cc-active)}
-#collabPanel button:disabled{opacity:.45;cursor:not-allowed}
+#collabPanel button:active:not(:disabled){background:#343438}
+#collabPanel button:disabled{opacity:.42;cursor:not-allowed}
 
 #collabPanel .primary{
-  background:var(--cc-accent);color:#fff;border-color:var(--cc-accent);font-weight:500;
-  box-shadow:0 1px 2px rgba(28,25,23,.12);
+  background:var(--cc-accent);color:var(--cc-accent-ink);border-color:var(--cc-accent);font-weight:600;
 }
 #collabPanel .primary:hover:not(:disabled){
-  background:var(--cc-accent-hover);border-color:var(--cc-accent-hover);
+  background:var(--cc-accent-hover);border-color:var(--cc-accent-hover);color:#0E0E0F;
 }
-#collabPanel .danger{color:var(--cc-err);border-color:rgba(180,60,56,.22);background:var(--cc-surface)}
-#collabPanel .danger:hover:not(:disabled){background:var(--cc-err-bg);border-color:rgba(180,60,56,.36)}
+#collabPanel .danger{color:var(--cc-err);border-color:rgba(242,139,130,.24);background:var(--cc-surface)}
+#collabPanel .danger:hover:not(:disabled){background:var(--cc-err-bg);border-color:rgba(242,139,130,.40)}
 #collabPanel .plain{
   border:1px solid transparent;background:transparent;color:var(--cc-ink-2);
   padding:4px 8px;flex-shrink:0;font-weight:500;
@@ -100,16 +103,16 @@
 #collabPanel p{margin:6px 0 10px;color:var(--cc-ink-2);line-height:1.6}
 #collabPanel textarea{resize:vertical;width:100%;margin-top:6px;line-height:1.6;padding:8px 12px}
 #collabPanel input:focus,#collabPanel textarea:focus,#collabPanel select:focus{
-  outline:none;border-color:var(--cc-accent);
-  box-shadow:0 0 0 3px rgba(28,25,23,.09);
+  outline:none;border-color:rgba(138,180,248,.52);
+  box-shadow:0 0 0 3px rgba(138,180,248,.14);
 }
 #collabPanel code{
   font:400 12px/1.45 var(--cc-font-mono);
-  background:var(--cc-subtle);color:var(--cc-ink-2);padding:1px 6px;border-radius:var(--cc-r-xs);
+  background:var(--cc-subtle);color:var(--cc-blue);padding:1px 6px;border-radius:var(--cc-r-xs);
   font-variant-numeric:tabular-nums;
 }
 
-/* ---- macOS Single-Row Breadcrumb Bar ---- */
+/* ---- Single-Row Breadcrumb Bar ---- */
 #collabPanel .bc-bar{
   display:flex;align-items:center;gap:6px;flex-wrap:wrap;
   min-height:28px;margin-bottom:8px;font-size:12px;color:var(--cc-ink-3);
@@ -127,8 +130,8 @@
 #collabPanel .cc-dd{position:relative;margin:0}
 #collabPanel .cc-dd > summary{
   list-style:none;display:inline-flex;align-items:center;gap:5px;cursor:pointer;
-  padding:4px 12px;min-height:28px;border-radius:var(--cc-r-sm);font-size:12px;font-weight:500;
-  background:var(--cc-accent);color:#fff;border:1px solid var(--cc-accent);user-select:none;
+  padding:4px 12px;min-height:28px;border-radius:var(--cc-r-sm);font-size:12px;font-weight:600;
+  background:var(--cc-accent);color:var(--cc-accent-ink);border:1px solid var(--cc-accent);user-select:none;
   transition:background-color .15s var(--cc-ease);
 }
 #collabPanel .cc-dd > summary::-webkit-details-marker{display:none}
@@ -137,16 +140,16 @@
 #collabPanel .cc-dd-menu{
   position:absolute;right:0;top:calc(100% + 4px);z-index:40;min-width:148px;
   background:var(--cc-surface);border:1px solid var(--cc-hairline-strong);border-radius:var(--cc-r-md);
-  padding:4px;box-shadow:0 12px 32px rgba(28,25,23,.10),0 0 0 1px rgba(28,25,23,.06);
+  padding:4px;box-shadow:0 16px 40px rgba(0,0,0,.52);
   display:flex;flex-direction:column;gap:2px;
 }
 #collabPanel .cc-dd-item{
   border:0;background:transparent;width:100%;text-align:left;padding:6px 10px;border-radius:var(--cc-r-xs);
   font-size:12px;font-weight:500;color:var(--cc-ink);display:flex;align-items:center;gap:8px;white-space:nowrap;
 }
-#collabPanel .cc-dd-item:hover{background:var(--cc-hover);color:var(--cc-ink)}
+#collabPanel .cc-dd-item:hover{background:var(--cc-elevated);color:var(--cc-ink)}
 
-/* ---- Claude-quiet Sidebar ---- */
+/* ---- AI Studio-Quiet Dark Sidebar ---- */
 :host:has(.sidebar){display:flex;flex-direction:column;height:100%;min-height:0;overflow:hidden}
 #collabPanel.sidebar{
   display:flex;flex-direction:column;height:100%;min-height:0;
@@ -157,16 +160,15 @@
 #collabPanel.sidebar .side-chats{flex:1 0 auto;min-height:48px;padding-bottom:8px}
 #collabPanel .seg{
   display:grid;grid-template-columns:1fr 1fr;gap:2px;
-  background:rgba(28,25,23,.055);border-radius:var(--cc-r-sm);padding:2px;margin:2px 2px 10px;
+  background:#121213;border:1px solid var(--cc-hairline);border-radius:var(--cc-r-sm);padding:2px;margin:2px 2px 10px;
 }
 #collabPanel .seg button{
   border:0;background:transparent;color:var(--cc-ink-2);padding:5px 6px;border-radius:var(--cc-r-xs);
   font-size:12px;font-weight:500;display:flex;align-items:center;justify-content:center;gap:5px;min-height:26px;
 }
-#collabPanel .seg button:hover:not(.active){background:rgba(255,255,255,.5);color:var(--cc-ink)}
+#collabPanel .seg button:hover:not(.active){background:var(--cc-hover);color:var(--cc-ink)}
 #collabPanel .seg button.active{
-  background:var(--cc-surface);color:var(--cc-ink);font-weight:600;
-  box-shadow:0 1px 2px rgba(28,25,23,.08);
+  background:var(--cc-elevated);color:var(--cc-ink);font-weight:600;
 }
 #collabPanel .entry{
   display:flex;align-items:center;gap:8px;width:100%;border:0;background:transparent;
@@ -175,8 +177,8 @@
   color:var(--cc-ink-2);font-weight:400;
 }
 #collabPanel .entry:hover{background:var(--cc-hover);color:var(--cc-ink)}
-#collabPanel .entry.selected{background:var(--cc-active);color:var(--cc-ink);font-weight:500}
-#collabPanel .entry svg{flex:none;opacity:.68}
+#collabPanel .entry.selected{background:#2A2A2A;color:var(--cc-ink);font-weight:500}
+#collabPanel .entry svg{flex:none;opacity:.72}
 #collabPanel .entry.selected svg,#collabPanel .entry:hover svg{opacity:1}
 #collabPanel .entry span{min-width:0}
 #collabPanel .side-cnt{
@@ -190,7 +192,7 @@
   margin:16px 4px 4px;padding:0 6px;
 }
 #collabPanel .sec-head small{
-  margin:0;font-weight:600;color:var(--cc-ink-3);font-size:11px;letter-spacing:.02em;
+  margin:0;font-weight:600;color:var(--cc-ink-3);font-size:11px;letter-spacing:.03em;
 }
 #collabPanel .ws-row{display:flex;align-items:center;gap:2px}
 #collabPanel .ws-row .entry{flex:1;min-width:0}
@@ -201,10 +203,8 @@
 #collabPanel .ws-row:hover .gear,#collabPanel .ws-row .gear:focus-visible{opacity:1}
 #collabPanel .ws-row .gear:hover{background:var(--cc-hover);color:var(--cc-ink)}
 
-/* Quiet macOS sidebar group (no heavy white bordered boxes) */
 #collabPanel .team-block{
-  background:transparent;
-  border:0;border-radius:var(--cc-r-sm);padding:2px 0 4px;margin:4px 0;
+  background:transparent;border:0;border-radius:var(--cc-r-sm);padding:2px 0 4px;margin:4px 0;
 }
 #collabPanel .team-head{display:flex;align-items:center;gap:6px;padding:2px 4px}
 #collabPanel .team-head button.team-name{
@@ -213,32 +213,32 @@
 }
 #collabPanel .team-head button.team-name:hover{background:var(--cc-hover);color:var(--cc-ink)}
 
-/* ---- Restrained Badges, Kind Tags & Dots ---- */
+/* ---- Restrained Dark Badges, Kind Tags & Dots ---- */
 #collabPanel .badge{
   display:inline-flex;align-items:center;gap:4px;font-size:11px;line-height:16px;padding:1px 7px;
-  border-radius:var(--cc-r-xs);background:var(--cc-accent-soft);color:var(--cc-ink-2);font-weight:500;flex:none;
+  border-radius:var(--cc-r-xs);background:var(--cc-accent-soft);color:#B9D4FF;font-weight:500;flex:none;
   font-variant-numeric:tabular-nums;
 }
 #collabPanel .badge.ok{background:var(--cc-ok-bg);color:var(--cc-ok)}
 #collabPanel .badge.warn{background:var(--cc-warn-bg);color:var(--cc-warn)}
 #collabPanel .badge.err{background:var(--cc-err-bg);color:var(--cc-err)}
-#collabPanel .badge.muted{background:var(--cc-subtle);color:var(--cc-ink-3)}
+#collabPanel .badge.muted{background:var(--cc-subtle);color:var(--cc-ink-2)}
 #collabPanel .kind-tag{
   display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--cc-ink-3);
   font-weight:500;flex:none;white-space:nowrap;
 }
-#collabPanel .kind-tag svg{opacity:.72}
+#collabPanel .kind-tag svg{opacity:.78}
 #collabPanel .tag{
   display:inline-block;font-size:11px;line-height:16px;padding:2px 8px;border-radius:var(--cc-r-xs);
   background:var(--cc-subtle);color:var(--cc-ink-2);border:1px solid var(--cc-hairline);
 }
 #collabPanel .dot-count{
-  background:var(--cc-err);color:#fff;font-size:11px;font-weight:600;
+  background:#E5534B;color:#fff;font-size:11px;font-weight:600;
   padding:0 5px;border-radius:999px;line-height:16px;min-width:16px;text-align:center;
   font-variant-numeric:tabular-nums;
 }
 
-/* ---- Editorial Main Surface ---- */
+/* ---- Main Surface ---- */
 #collabPanel.page{
   max-width:840px;margin:0 auto;
   padding:24px clamp(24px,4vw,48px) 56px;
@@ -250,7 +250,7 @@
 }
 #collabPanel .tabs button{
   border:0;background:transparent;border-radius:var(--cc-r-xs) var(--cc-r-xs) 0 0;padding:8px 12px;
-  color:var(--cc-ink-3);font-weight:500;font-size:13px;position:relative;
+  color:var(--cc-ink-2);font-weight:500;font-size:13px;position:relative;
   display:inline-flex;align-items:center;gap:6px;
 }
 #collabPanel .tabs button:hover{color:var(--cc-ink);background:var(--cc-hover)}
@@ -273,7 +273,7 @@
 #collabPanel .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 @media (max-width:720px){#collabPanel .grid2{grid-template-columns:1fr}}
 
-/* Quiet segmented filter bar instead of saturated pill rows */
+/* Quiet segmented filter bar */
 #collabPanel .chip-bar{display:flex;flex-wrap:wrap;gap:4px;margin:8px 0;align-items:center}
 #collabPanel .chip{
   padding:4px 10px;border-radius:var(--cc-r-sm);font-size:12px;line-height:18px;font-weight:500;
@@ -282,8 +282,8 @@
 }
 #collabPanel .chip:hover:not(.active){background:var(--cc-hover);color:var(--cc-ink)}
 #collabPanel .chip.active{
-  background:var(--cc-surface);color:var(--cc-ink);font-weight:600;
-  border-color:var(--cc-hairline-strong);box-shadow:0 1px 2px rgba(28,25,23,.05);
+  background:var(--cc-elevated);color:var(--cc-ink);font-weight:600;
+  border-color:var(--cc-hairline-strong);
 }
 
 #collabPanel details{margin-top:8px}
@@ -303,15 +303,15 @@
   padding:12px 14px;margin:8px 0;max-height:360px;overflow:auto;color:var(--cc-ink);
 }
 #collabPanel .note{
-  padding:12px 14px;background:var(--cc-subtle);color:var(--cc-ink-2);
+  padding:12px 14px;background:var(--cc-surface);color:var(--cc-ink-2);
   border:1px solid var(--cc-hairline);border-radius:var(--cc-r-md);margin:12px 0;font-size:13px;line-height:1.55;
 }
-#collabPanel .note.err{background:var(--cc-err-bg);color:var(--cc-err);border-color:rgba(180,60,56,.18)}
-#collabPanel .note.ok{background:var(--cc-ok-bg);color:var(--cc-ok);border-color:rgba(38,104,78,.18)}
+#collabPanel .note.err{background:var(--cc-err-bg);color:var(--cc-err);border-color:rgba(242,139,130,.24)}
+#collabPanel .note.ok{background:var(--cc-ok-bg);color:var(--cc-ok);border-color:rgba(109,213,160,.24)}
 
 #collabPanel .field{display:block;margin:12px 0;font-size:12px;font-weight:500;color:var(--cc-ink-2)}
 #collabPanel .field input,#collabPanel .field select,#collabPanel .field textarea{
-  width:100%;margin-top:6px;font-weight:400;font-size:13px;color:var(--cc-ink);background:var(--cc-surface);
+  width:100%;margin-top:6px;font-weight:400;font-size:13px;color:var(--cc-ink);background:var(--cc-subtle);
 }
 
 #collabPanel .invite-box{
@@ -320,51 +320,51 @@
 }
 #collabPanel .invite-code{font:600 16px/1.2 var(--cc-font-mono);letter-spacing:2px;color:var(--cc-ink)}
 #collabPanel .dl-box{
-  background:var(--cc-subtle);border:1px solid var(--cc-hairline);
+  background:var(--cc-surface);border:1px solid var(--cc-hairline);
   border-radius:var(--cc-r-md);padding:16px;margin:16px 0;
 }
 
-/* ---- Clean Editorial Revision Diff ---- */
+/* ---- Clean Dark Revision Diff ---- */
 #collabPanel .diff-box{
   font:400 12px/1.65 var(--cc-font-mono);
   border:1px solid var(--cc-hairline-strong);border-radius:var(--cc-r-sm);overflow:hidden;
-  margin:8px 0;background:var(--cc-surface);max-height:360px;overflow-y:auto;
+  margin:8px 0;background:var(--cc-bg-canvas);max-height:360px;overflow-y:auto;
 }
 #collabPanel .diff-line{padding:3px 12px;white-space:pre-wrap;word-break:break-word;border-bottom:1px solid var(--cc-hairline)}
-#collabPanel .diff-del{background:var(--cc-err-bg);color:var(--cc-err);text-decoration:line-through}
-#collabPanel .diff-add{background:var(--cc-ok-bg);color:var(--cc-ok)}
-#collabPanel .diff-same{color:var(--cc-ink-3);background:var(--cc-surface)}
+#collabPanel .diff-del{background:rgba(242,139,130,.12);color:var(--cc-err);text-decoration:line-through}
+#collabPanel .diff-add{background:rgba(109,213,160,.12);color:var(--cc-ok)}
+#collabPanel .diff-same{color:var(--cc-ink-3);background:transparent}
 #collabPanel .diff-sep{background:var(--cc-subtle);color:var(--cc-ink-3);font-size:11px;padding:3px 12px;text-align:center}
 
 #collabPanel .banner-arch{
-  background:var(--cc-warn-bg);border:1px solid rgba(154,91,19,.20);color:var(--cc-warn);
+  background:var(--cc-warn-bg);border:1px solid rgba(242,193,107,.22);color:var(--cc-warn);
   border-radius:var(--cc-r-md);padding:10px 14px;margin:12px 0;font-size:12px;line-height:1.55;
 }
 #collabPanel .cmt-list{margin-top:8px;padding-top:8px;border-top:1px solid var(--cc-hairline)}
 #collabPanel .cmt-item{font-size:12px;padding:6px 10px;background:var(--cc-subtle);border-radius:var(--cc-r-sm);margin:6px 0}
 #collabPanel .tl-item{
   display:flex;align-items:flex-start;justify-content:space-between;gap:12px;
-  padding:12px 14px;background:var(--cc-surface);border-bottom:1px solid var(--cc-hairline);
+  padding:12px 14px;background:transparent;border-bottom:1px solid var(--cc-hairline);
 }
 #collabPanel .tl-item:last-child{border-bottom:0}
 
 /* ---- Minimal Visual Cues & Compact Controls ---- */
 #collabPanel .ico-btn{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
-#collabPanel .ico-btn svg{flex:none;opacity:.78}
+#collabPanel .ico-btn svg{flex:none;opacity:.82}
 #collabPanel .s-dot{display:inline-block;width:6px;height:6px;border-radius:999px;flex:none;background:var(--cc-ink-3)}
 #collabPanel .s-dot.ok{background:var(--cc-ok)}
 #collabPanel .s-dot.warn{background:var(--cc-warn)}
 #collabPanel .s-dot.err{background:var(--cc-err)}
 #collabPanel .bar-sub{
   display:flex;align-items:center;gap:8px;flex-wrap:wrap;
-  padding:8px 12px;border-radius:var(--cc-r-sm);background:var(--cc-subtle);
+  padding:8px 12px;border-radius:var(--cc-r-sm);background:var(--cc-surface);
   border:1px solid var(--cc-hairline);margin:8px 0 12px;font-size:12px;color:var(--cc-ink-2);
 }
 #collabPanel .card.compact{padding:12px 14px;margin:8px 0;border-radius:var(--cc-r-md)}
 #collabPanel .pill-ai{
-  background:var(--cc-subtle);color:var(--cc-ink);border-color:var(--cc-hairline-strong);font-weight:500;
+  background:var(--cc-accent-soft);color:#B9D4FF;border-color:rgba(138,180,248,.26);font-weight:500;
 }
-#collabPanel .pill-ai:hover:not(:disabled){background:var(--cc-accent-soft);border-color:var(--cc-hairline-hover)}
+#collabPanel .pill-ai:hover:not(:disabled){background:#2D3A56;border-color:rgba(138,180,248,.42)}
 
 /* ---- Local vs Cloud Split Sections ---- */
 #collabPanel .zone-box{
@@ -409,9 +409,9 @@
 #collabPanel .color-bar{display:flex;align-items:center;gap:8px;margin-top:6px}
 #collabPanel .color-dot{
   width:24px;height:24px;border-radius:999px;padding:0;border:2px solid transparent;cursor:pointer;
-  box-shadow:inset 0 0 0 1px rgba(28,25,23,.1);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.14);
 }
-#collabPanel .color-dot.active{border-color:var(--cc-ink);box-shadow:0 0 0 2px #fff,0 0 0 4px var(--cc-ink)}
+#collabPanel .color-dot.active{border-color:#ECECEC;box-shadow:0 0 0 2px #1C1C1E,0 0 0 4px #ECECEC}
 #collabPanel .attrib-bar{
   display:flex;align-items:center;gap:8px;flex-wrap:wrap;
   font-size:12px;color:var(--cc-ink-3);margin-top:6px;line-height:1.45;font-variant-numeric:tabular-nums;
@@ -436,12 +436,12 @@
 #collabPanel .gh-row{
   display:flex;align-items:center;gap:12px;width:100%;
   padding:10px 14px;border:0;border-bottom:1px solid var(--cc-hairline);border-radius:0;
-  background:var(--cc-surface);text-align:left;cursor:pointer;min-height:42px;
+  background:transparent;text-align:left;cursor:pointer;min-height:42px;
   transition:background-color .14s var(--cc-ease);
 }
 #collabPanel .gh-row:last-child{border-bottom:0}
 #collabPanel .gh-row:hover{background:var(--cc-subtle);border-color:var(--cc-hairline)}
-#collabPanel .gh-row:active{background:var(--cc-accent-soft)}
+#collabPanel .gh-row:active{background:var(--cc-elevated)}
 #collabPanel .gh-row-main{
   display:flex;align-items:center;gap:10px;flex:1;min-width:0;overflow:hidden;
 }
@@ -471,17 +471,17 @@
 }
 #collabPanel .gh-link{
   border:0;background:transparent;padding:2px 4px;border-radius:var(--cc-r-xs);
-  color:var(--cc-ink);font-weight:500;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:4px;
+  color:var(--cc-blue);font-weight:500;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:4px;
 }
-#collabPanel .gh-link:hover{background:var(--cc-hover);text-decoration:underline;border-color:transparent}
+#collabPanel .gh-link:hover{background:var(--cc-blue-soft);text-decoration:underline;border-color:transparent}
 
 #collabPanel .gh-counter-btn{
   display:inline-flex;align-items:center;gap:5px;padding:4px 10px;font-size:12px;font-weight:500;min-height:28px;
-  border-radius:var(--cc-r-sm);border:1px solid var(--cc-hairline-strong);background:var(--cc-surface);color:var(--cc-ink);
+  border-radius:var(--cc-r-sm);border:1px solid var(--cc-hairline-strong);background:var(--cc-subtle);color:var(--cc-ink);
 }
-#collabPanel .gh-counter-btn:hover{background:var(--cc-subtle);border-color:var(--cc-hairline-hover)}
+#collabPanel .gh-counter-btn:hover{background:var(--cc-elevated);border-color:var(--cc-hairline-hover)}
 #collabPanel .gh-counter-btn .cnt{
-  color:var(--cc-ink-3);font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;
+  color:var(--cc-ink-2);font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;
 }
 
 #collabPanel .gh-detail-grid{
@@ -516,7 +516,7 @@
 #collabPanel .gh-mini-item:hover{background:var(--cc-hover);color:var(--cc-ink)}
 #collabPanel .gh-commit-row{
   display:flex;align-items:center;gap:10px;padding:10px 14px;
-  border-bottom:1px solid var(--cc-hairline);background:var(--cc-surface);
+  border-bottom:1px solid var(--cc-hairline);background:transparent;
   font-variant-numeric:tabular-nums;
 }
 #collabPanel .gh-commit-row:last-child{border-bottom:0}
@@ -526,7 +526,7 @@
   background:var(--cc-subtle);border:1px solid var(--cc-hairline-strong);
 }
 
-/* ---- Horizontal Left-to-Right Branch & Merge Graph ---- */
+/* ---- Horizontal Left-to-Right Branch & Merge Graph (Dark Mode) ---- */
 #collabPanel .hg-wrap{
   border:1px solid var(--cc-hairline);border-radius:var(--cc-r-md);background:var(--cc-surface);
   overflow:hidden;margin:8px 0 16px;
@@ -540,7 +540,7 @@
 #collabPanel .hg-legend-item{display:inline-flex;align-items:center;gap:4px}
 #collabPanel .hg-body{display:flex;align-items:stretch;background:var(--cc-surface)}
 #collabPanel .hg-lanes{
-  flex:0 0 180px;border-right:1px solid var(--cc-hairline);background:var(--cc-bg-canvas);
+  flex:0 0 180px;border-right:1px solid var(--cc-hairline);background:#18181A;
   padding:12px 0;
 }
 #collabPanel .hg-lane-lbl{
@@ -560,13 +560,13 @@
 }
 #collabPanel .hg-canvas{
   flex:1;min-width:0;overflow-x:auto;overflow-y:hidden;padding:12px 8px;
-  scrollbar-width:thin;scrollbar-color:rgba(28,25,23,.16) transparent;
+  scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.16) transparent;
 }
 #collabPanel .hg-svg{display:block}
 #collabPanel .hg-node{cursor:pointer}
-#collabPanel .hg-node:hover .hg-node-core{filter:brightness(1.12)}
+#collabPanel .hg-node:hover .hg-node-core{filter:brightness(1.16)}
 #collabPanel .hg-inspector{
-  border-top:1px solid var(--cc-hairline);background:var(--cc-bg-canvas);padding:12px 14px;
+  border-top:1px solid var(--cc-hairline);background:#18181A;padding:12px 14px;
 }
 
 /* ---- Team Model API Settings & Usage ---- */
@@ -574,7 +574,7 @@
   background:var(--cc-surface);border:1px solid var(--cc-hairline);border-radius:var(--cc-r-md);
   padding:12px 14px;margin:8px 0;
 }
-#collabPanel .mapi-card.disabled{opacity:.68;background:var(--cc-subtle)}
+#collabPanel .mapi-card.disabled{opacity:.65;background:var(--cc-subtle)}
 #collabPanel .mapi-url{
   font:400 12px/1.4 var(--cc-font-mono);color:var(--cc-ink-3);
   word-break:break-all;margin:4px 0 8px;
@@ -597,8 +597,8 @@
 #collabPanel .mapi-caps{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--cc-ink-2)}
 #collabPanel .mapi-caps label{display:inline-flex;align-items:center;gap:3px;margin:0;cursor:pointer;font-weight:400}
 #collabPanel .mapi-test-res{margin-top:8px;padding:8px 12px;border-radius:var(--cc-r-sm);font-size:12px;line-height:1.5}
-#collabPanel .mapi-test-res.ok{background:var(--cc-ok-bg);border:1px solid rgba(38,104,78,.22);color:var(--cc-ok)}
-#collabPanel .mapi-test-res.err{background:var(--cc-err-bg);border:1px solid rgba(180,60,56,.22);color:var(--cc-err)}
+#collabPanel .mapi-test-res.ok{background:var(--cc-ok-bg);border:1px solid rgba(109,213,160,.24);color:var(--cc-ok)}
+#collabPanel .mapi-test-res.err{background:var(--cc-err-bg);border:1px solid rgba(242,139,130,.24);color:var(--cc-err)}
 #collabPanel .mapi-table{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}
 #collabPanel .mapi-table th,#collabPanel .mapi-table td{
   text-align:left;padding:7px 8px;border-bottom:1px solid var(--cc-hairline);

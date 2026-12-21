@@ -905,7 +905,7 @@ function createWindow() {
     minWidth: 960,
     minHeight: 640,
     frame: false,
-    backgroundColor: "#F4F7FB",
+    backgroundColor: "#121213",
     title: brand.brandName,
     icon: path.join(__dirname, "icon.png"),
     webPreferences: {

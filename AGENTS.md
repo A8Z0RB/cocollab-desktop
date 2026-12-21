@@ -9,7 +9,7 @@ description: Cocollab Desktop Client frontend design rules (Claude × macOS aest
 Before changing any UI in `electron/shell.html`, `electron/study.css`, `electron/study.js`, or `plugins/brand-cocollab-ui/*`:
 
 1. **Consult Skill & Spec**: Read `.agents/skills/frontend-design/SKILL.md` and `docs/FRONTEND_DESIGN_RULES.md`.
-2. **Style Target**: **Claude editorial warmth × macOS desktop quiet layers × Linear high-signal restraint**. Use the unified warm-paper neutral ladder (`#FAF9F7` / `#F3F2EE` / `#FFFFFF`), warm charcoal ink (`#1C1B19` / `#57544E` / `#8A867E` / `#B5B1A8`), 1px translucent hairlines, and a single restrained accent token.
+2. **Style Target**: **Google AI Studio × Gemini Pure Graphite Dark Mode** — pure achromatic `R≈G≈B` graphite surfaces (`#121213` canvas, `#181818` sidebar, `#1C1C1E` elevated lists/cards, `#242426` inputs, `#2B2B2E` active), soft off-white ink (`#ECECEC` / `#9E9E9E` / `#6E6E73` / `#48484C`), 1px translucent white hairlines (`rgba(255,255,255,0.08)`), soft white `.primary` CTAs (`#EAEAEA` fill / `#121213` text), and subtle ice-blue highlights (`#8AB4F8`). Never mix warm yellow/beige grays with cool blue brand marks.
 3. **Typography Discipline**:
    - Only 6 integer sizes: `24 / 16 / 14 / 13 / 12 / 11px` (desktop body baseline `13px`; zero fractional px; zero `< 11px`).
    - Only 3 weights: `400 / 500 / 600` (Windows CJK safe; never `450 / 550 / 650`).
