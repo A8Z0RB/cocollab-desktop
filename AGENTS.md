@@ -18,6 +18,6 @@ Before changing any UI in `electron/shell.html`, `electron/study.css`, `electron
    - **Max 1 `.primary` filled button per viewport**.
    - **Max 1 colored status badge per list row** (actionable states only; static attributes like kind/version/branch count stay quiet).
    - **Single-row breadcrumb header** (never duplicate `← 返回` bars or repeat sidebar links).
-   - **Concise copy**: Verb buttons ≤ 4 chars; no repeated prefixes (e.g., `本地`), no decorative badges (`协作版`, `云端`, `/`), no toolbar `?` icons or tutorial subtitles.
+   - **Concise copy & neutral inputs**: Verb buttons ≤ 4 chars; no repeated prefixes (e.g., `本地`), no decorative badges (`协作版`, `云端`, `/`), no toolbar `?` icons or tutorial subtitles. Never put example/discipline-biased `placeholder` hints on labeled inputs or textareas (only minimal functional cues like `留空保持不变` on configured secret fields).
    - **Surface & Geometry**: Strict `4/8/12/16/24/32px` grid, concentric radii (`6/8/12/16px`), no border-on-border card nesting.
 5. **Pre-Ship Verification**: Run `node --test tests/study.test.cjs` and Electron `tests/study-ui.cjs`, then visually inspect captured screenshots before building or releasing.

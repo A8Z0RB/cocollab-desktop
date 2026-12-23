@@ -307,8 +307,30 @@ app.whenReady().then(async () => {
     }
   }
 
-  // 1. Capture personal workspace sidebar + unified bottom-left account/settings popover & native Settings modal!
+  // 1. Capture purified left sidebar + top-right workspace dock!
   await snap("collab-personal");
+
+  // Verify removed left-sidebar clutter (no segmented 个人|团队 bar, no 规范/Skills/资料 static rows in sidebar)
+  const sidebarCheck = await run(`(() => {
+    const host = document.querySelector("[data-course-library]");
+    return {
+      hasSeg: Boolean(document.querySelector('[data-mode="team"]')),
+      hasTopDock: Boolean(document.querySelector('[data-cc-top-dock]')),
+      hasAssetsBtn: Boolean(document.querySelector('[data-cc-dock-assets]')),
+      hasCollabBtn: Boolean(document.querySelector('[data-cc-dock-collab]')),
+    };
+  })()`);
+  assert.equal(sidebarCheck.hasSeg, false, "Legacy 个人|团队 segmented bar must be removed");
+  assert.equal(sidebarCheck.hasTopDock, true, "Top-right workspace dock must be mounted");
+  assert.equal(sidebarCheck.hasAssetsBtn, true, "Top-right 工作区资料 trigger must exist");
+  assert.equal(sidebarCheck.hasCollabBtn, true, "Top-right collab trigger must exist in auto mode");
+
+  // Open top-right 工作区资料 popover (replaces static left-sidebar 规范/Skills/资料 block)
+  await clickAttr("data-cc-dock-assets", "");
+  await delay(300);
+  await snap("collab-top-dock-assets");
+  await clickAttr("data-cc-dock-assets", "");
+  await delay(200);
 
   await clickAttr("data-cc-account-trigger", "");
   await delay(300);
@@ -332,16 +354,58 @@ app.whenReady().then(async () => {
   })()`);
   assert.ok(settingsNavText.includes("账号与余额"), "Unified Settings must include 账号与余额 tab, got: " + settingsNavText);
   assert.ok(settingsNavText.includes("生图与能力"), "Unified Settings must include 生图与能力 tab, got: " + settingsNavText);
+  assert.ok(settingsNavText.includes("协作与团队"), "Unified Settings must include 协作与团队 tab, got: " + settingsNavText);
   assert.ok(!settingsNavText.includes("远程连接"), "Pruned 远程连接 tab must not appear");
 
-  // Switch to 生图与能力 tab inside native Settings modal and capture screenshot, then close modal
+  // Switch to 协作与团队 tab inside native Settings modal, capture screenshot, then test Pure Solo Mode ("hide")
   await run(`(() => {
     const dlg = document.querySelector('[data-shortcut-modal="settings"]');
-    const btn = Array.from(dlg?.querySelectorAll('nav button') || []).find((b) => (b.textContent || '').includes('生图与能力'));
+    const btn = Array.from(dlg?.querySelectorAll('nav button') || []).find((b) => (b.textContent || '').includes('协作与团队'));
     btn?.click();
   })()`);
   await delay(350);
-  await snap("collab-native-settings-ai");
+  await snap("collab-native-settings-collab");
+
+  await run(`(() => {
+    const sel = document.querySelector('[data-cc-pref-visibility]');
+    if (!sel) return;
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+    setter.call(sel, 'hide');
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await delay(450);
+  await run(`(() => {
+    const dlg = document.querySelector('[data-shortcut-modal="settings"]');
+    const mask = dlg?.parentElement?.querySelector('[aria-hidden="true"]');
+    mask?.click();
+  })()`);
+  await delay(350);
+  await snap("collab-solo-pure");
+
+  const soloCheck = await run(`(() => ({
+    hasCollabBtn: Boolean(document.querySelector('[data-cc-dock-collab]')),
+    hasAssetsBtn: Boolean(document.querySelector('[data-cc-dock-assets]')),
+  }))()`);
+  assert.equal(soloCheck.hasCollabBtn, false, "Pure solo mode (hide) must hide top-right collab button");
+  assert.equal(soloCheck.hasAssetsBtn, true, "Pure solo mode must keep top-right 工作区资料 trigger");
+
+  // Restore auto mode via native Settings so Team & Hub flows can be verified
+  await clickAttr("data-cc-settings-trigger", "");
+  await delay(350);
+  await run(`(() => {
+    const dlg = document.querySelector('[data-shortcut-modal="settings"]');
+    const btn = Array.from(dlg?.querySelectorAll('nav button') || []).find((b) => (b.textContent || '').includes('协作与团队'));
+    btn?.click();
+  })()`);
+  await delay(300);
+  await run(`(() => {
+    const sel = document.querySelector('[data-cc-pref-visibility]');
+    if (!sel) return;
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+    setter.call(sel, 'auto');
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await delay(450);
   await run(`(() => {
     const dlg = document.querySelector('[data-shortcut-modal="settings"]');
     const mask = dlg?.parentElement?.querySelector('[aria-hidden="true"]');
@@ -349,8 +413,7 @@ app.whenReady().then(async () => {
   })()`);
   await delay(300);
 
-  // 2. Switch to Team tab, open Team Detail, inspect Asset Detail two-column branch view, then create a Team Workspace
-  await clickAttr("data-mode", "team");
+  // 2. Open Team Detail directly from collapsible 团队 sidebar section, inspect Asset Detail & Branch Graph, then create a Team Workspace
   await clickAttr("data-do", "openTeamDetail");
   await delay(500);
   await snap("collab-team");
@@ -470,8 +533,11 @@ app.whenReady().then(async () => {
   assert.ok(fs.existsSync(path.join(teamWsDir, "AGENTS.md")), "Team AGENTS.md must be written");
   assert.match(fs.readFileSync(path.join(teamWsDir, "AGENTS.md"), "utf8"), /所有图表必须居中且带编号/);
 
-  // 3. Open School Public Hub, open item detail, download into Personal Workspace and verify file written!
-  await clickAttr("data-do", "openHub");
+  // 3. Open Public Hub via top-right Explore/Collab popover, open item detail, download into Personal Workspace and verify file written!
+  await clickAttr("data-cc-dock-collab", "");
+  await delay(300);
+  await snap("collab-top-dock-collab");
+  await clickAttr("data-cc-dock-act", "openHub");
   await delay(500);
   await snap("collab-hub");
 

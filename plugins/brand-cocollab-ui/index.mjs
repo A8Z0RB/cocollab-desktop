@@ -43,6 +43,20 @@ function getCuaConfigPath() {
   return path.join(getCocollabPaths().cocollabHome, "brand-cua-config.json");
 }
 
+function readCollabPrefsBridge() {
+  try {
+    const p = path.join(getCocollabPaths().cocollabHome, "collab-prefs.json");
+    const raw = JSON.parse(fs.readFileSync(p, "utf8"));
+    return {
+      collabVisibility: ["auto", "show", "hide"].includes(raw?.collabVisibility) ? raw.collabVisibility : "auto",
+      teamUpdateReminders: typeof raw?.teamUpdateReminders === "boolean" ? raw.teamUpdateReminders : true,
+      activeTeamsCount: typeof raw?.activeTeamsCount === "number" ? raw.activeTeamsCount : 0,
+    };
+  } catch {
+    return { collabVisibility: "auto", teamUpdateReminders: true, activeTeamsCount: 0 };
+  }
+}
+
 function sanitizeCocollabPromptText(text) {
   if (typeof text !== "string" || !text) return text;
   const { cocollabHome, agentsHome } = getCocollabPaths();
@@ -514,11 +528,22 @@ export function apply(ctx) {
       }
 
       if (Array.isArray(result.sections)) {
+        let isSoloMode = false;
+        try {
+          const prefs = readCollabPrefsBridge();
+          const wd = ctx.get("workingDirectory");
+          const wsDir = (wd && context?.agent?.session && typeof wd.get === "function" && wd.get(context.agent.session)) || getCocollabPaths().workspaceDir;
+          const manifest = wsDir ? workspaceSync.readWorkspaceManifest(wsDir) : null;
+          const isTeamWs = manifest?.scope === "team" && Boolean(manifest?.teamId);
+          isSoloMode = !isTeamWs && (prefs.collabVisibility === "hide" || prefs.activeTeamsCount === 0);
+        } catch {}
+
         result.sections = result.sections
           .filter((s) => {
             const n = String(s?.name || "");
             if (n === "harness:identity" || n === "harness:source" || n === "app:web-surface") return false;
             if ((!readCuaUserEnabled() || !isCuaCapableModel(modelId)) && n === "computer-use:dsh-cua") return false;
+            if (isSoloMode && n === "cocollab-team-collab") return false;
             return true;
           })
           .map((s) => {
@@ -717,7 +742,12 @@ export function apply(ctx) {
             }
           }
 
-          if (args?.includeTeams !== false) {
+          const prefs = readCollabPrefsBridge();
+          const wantTeams =
+            args?.includeTeams === true ||
+            (args?.includeTeams !== false &&
+              (manifest?.scope === "team" || (prefs.collabVisibility !== "hide" && prefs.activeTeamsCount > 0)));
+          if (wantTeams) {
             try {
               const me = await callCollabApi("/client-api/collab/me", {}, exec.signal);
               const teams = (me?.teams || []).filter((t) => !t.archived);
@@ -763,7 +793,12 @@ export function apply(ctx) {
           const wsDir = resolveSessionWsDir(exec);
           const saved = workspaceSync.saveLocalAiAsset(wsDir, args || {});
           const check = workspaceSync.validateAssetSubmissionFormat(saved.asset);
-          const warn = check.ok ? "格式检查已通过，可直接上传到团队。" : `提示：当前仍有待完善项（${check.issues.join("；")}），建议补全后再提交。`;
+          const manifest = workspaceSync.readWorkspaceManifest(wsDir);
+          const prefs = readCollabPrefsBridge();
+          const showTeamHint = manifest?.scope === "team" || (prefs.collabVisibility !== "hide" && prefs.activeTeamsCount > 0);
+          const warn = check.ok
+            ? (showTeamHint ? "格式检查已通过，已在当前工作区生效，也可按需上传到团队。" : "格式检查已通过，已在当前工作区生效。")
+            : `提示：当前仍有待完善项（${check.issues.join("；")}），建议补全。`;
           return {
             summary: `已按标准格式保存「${saved.asset.title}」（标识: ${saved.asset.slug}，路径: ${saved.relPath}）。${warn}`,
           };
@@ -1013,19 +1048,30 @@ export function apply(ctx) {
         "- **严禁编造图片链接**：只引用本次工具真实返回或本地确认存在的图片路径，绝不猜测或虚构外部图片 URL。",
         "- **暗色界面可读与图表质量**：用 Python（`matplotlib`/`seaborn`/`Pillow`）或 SVG 生成图表与示意图时，**必须显式设置不透明画布背景**（推荐纯白 `#FFFFFF` 配高对比深色坐标与文字，或深石墨 `#1C1C1E` 配 `#ECECEC` 亮色文字，严禁透明底配黑字），中文优先启用系统可用字体（如 `Microsoft YaHei` / `SimHei` / `PingFang SC` 并设 `axes.unicode_minus=False`），输出分辨率 ≥150 DPI 且加 `bbox_inches='tight'` 防裁切。",
         "",
-        "Cocollab Workspace & Team Collaboration Tools:",
-        "- You can use `collab_list_assets`, `collab_save_local_asset`, `collab_delete_local_asset`, `collab_upload_to_team`, and `collab_sync_team_workspace` to manage three clear categories: **规范** (`rule`), **Skills** (`skill`, covering both specialized abilities and multi-step SOP workflows), and **资料** (`doc`).",
-        "- **Standard Guided Creation & Iteration Flow**: Whenever the user wants to create or refine a **规范** or **Skill** (including triggered from Cocollab's guided creation entry), follow this structured 4-step workflow:",
+        "Cocollab Workspace Assets Tools:",
+        "- You can use `collab_list_assets`, `collab_save_local_asset`, and `collab_delete_local_asset` to manage three clear local workspace categories: **规范** (`rule`), **Skills** (`skill`, covering both specialized abilities and multi-step SOP workflows), and **资料** (`doc`).",
+        "- **Standard Guided Creation & Iteration Flow**: Whenever the user wants to create or refine a **规范** or **Skill**, follow this structured 4-step workflow:",
         "  1. **明确意图（1-2 个精准问题）**：如果用户还没说明具体场景，只问 1-2 个最关键问题（适用场景/触发条件、输入输出、关键步骤或约束边界）；若信息已够则直接进入第 2 步。若用户要创建的是常驻约束却选了 Skill（或反之），顺口提醒建议归类。",
         "  2. **按类型输出标准结构草案**：",
         "     - **Skill (`skill`)**：明确触发条件 `description` + `# 标题` + `## 适用场景与触发条件` + `## 执行方法与步骤`（单项能力写核心方法，多步流程写 Step 1/2/3… 与每步产出）+ `## 输出与验收要求` + `## 边界与注意事项`（系统会自动写入标准 YAML Frontmatter）。",
         "     - **规范 (`rule`)**：明确适用范围 `description` + `# 标题` + `## 必须遵守` + `## 禁止事项` + `## 格式/验收示例`（精炼可执行，常驻生效）。",
-        "  3. **标准落盘**：调用 `collab_save_local_asset` 保存到本地工作区，确保零密钥/零学号隐私、标题 ≤80 字、简介 ≤240 字。",
-        "  4. **持续打磨**：保存后告知用户可以在当前对话继续提修改建议反复优化（更新时复用同一 `slug` 即可无损覆盖新版），满意后可直接勾选上传到团队或让你协助上传。",
-        "- **Format Conversion**: When `collab_list_assets` shows `⚠待整理` or the user asks to convert an existing non-standard skill/rule/AGENTS.md snippet to submission format, read its content, restructure and sanitize it to strict Cocollab standard, and save it via `collab_save_local_asset`.",
+        "  3. **标准落盘**：调用 `collab_save_local_asset` 保存到本地工作区，确保零密钥/零敏感隐私、标题 ≤80 字、简介 ≤240 字。",
+        "  4. **持续打磨**：保存后告知用户可以在当前对话继续提修改建议反复优化（更新时复用同一 `slug` 即可无损覆盖新版）。",
+        "- **Format Conversion**: When `collab_list_assets` shows `⚠待整理` or the user asks to convert an existing non-standard skill/rule/AGENTS.md snippet to standard format, read its content, restructure and sanitize it, and save it via `collab_save_local_asset`.",
+      ].join("\n"),
+    });
+    const disposeTeamPrompt = scope.systemPrompt.section({
+      name: "cocollab-team-collab",
+      order: 955,
+      text: [
+        "Cocollab Team Collaboration Tools (Optional / Team Mode Only):",
+        "- You also have `collab_upload_to_team` and `collab_sync_team_workspace` for team workspaces and joined teams.",
         "- Before calling `collab_upload_to_team`, confirm the target team and items with the user unless explicitly named; never upload secrets or personal privacy data.",
       ].join("\n"),
     });
-    scope.effect(() => disposePrompt, "brand-cocollab-ui: output efficiency prompt");
+    scope.effect(() => () => {
+      try { disposePrompt(); } catch {}
+      try { disposeTeamPrompt(); } catch {}
+    }, "brand-cocollab-ui: output efficiency prompt");
   });
 }

@@ -525,6 +525,11 @@
   const state = {
     sidebarMode: "personal",
     showArchivedSidebar: false,
+    wsSectionOpen: true,
+    teamSectionOpen: true,
+    chatSearchOpen: false,
+    chatSearchQ: "",
+    prefs: { collabVisibility: "auto", teamUpdateReminders: true },
     workspaces: [],
     activeWorkspaceId: "",
     activeWsCounts: { rule: 0, skill: 0, material: 0, total: 0 },
@@ -706,6 +711,7 @@
     pr: "M6 5a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM6 21a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM18 21a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM6 5v12M18 17V9a4 4 0 0 0-4-4h-3M13 2l-2 3 2 3",
     history: "M12 8v4l3 2M3.05 11a9 9 0 1 1 .5 4M3 20v-5h5",
     chevron: "M9 6l6 6-6 6",
+    search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM21 21l-4.35-4.35",
   };
   const icon = (k, size = 16) =>
     `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${icons[k] || icons.folder}"/></svg>`;
@@ -765,7 +771,8 @@
 
   function renderUpdateBar() {
     const aw = activeWorkspace();
-    const u = aw && aw.scope === "team" && !aw.pinned && !aw.archived ? aw.pendingUpdate : null;
+    const muted = state.prefs?.teamUpdateReminders === false || state.prefs?.collabVisibility === "hide";
+    const u = !muted && aw && aw.scope === "team" && !aw.pinned && !aw.archived ? aw.pendingUpdate : null;
     if (state.page || !u || !u.hasChanges) {
       updateBar.remove();
       return;
@@ -952,6 +959,12 @@
           if (res.activeWsLocalCounts) state.activeWsLocalCounts = res.activeWsLocalCounts;
           state.me = res.me || null;
           state.meError = res.meError || "";
+          if (res.prefs && typeof res.prefs === "object") {
+            state.prefs = {
+              collabVisibility: ["auto", "show", "hide"].includes(res.prefs.collabVisibility) ? res.prefs.collabVisibility : "auto",
+              teamUpdateReminders: typeof res.prefs.teamUpdateReminders === "boolean" ? res.prefs.teamUpdateReminders : true,
+            };
+          }
           if (state.me?.user?.school && !state.hubSchool) state.hubSchool = state.me.user.school;
           ensureSchoolCatalog().catch(() => {});
           renderNav();
@@ -960,7 +973,15 @@
           renderUpdateBar();
           const aw = activeWorkspace();
           notifyTeamModelsContext(aw, true);
-          if (aw && aw.scope === "team" && aw.teamId && !aw.pinned && !aw.archived) {
+          if (
+            aw &&
+            aw.scope === "team" &&
+            aw.teamId &&
+            !aw.pinned &&
+            !aw.archived &&
+            state.prefs.teamUpdateReminders !== false &&
+            state.prefs.collabVisibility !== "hide"
+          ) {
             call("checkTeamUpdate", { workspaceId: aw.id })
               .then((r) => {
                 if (r?.data?.workspaces) state.workspaces = r.data.workspaces;
@@ -1031,7 +1052,7 @@
       new CustomEvent("collab:openWorkspace", {
         detail: JSON.stringify({
           dir: ws.dir,
-          title: ws.scope === "team" ? `[团队] ${ws.teamName} · ${ws.name}` : ws.name,
+          title: ws.scope === "team" ? `${ws.teamName} / ${ws.name}` : ws.name,
           forceNewSession,
           initialPrompt: initialPrompt || "",
         }),
@@ -1253,13 +1274,60 @@
     if (span) {
       span.textContent = ws
         ? ws.scope === "team"
-          ? `团队 · ${ws.teamName} / ${ws.name}${ws.pinned ? "（已锁定）" : ""}`
-          : `个人 · ${ws.name}`
+          ? `${ws.teamName} / ${ws.name}${ws.pinned ? "（已锁定）" : ""}`
+          : ws.name
         : "工作区资料";
     }
   }
 
-  // ---- Sidebar Render ----
+  function getWsTotalCounts(wsId) {
+    const entry = state.wsCountsMap?.[wsId];
+    if (entry?.total) return entry.total;
+    if (wsId && wsId === activeWorkspace()?.id) return state.activeWsCounts || { rule: 0, skill: 0, material: 0, total: 0 };
+    return getWsLocalCounts(wsId);
+  }
+
+  function shouldShowSidebarTeams() {
+    const vis = state.prefs?.collabVisibility || "auto";
+    if (vis === "hide") return false;
+    if (vis === "show") return true;
+    const teams = state.me?.teams || [];
+    return teams.length > 0;
+  }
+
+  function emitDockState() {
+    const aw = activeWorkspace();
+    const allTeams = state.me?.teams || [];
+    const activeTeams = allTeams.filter((t) => !t.archived);
+    const vis = state.prefs?.collabVisibility || "auto";
+    const totalCounts = aw ? getWsTotalCounts(aw.id) : { rule: 0, skill: 0, material: 0, total: 0 };
+    const localCounts = aw ? getWsLocalCounts(aw.id) : { rule: 0, skill: 0, material: 0, total: 0 };
+    const payload = {
+      pageOpen: Boolean(state.page),
+      workspaceId: aw?.id || "",
+      workspaceName: aw?.name || "默认工作区",
+      workspaceScope: aw?.scope || "personal",
+      workspaceDir: aw?.dir || "",
+      teamId: aw?.teamId || "",
+      teamName: aw?.teamName || "",
+      counts: totalCounts,
+      localCounts,
+      collabVisibility: vis,
+      teamUpdateReminders: state.prefs?.teamUpdateReminders !== false,
+      showCollabTrigger: vis !== "hide",
+      teams: activeTeams.map((t) => ({
+        id: t.id,
+        name: t.name,
+        role: t.role,
+        pendingApprovals: t.pendingApprovals || 0,
+      })),
+      pendingApprovalsCount: state.me?.pendingApprovalsCount || 0,
+      school: state.me?.user?.school || "",
+    };
+    document.dispatchEvent(new CustomEvent("collab:workspaceDock", { detail: JSON.stringify(payload) }));
+  }
+
+  // ---- Sidebar Render (Pure Navigation: Workspaces + Optional Collapsible Teams + Conversations) ----
   function renderNav() {
     const aw = activeWorkspace();
     const allTeams = state.me?.teams || [];
@@ -1269,151 +1337,174 @@
     const personalWs = state.workspaces.filter((w) => w.scope === "personal" && !w.archived);
     const archivedWs = state.workspaces.filter((w) => w.archived);
     const teamWsList = state.workspaces.filter((w) => w.scope === "team" && !w.archived);
+    const remindersOn = state.prefs?.teamUpdateReminders !== false && state.prefs?.collabVisibility !== "hide";
+    const showTeamsSec = shouldShowSidebarTeams();
     const activeRows = (state.dshState.rows || []).filter(
       (r) => !r.blank && (!aw || normPath(r.workspacePath) === normPath(aw.dir))
     );
-    const schoolLabel = state.me?.user?.school ? `学校公共区 · ${state.me.user.school}` : "全校公共资源区";
+    const q = (state.chatSearchQ || "").trim().toLowerCase();
+    const shownRows = q
+      ? activeRows.filter((r) => String(r.title || "").toLowerCase().includes(q))
+      : activeRows;
 
-    let bodyHtml = "";
-    if (state.sidebarMode === "personal") {
-      bodyHtml = `
+    const wsSectionHtml = `
+      <div class="sec-head">
+        <button class="sec-toggle ${state.wsSectionOpen ? "is-open" : ""}" data-do="toggleWsSection" title="${state.wsSectionOpen ? "收起工作区" : "展开工作区"}">
+          <span class="chev">▸</span><span>工作区</span>${personalWs.length > 1 ? `<span class="sec-cnt">${personalWs.length}</span>` : ""}
+        </button>
+        <button class="plain sm" data-do="openCreatePersonalWs" title="新建工作区">＋</button>
+      </div>
+      ${
+        state.wsSectionOpen
+          ? `<div class="side-ws-list">
+              ${personalWs
+                .map((w) => {
+                  const isSel = aw?.id === w.id && !state.page;
+                  return `<div class="ws-row">
+                    <button class="entry ${isSel ? "selected" : ""}" data-do="switchWs" data-wid="${esc(w.id)}" title="${esc(w.dir)}">
+                      ${icon("folder", 14)}<span class="clip">${esc(w.name)}</span>
+                    </button>
+                    <button class="gear" data-do="openWsAssets" data-wid="${esc(w.id)}" aria-label="工作区资料" title="工作区规范、Skills 与资料">${icon("sliders", 13)}</button>
+                  </div>`;
+                })
+                .join("")}
+              ${
+                archivedWs.length
+                  ? `<div style="margin-top:4px"><button class="plain sm" data-do="toggleArchSide" title="展开或收起已归档工作区">${state.showArchivedSidebar ? "已归档 ▴" : `已归档 (${archivedWs.length}) ▾`}</button>
+                     ${
+                       state.showArchivedSidebar
+                         ? archivedWs
+                             .map(
+                               (w) => `<div class="ws-row">
+                                 <button class="entry" style="opacity:.72" data-do="openWsAssets" data-wid="${esc(w.id)}" title="${esc(w.dir)}">${icon("folder", 14)}<span class="clip">${esc(w.name)}</span></button>
+                               </div>`
+                             )
+                             .join("")
+                         : ""
+                     }</div>`
+                  : ""
+              }
+            </div>`
+          : ""
+      }
+    `;
+
+    const teamSectionHtml = showTeamsSec
+      ? `
         <div class="sec-head">
-          <small>工作区</small>
-          <button class="plain sm" data-do="openCreatePersonalWs" title="新建个人工作区">＋</button>
-        </div>
-        ${personalWs
-          .map((w) => {
-            const isSel = aw?.id === w.id && !state.page;
-            const lc = getWsLocalCounts(w.id).total || 0;
-            return `<div class="ws-row">
-              <button class="entry ${isSel ? "selected" : ""}" data-do="switchWs" data-wid="${esc(w.id)}" title="${esc(w.dir)}">
-                ${icon("folder", 14)}<span class="clip">${esc(w.name)}</span>
-                ${lc > 0 ? `<span class="side-cnt has" title="本地 ${lc} 项">${lc}</span>` : ""}
-              </button>
-              <button class="gear" data-do="openWsAssets" data-wid="${esc(w.id)}" aria-label="工作区设置" title="管理工作区">${icon("sliders", 13)}</button>
-            </div>`;
-          })
-          .join("")}
-        ${
-          archivedWs.length
-            ? `<div style="margin-top:4px"><button class="plain sm" data-do="toggleArchSide" title="展开或收起已归档工作区">${state.showArchivedSidebar ? "已归档 ▴" : `已归档 (${archivedWs.length}) ▾`}</button>
-               ${
-                 state.showArchivedSidebar
-                   ? archivedWs
-                       .map(
-                         (w) => `<div class="ws-row">
-                           <button class="entry" style="opacity:.72" data-do="openWsAssets" data-wid="${esc(w.id)}" title="${esc(w.dir)}">${icon("folder", 14)}<span class="clip">${esc(w.name)}</span></button>
-                         </div>`
-                       )
-                       .join("")
-                   : ""
-               }</div>`
-            : ""
-        }
-      `;
-    } else {
-      bodyHtml = `
-        <div class="sec-head">
-          <small>团队（${activeTeams.length}）</small>
+          <button class="sec-toggle ${state.teamSectionOpen ? "is-open" : ""}" data-do="toggleTeamSection" title="${state.teamSectionOpen ? "收起团队" : "展开团队"}">
+            <span class="chev">▸</span><span>团队</span>${activeTeams.length ? `<span class="sec-cnt">${activeTeams.length}</span>` : ""}
+            ${!state.teamSectionOpen && totalPending ? `<span class="dot-count" title="${totalPending} 条待审阅">${totalPending}</span>` : ""}
+          </button>
           <div class="row" style="gap:2px">
             <button class="plain sm" data-do="openTeamsJoin" data-jtab="code" title="输入邀请码或搜索加入团队">加入</button>
             <button class="plain sm" data-do="openTeamsJoin" data-jtab="create" title="创建新团队">＋</button>
           </div>
         </div>
         ${
-          activeTeams.length === 0
-            ? '<small style="padding:4px 8px">暂无团队，点右上角加入或创建。</small>'
-            : activeTeams
-                .map((t) => {
-                  const childWs = teamWsList.filter((w) => w.teamId === t.id);
-                  return `<div class="team-block">
-                    <div class="team-head">
-                      ${icon("cloud", 14)}
-                      <button class="team-name" data-do="openTeamDetail" data-tid="${esc(t.id)}" title="${esc(ROLE_LABELS[t.role] || "成员")} · 云端 ${t.assetCount ?? 0} 项">${esc(t.name)}</button>
-                      ${t.pendingApprovals ? `<span class="dot-count" title="${t.pendingApprovals} 条待审阅">${t.pendingApprovals}</span>` : ""}
-                    </div>
-                    ${childWs
-                      .map((w) => {
-                        const isSel = aw?.id === w.id && !state.page;
-                        const outdated = isTeamWorkspaceOutdated(w, t);
-                        const lc = getWsLocalCounts(w.id).total || 0;
-                        return `<div class="ws-row">
-                          <button class="entry ${isSel ? "selected" : ""}" data-do="switchWs" data-wid="${esc(w.id)}" title="${esc(w.dir)}">
-                            ${icon("folder", 14)}<span class="clip">${esc(w.name)}</span>
-                            ${lc > 0 ? `<span class="side-cnt has" title="本机 ${lc} 项">${lc}</span>` : ""}
-                            ${w.pinned ? '<span class="s-dot" title="已锁定版本"></span>' : outdated ? '<span class="s-dot warn" title="团队有新更新"></span>' : ""}
-                          </button>
-                          <button class="gear" data-do="openWsAssets" data-wid="${esc(w.id)}" aria-label="工作区设置" title="管理工作区">${icon("sliders", 13)}</button>
-                        </div>`;
-                      })
-                      .join("")}
-                    <button class="plain sm wide" style="text-align:left;margin-top:2px;color:var(--cc-ink-3)" data-do="openCreateTeamWs" data-tid="${esc(t.id)}" data-tname="${esc(t.name)}" title="在此团队下创建自动同步工作区">＋ 新工作区</button>
-                  </div>`;
-                })
-                .join("")
-        }
-        ${
-          archivedTeams.length
-            ? `<div style="margin-top:4px"><button class="plain sm" data-do="toggleArchSide" title="查看已结题归档的团队">${state.showArchivedSidebar ? "往届归档 ▴" : `往届归档 (${archivedTeams.length}) ▾`}</button>
-               ${
-                 state.showArchivedSidebar
-                   ? archivedTeams
-                       .map(
-                         (t) => `<button class="entry" style="opacity:.75" data-do="openTeamDetail" data-tid="${esc(t.id)}">${icon("team", 14)}<span class="clip">${esc(t.name)}</span><span class="badge muted">归档</span></button>`
-                       )
-                       .join("")
-                   : ""
-               }</div>`
+          state.teamSectionOpen
+            ? `<div class="side-team-list">
+                ${
+                  activeTeams.length === 0
+                    ? '<small style="padding:2px 10px">暂无团队，点右侧加入或创建</small>'
+                    : activeTeams
+                        .map((t) => {
+                          const childWs = teamWsList.filter((w) => w.teamId === t.id);
+                          return `<div class="team-block">
+                            <div class="team-head">
+                              ${icon("cloud", 14)}
+                              <button class="team-name" data-do="openTeamDetail" data-tid="${esc(t.id)}" title="${esc(ROLE_LABELS[t.role] || "成员")} · 云端 ${t.assetCount ?? 0} 项">${esc(t.name)}</button>
+                              ${t.pendingApprovals ? `<span class="dot-count" title="${t.pendingApprovals} 条待审阅">${t.pendingApprovals}</span>` : ""}
+                            </div>
+                            ${childWs
+                              .map((w) => {
+                                const isSel = aw?.id === w.id && !state.page;
+                                const outdated = remindersOn && isTeamWorkspaceOutdated(w, t);
+                                return `<div class="ws-row">
+                                  <button class="entry ${isSel ? "selected" : ""}" data-do="switchWs" data-wid="${esc(w.id)}" title="${esc(w.dir)}">
+                                    ${icon("folder", 14)}<span class="clip">${esc(w.name)}</span>
+                                    ${w.pinned ? '<span class="s-dot" title="已锁定版本"></span>' : outdated ? '<span class="s-dot warn" title="团队有新更新"></span>' : ""}
+                                  </button>
+                                  <button class="gear" data-do="openWsAssets" data-wid="${esc(w.id)}" aria-label="工作区资料" title="工作区规范、Skills 与资料">${icon("sliders", 13)}</button>
+                                </div>`;
+                              })
+                              .join("")}
+                            <button class="plain sm wide" style="text-align:left;margin-top:2px;color:var(--cc-ink-3)" data-do="openCreateTeamWs" data-tid="${esc(t.id)}" data-tname="${esc(t.name)}" title="在此团队下创建同步工作区">＋ 新工作区</button>
+                          </div>`;
+                        })
+                        .join("")
+                }
+                ${
+                  archivedTeams.length
+                    ? `<div style="margin-top:4px"><button class="plain sm" data-do="toggleArchSide" title="查看已结题归档的团队">${state.showArchivedSidebar ? "往届归档 ▴" : `往届归档 (${archivedTeams.length}) ▾`}</button>
+                       ${
+                         state.showArchivedSidebar
+                           ? archivedTeams
+                               .map(
+                                 (t) => `<button class="entry" style="opacity:.75" data-do="openTeamDetail" data-tid="${esc(t.id)}">${icon("team", 14)}<span class="clip">${esc(t.name)}</span><span class="badge muted">归档</span></button>`
+                               )
+                               .join("")
+                           : ""
+                       }</div>`
+                    : ""
+                }
+              </div>`
             : ""
         }
-      `;
-    }
+      `
+      : "";
 
     navigation.innerHTML = `
       <div class="side-top">
-        <div class="seg" role="tablist">
-          <button class="${state.sidebarMode === "personal" ? "active" : ""}" data-do="sideMode" data-mode="personal">个人</button>
-          <button class="${state.sidebarMode === "team" ? "active" : ""}" data-do="sideMode" data-mode="team">
-            团队 ${totalPending ? `<span class="dot-count">${totalPending}</span>` : ""}
-          </button>
-        </div>
-        <button class="entry ${state.page === "hub" ? "selected" : ""}" data-do="openHub" title="浏览与下载全校公开分享的规范、方法与资料">
-          ${icon("globe", 16)}<span class="clip">${esc(schoolLabel)}</span>
-        </button>
-        ${bodyHtml}
-        ${
-          aw
-            ? (() => {
-                const lc = getWsLocalCounts(aw.id);
-                return `<div class="sec-head">
-                  <small class="clip" title="本地工作区目录：${esc(aw.dir)}">本地 · ${esc(aw.name)}</small>
-                  <button class="ico-mini" data-do="refreshSideCounts" aria-label="刷新本地列表" title="重新扫描本地磁盘">${icon("sync", 12)}</button>
-                </div>
-                <button class="entry ${state.page === "wsAssets" && state.wsAssetsWsId === aw.id && state.wsAssetsKind === "rule" ? "selected" : ""}" data-do="openWsCategory" data-wid="${esc(aw.id)}" data-kind="rule" title="本机规范列表">
-                  ${icon("rule", 14)}<span class="clip">规范</span>${lc.rule ? `<span class="side-cnt has">${lc.rule}</span>` : ""}
-                </button>
-                <button class="entry ${state.page === "wsAssets" && state.wsAssetsWsId === aw.id && state.wsAssetsKind === "skill" ? "selected" : ""}" data-do="openWsCategory" data-wid="${esc(aw.id)}" data-kind="skill" title="本机 Skills 列表">
-                  ${icon("skill", 14)}<span class="clip">Skills</span>${lc.skill ? `<span class="side-cnt has">${lc.skill}</span>` : ""}
-                </button>
-                <button class="entry ${state.page === "wsAssets" && state.wsAssetsWsId === aw.id && state.wsAssetsKind === "material" ? "selected" : ""}" data-do="openWsCategory" data-wid="${esc(aw.id)}" data-kind="material" title="本机文本资料">
-                  ${icon("material", 14)}<span class="clip">资料</span>${lc.material ? `<span class="side-cnt has">${lc.material}</span>` : ""}
-                </button>`;
-              })()
-            : ""
-        }
+        ${wsSectionHtml}
+        ${teamSectionHtml}
       </div>
-      <div class="sec-head" style="flex:0 0 auto"><small>对话</small></div>
+      <div class="sec-head" style="flex:0 0 auto">
+        <small>对话</small>
+        <button class="ico-mini ${state.chatSearchOpen ? "active" : ""}" data-do="toggleChatSearch" aria-label="筛选对话" title="筛选对话">${icon("search", 12)}</button>
+      </div>
+      ${
+        state.chatSearchOpen
+          ? `<div class="side-search-wrap"><input id="inpSideChatSearch" class="side-search" type="search" value="${esc(state.chatSearchQ)}" aria-label="筛选对话"></div>`
+          : ""
+      }
       <div class="side-chats">
         ${
-          activeRows.length
-            ? activeRows
-                .slice(0, 60)
+          shownRows.length
+            ? shownRows
+                .slice(0, 100)
                 .map((r) => `<button class="entry ${state.dshState.activeSessionId === r.id && !state.page ? "selected" : ""}" data-do="openChat" data-sid="${esc(r.id)}" title="${esc(r.title)}"><span class="clip">${esc(r.title)}</span></button>`)
                 .join("")
-            : '<small style="padding:2px 10px">暂无对话</small>'
+            : `<small style="padding:2px 10px">${q ? "无匹配对话" : "暂无对话"}</small>`
         }
       </div>
     `;
+
+    if (state.chatSearchOpen) {
+      const inp = navigation.querySelector("#inpSideChatSearch");
+      if (inp) {
+        inp.oninput = () => {
+          state.chatSearchQ = inp.value;
+          const pos = inp.selectionStart ?? inp.value.length;
+          renderNav();
+          const nextInp = navigation.querySelector("#inpSideChatSearch");
+          if (nextInp) {
+            nextInp.focus();
+            try { nextInp.setSelectionRange(pos, pos); } catch {}
+          }
+        };
+        inp.onkeydown = (ev) => {
+          if (ev.key === "Escape") {
+            state.chatSearchOpen = false;
+            state.chatSearchQ = "";
+            renderNav();
+          }
+        };
+      }
+    }
+
+    updateHeroBadge();
+    emitDockState();
   }
 
   const LANE_COLORS = ["#6DD5A0", "#C09CF7", "#F2A679", "#7CC8E8", "#F28B82", "#E5D07B"];
@@ -1896,15 +1987,17 @@
         const localFiltered = activeTab === "all" ? localAll : localAll.filter((a) => matchesGroup(a.kind, activeTab));
         const syncedFiltered = activeTab === "all" ? syncedAll : syncedAll.filter((a) => matchesGroup(a.kind, activeTab));
         const teams = (state.me?.teams || []).filter((t) => !t.archived);
+        const allowTeamActions = teams.length > 0 && state.prefs?.collabVisibility !== "hide";
+        const allowHubEntry = state.prefs?.collabVisibility !== "hide";
         const fileAssets = syncedAll.filter((a) => a.kind === "file");
         const unpulledCount = fileAssets.filter((a) => !state.wsFileStatus[a.id]?.downloaded || state.wsFileStatus[a.id]?.outdated).length;
-        const pu = isTeam && !ws.pinned && !ws.archived ? ws.pendingUpdate : null;
+        const pu = isTeam && !ws.pinned && !ws.archived && state.prefs?.teamUpdateReminders !== false && state.prefs?.collabVisibility !== "hide" ? ws.pendingUpdate : null;
         const ruleCnt = localAll.filter((a) => matchesGroup(a.kind, "rule")).length + syncedAll.filter((a) => matchesGroup(a.kind, "rule")).length;
         const skillCnt = localAll.filter((a) => matchesGroup(a.kind, "skill")).length + syncedAll.filter((a) => matchesGroup(a.kind, "skill")).length;
         const matCnt = localAll.filter((a) => matchesGroup(a.kind, "material")).length + syncedAll.filter((a) => matchesGroup(a.kind, "material")).length;
         const localEmptyHint = {
           rule: "本地暂无规范 · 点右侧「对话创建」由 AI 引导生成",
-          skill: "本地暂无 Skills · 点右侧「对话创建」由 AI 引导生成，或去公共区下载",
+          skill: allowHubEntry ? "本地暂无 Skills · 点右侧「对话创建」由 AI 引导生成，或从公共资源库获取" : "本地暂无 Skills · 点右侧「对话创建」由 AI 引导生成",
           material: "本地暂无文本资料",
           all: "本地暂无条目",
         }[activeTab] || "本地暂无条目";
@@ -1918,16 +2011,16 @@
         const localActionsHtml =
           activeTab === "rule"
             ? `<button class="primary sm ico-btn" data-do="createInChat" data-wid="${esc(ws.id)}" data-kind="rule" title="跳转到对话，由 AI 按标准流程引导创建规范并可持续优化">${icon("sparkle", 13)}对话创建</button>
-               ${teams.length ? `<button class="sm ico-btn" data-do="openLocalPickerFromWs" data-wid="${esc(ws.id)}" data-group="rule" title="从本地规范列表勾选上传到团队">${icon("upload", 13)}上传到团队</button>` : ""}`
+               ${allowTeamActions ? `<button class="sm ico-btn" data-do="openLocalPickerFromWs" data-wid="${esc(ws.id)}" data-group="rule" title="从本地规范列表勾选上传到团队">${icon("upload", 13)}上传到团队</button>` : ""}`
             : activeTab === "skill"
               ? `<button class="primary sm ico-btn" data-do="createInChat" data-wid="${esc(ws.id)}" data-kind="skill" title="跳转到对话，由 AI 按标准流程引导创建 Skill 并可持续优化">${icon("sparkle", 13)}对话创建</button>
-                 ${teams.length ? `<button class="sm ico-btn" data-do="openLocalPickerFromWs" data-wid="${esc(ws.id)}" data-group="skill" title="从本地 Skills 列表勾选上传到团队">${icon("upload", 13)}上传到团队</button>` : ""}`
+                 ${allowTeamActions ? `<button class="sm ico-btn" data-do="openLocalPickerFromWs" data-wid="${esc(ws.id)}" data-group="skill" title="从本地 Skills 列表勾选上传到团队">${icon("upload", 13)}上传到团队</button>` : ""}`
               : activeTab === "material"
                 ? `<button class="sm primary" data-do="openNewLocalAsset" data-wid="${esc(ws.id)}" data-kind="doc" title="新建本地文本资料">＋ 文本</button>
-                   ${teams.length ? `<button class="sm" data-do="openLocalPickerFromWs" data-wid="${esc(ws.id)}" data-group="material" title="选择本地文本资料上传到团队">上传文本</button>` : ""}`
+                   ${allowTeamActions ? `<button class="sm" data-do="openLocalPickerFromWs" data-wid="${esc(ws.id)}" data-group="material" title="选择本地文本资料上传到团队">上传文本</button>` : ""}`
                 : `<button class="primary sm ico-btn" data-do="createInChat" data-wid="${esc(ws.id)}" data-kind="skill" title="跳转到对话创建 Skill">${icon("sparkle", 13)}创建 Skill</button>
                    <button class="sm ico-btn" data-do="createInChat" data-wid="${esc(ws.id)}" data-kind="rule" title="跳转到对话创建规范">${icon("rule", 13)}创建规范</button>
-                   ${teams.length ? `<button class="sm ico-btn" data-do="openLocalPickerFromWs" data-wid="${esc(ws.id)}" data-group="" title="勾选本地条目批量上传到团队">${icon("upload", 13)}上传</button>` : ""}`;
+                   ${allowTeamActions ? `<button class="sm ico-btn" data-do="openLocalPickerFromWs" data-wid="${esc(ws.id)}" data-group="" title="勾选本地条目批量上传到团队">${icon("upload", 13)}上传</button>` : ""}`;
 
         const activeWsOptions = state.workspaces.filter((w) => !w.archived);
         area.innerHTML = `
@@ -1940,13 +2033,13 @@
                      ${activeWsOptions
                        .map((w) => {
                          const lc = getWsLocalCounts(w.id).total || 0;
-                         return `<option value="${esc(w.id)}" ${w.id === ws.id ? "selected" : ""}>${w.scope === "team" ? `[团队] ${esc(w.teamName)} · ` : "[个人] "}${esc(w.name)}（本地 ${lc}）</option>`;
+                         return `<option value="${esc(w.id)}" ${w.id === ws.id ? "selected" : ""}>${w.scope === "team" ? `${esc(w.teamName)} / ` : ""}${esc(w.name)}${lc ? `（${lc}）` : ""}</option>`;
                        })
                        .join("")}
                    </select>`
                 : ""
             }
-            <span class="badge ${isTeam ? "ok" : ""}" title="${isTeam ? `所属团队：${esc(ws.teamName)}` : "独立个人工作区"}">${isTeam ? esc(ws.teamName) : "个人"}</span>
+            ${isTeam ? `<span class="badge ok" title="所属团队：${esc(ws.teamName)}">${esc(ws.teamName)}</span>` : ""}
             ${ws.pinned ? '<span class="badge warn" title="已锁定版本，暂停接收团队更新">已锁定</span>' : isTeam ? `<span class="badge muted" title="点击下方切换更新策略">${ws.autoSyncText ? "自动同步" : "更新询问"}</span>` : ""}
             ${ws.archived ? '<span class="badge muted">已归档</span>' : ""}
           </div>
@@ -1966,6 +2059,7 @@
             ${!ws.archived ? `<button class="primary sm" data-do="switchWs" data-wid="${esc(ws.id)}" title="进入此工作区对话">对话</button>` : ""}
             <button class="sm ico-btn" data-do="openFolder" data-dir="${esc(ws.dir)}" title="打开本地目录：${esc(ws.dir)}">${icon("folder", 14)}目录</button>
             <button class="sm ico-btn" data-do="refreshWsAssets" data-wid="${esc(ws.id)}" title="重新扫描本地文件">${icon("sync", 13)}刷新</button>
+            ${!isTeam && allowHubEntry ? `<button class="sm ico-btn" data-do="openHub" title="浏览公共资源库并安装 Skills 与规范">${icon("globe", 13)}公共资源库</button>` : ""}
             ${
               isTeam
                 ? `<button class="sm ico-btn" data-do="forceSyncWs" data-wid="${esc(ws.id)}" data-files="0" title="检查并同步团队云端最新规范与索引">${icon("cloud", 13)}同步云端</button>
@@ -2010,8 +2104,8 @@
             ${renderAssetCards(localFiltered, {
               editable: true,
               allowLocalEdit: true,
-              canShareHub: true,
-              canSubmitTeam: teams.length > 0,
+              canShareHub: allowHubEntry,
+              canSubmitTeam: allowTeamActions,
               isTeamAdmin: false,
               workspaceId: ws.id,
               workspaceDir: ws.dir,
@@ -3895,7 +3989,10 @@
       const u = state.me?.user || {};
       const st = state.me?.stats || { teamsCount: (state.me?.teams || []).length, uploaded: 0, updates: 0, hubPublished: 0 };
       const chosenColor = state.profAvatarColor || u.avatarColor || avatarColorFor(u.displayName);
-      const subLine = [u.school, u.college, u.major, u.grade].filter(Boolean).join(" · ") || "完善学校、学院与专业，便于同团队成员识别与协作";
+      const hasCollabActivity = (st.teamsCount || 0) + (st.uploaded || 0) + (st.updates || 0) + (st.hubPublished || 0) > 0;
+      const showStats = state.prefs?.collabVisibility !== "hide" && hasCollabActivity;
+      const hasCampusInfo = Boolean(u.school || u.college || u.major || u.grade || u.roleTitle || u.studentNo || u.contact || (st.teamsCount || 0) > 0);
+      const subLine = [u.school, u.college, u.major, u.grade].filter(Boolean).join(" · ") || "个人资料";
       area.innerHTML = `
         ${topBar}
         <div class="card white" style="margin-top:10px">
@@ -3908,15 +4005,19 @@
                 ${u.uid ? `<span class="badge muted" title="账号 UID">ID ${esc(u.uid)}</span>` : ""}
               </div>
               <small style="margin:4px 0 0">${esc(subLine)}</small>
-              ${u.bio ? `<p style="font-size:12.5px;margin:5px 0 0">${esc(u.bio)}</p>` : ""}
+              ${u.bio ? `<p style="font-size:13px;margin:5px 0 0">${esc(u.bio)}</p>` : ""}
             </div>
           </div>
-          <div class="stat-grid">
-            <div class="stat-cell"><strong>${st.teamsCount ?? 0}</strong><span>加入团队</span></div>
-            <div class="stat-cell"><strong>${st.uploaded ?? 0}</strong><span>团队上传</span></div>
-            <div class="stat-cell"><strong>${st.updates ?? 0}</strong><span>参与更新</span></div>
-            <div class="stat-cell"><strong>${st.hubPublished ?? 0}</strong><span>公共区分享</span></div>
-          </div>
+          ${
+            showStats
+              ? `<div class="stat-grid">
+                  <div class="stat-cell"><strong>${st.teamsCount ?? 0}</strong><span>加入团队</span></div>
+                  <div class="stat-cell"><strong>${st.uploaded ?? 0}</strong><span>团队上传</span></div>
+                  <div class="stat-cell"><strong>${st.updates ?? 0}</strong><span>参与更新</span></div>
+                  <div class="stat-cell"><strong>${st.hubPublished ?? 0}</strong><span>公共区分享</span></div>
+                </div>`
+              : ""
+          }
         </div>
         <div class="card white">
           <h3 style="margin-top:0">个人资料编辑</h3>
@@ -3925,21 +4026,24 @@
               ${AVATAR_COLORS.map((c) => `<button type="button" class="color-dot ${chosenColor === c ? "active" : ""}" style="background:${c}" data-do="pickAvatarColor" data-color="${c}" title="选择头像配色"></button>`).join("")}
             </div>
           </div>
-          <div class="grid2">
-            <label class="field" style="margin:0">显示昵称 / 姓名<input id="inpProfName" maxlength="40" value="${esc(u.displayName || "")}"></label>
-            <label class="field" style="margin:0">身份角色
-              <input id="inpProfRoleTitle" list="roleTitleList" maxlength="24" value="${esc(u.roleTitle || "")}">
-              <datalist id="roleTitleList">${ROLE_TITLE_PRESETS.map((r) => `<option value="${esc(r)}">`).join("")}</datalist>
-            </label>
-            <label class="field" style="margin:0">所在学校${schoolPickerHtml("inpProfSchool", u.school || "")}</label>
-            <label class="field" style="margin:0">学院 / 系别<input id="inpProfCollege" maxlength="40" value="${esc(u.college || "")}"></label>
-            <label class="field" style="margin:0">专业 / 研究方向<input id="inpProfMajor" maxlength="40" value="${esc(u.major || "")}"></label>
-            <label class="field" style="margin:0">年级 / 届别<input id="inpProfGrade" maxlength="20" value="${esc(u.grade || "")}"></label>
-            <label class="field" style="margin:0">学号 / 工号 <span style="font-weight:400;color:var(--cc-ink-3)">(选填·仅同团队可见)</span><input id="inpProfStudentNo" maxlength="30" value="${esc(u.studentNo || "")}"></label>
-            <label class="field" style="margin:0">联系方式 <span style="font-weight:400;color:var(--cc-ink-3)">(选填·仅同团队可见)</span><input id="inpProfContact" maxlength="60" value="${esc(u.contact || "")}"></label>
-          </div>
+          <label class="field">显示昵称 / 姓名<input id="inpProfName" maxlength="40" value="${esc(u.displayName || "")}"></label>
           <label class="field">个人简介 / 擅长领域<textarea id="inpProfBio" rows="3" maxlength="200">${esc(u.bio || "")}</textarea></label>
-          <div class="row wrap" style="margin-top:12px">
+          <details class="prof-details" ${hasCampusInfo ? "open" : ""}>
+            <summary>校园与协作资料（可选）</summary>
+            <div class="grid2" style="margin-top:6px">
+              <label class="field" style="margin:0">所在学校${schoolPickerHtml("inpProfSchool", u.school || "")}</label>
+              <label class="field" style="margin:0">身份角色
+                <input id="inpProfRoleTitle" list="roleTitleList" maxlength="24" value="${esc(u.roleTitle || "")}">
+                <datalist id="roleTitleList">${ROLE_TITLE_PRESETS.map((r) => `<option value="${esc(r)}">`).join("")}</datalist>
+              </label>
+              <label class="field" style="margin:0">学院 / 系别<input id="inpProfCollege" maxlength="40" value="${esc(u.college || "")}"></label>
+              <label class="field" style="margin:0">专业 / 研究方向<input id="inpProfMajor" maxlength="40" value="${esc(u.major || "")}"></label>
+              <label class="field" style="margin:0">年级 / 届别<input id="inpProfGrade" maxlength="20" value="${esc(u.grade || "")}"></label>
+              <label class="field" style="margin:0">学号 / 工号 <span style="font-weight:400;color:var(--cc-ink-3)">(仅同团队可见)</span><input id="inpProfStudentNo" maxlength="30" value="${esc(u.studentNo || "")}"></label>
+              <label class="field" style="margin:0">联系方式 <span style="font-weight:400;color:var(--cc-ink-3)">(仅同团队可见)</span><input id="inpProfContact" maxlength="60" value="${esc(u.contact || "")}"></label>
+            </div>
+          </details>
+          <div class="row wrap" style="margin-top:14px">
             <button class="primary" data-do="doSaveProfile">保存个人资料</button>
             <button class="plain" data-do="closePage">取消</button>
           </div>
@@ -3961,8 +4065,23 @@
       switch (act) {
         case "closePage": closePage(); return;
         case "toggleArchSide": state.showArchivedSidebar = !state.showArchivedSidebar; renderNav(); return;
+        case "toggleWsSection": state.wsSectionOpen = !state.wsSectionOpen; renderNav(); return;
+        case "toggleTeamSection":
+          state.teamSectionOpen = !state.teamSectionOpen;
+          renderNav();
+          if (state.teamSectionOpen) refreshMe();
+          return;
+        case "toggleChatSearch":
+          state.chatSearchOpen = !state.chatSearchOpen;
+          if (!state.chatSearchOpen) state.chatSearchQ = "";
+          renderNav();
+          if (state.chatSearchOpen) {
+            setTimeout(() => navigation.querySelector("#inpSideChatSearch")?.focus(), 20);
+          }
+          return;
         case "sideMode":
           state.sidebarMode = b.dataset.mode === "team" ? "team" : "personal";
+          if (state.sidebarMode === "team") state.teamSectionOpen = true;
           renderNav();
           if (state.sidebarMode === "team") refreshMe();
           return;
@@ -5886,7 +6005,7 @@
       } else {
         await initData();
         const aw = activeWorkspace();
-        menu.innerHTML = `<small>${esc(aw ? (aw.scope === "team" ? `团队 · ${aw.teamName} / ${aw.name}` : `个人 · ${aw.name}`) : "当前工作区")}</small><button data-act="wsAssets">工作区资料</button>${aw?.scope === "team" ? '<button data-act="syncNow">同步团队更新</button>' : ""}<hr><small>默认生图模型</small><select aria-label="默认生图模型">${(p.models || []).map(([v, l]) => `<option value="${esc(v)}" ${v === p.image ? "selected" : ""}>${esc(l)}</option>`).join("")}</select><hr><button data-act="openSettings">偏好与账号设置</button>`;
+        menu.innerHTML = `<small>${esc(aw ? (aw.scope === "team" ? `${aw.teamName} / ${aw.name}` : aw.name) : "当前工作区")}</small><button data-act="wsAssets">工作区资料</button>${aw?.scope === "team" ? '<button data-act="syncNow">同步团队更新</button>' : ""}<hr><small>默认生图模型</small><select aria-label="默认生图模型">${(p.models || []).map(([v, l]) => `<option value="${esc(v)}" ${v === p.image ? "selected" : ""}>${esc(l)}</option>`).join("")}</select><hr><button data-act="openSettings">偏好与账号设置</button>`;
         menu.querySelector("select").onchange = async (ev) => {
           if (!ev.isTrusted) return;
           await call("image", { model: ev.target.value });
@@ -5953,7 +6072,6 @@
       } else {
         document.querySelector("[data-course-library]")?.remove();
         if (list) { list.style.gridArea = ""; list.style.display = ""; }
-        button("globe", "学校公共区", async () => { await initData(); state.hubDetail = null; showPage("hub"); await loadHub(); }, false);
       }
       let cachedProfile = null;
       const emitAccountState = () => {
@@ -5977,6 +6095,10 @@
           imageModel: p.image || "",
           imageModels: Array.isArray(p.models) ? p.models : [],
           appVersion: p.appVersion || "",
+          prefs: {
+            collabVisibility: state.prefs?.collabVisibility || "auto",
+            teamUpdateReminders: state.prefs?.teamUpdateReminders !== false,
+          },
         };
         document.dispatchEvent(new CustomEvent("collab:account", { detail: JSON.stringify(payload) }));
       };
@@ -5989,10 +6111,63 @@
         else emitAccountState();
       };
       await syncProfile();
+      emitDockState();
       if (!window.__cocollabAccountBridgeInstalled) {
         window.__cocollabAccountBridgeInstalled = true;
         document.addEventListener("collab:requestAccount", () => {
           if (typeof refreshSidebarAccount === "function") refreshSidebarAccount(true);
+        });
+        document.addEventListener("collab:requestDock", () => {
+          emitDockState();
+        });
+        document.addEventListener("collab:dockAction", async (ev) => {
+          try {
+            const req = JSON.parse(ev.detail || "{}");
+            await initData();
+            const aw = activeWorkspace();
+            if (req.action === "openWsAssets") {
+              if (!aw) return notice("请先创建一个工作区");
+              state.wsAssetsKind = req.kind || "rule";
+              state.wsAssetsWsId = aw.id;
+              showPage("wsAssets");
+              await loadWorkspaceAssets(aw.id);
+            } else if (req.action === "createInChat") {
+              await startChatAssetWorkflow(aw, req.kind === "rule" ? "rule" : "skill");
+            } else if (req.action === "refreshWsCounts") {
+              await refreshCounts("", { force: true, reloadOpenList: true });
+              emitDockState();
+              notice("已重新扫描本地工作区");
+            } else if (req.action === "openFolder") {
+              if (aw?.dir) await call("openFolder", { dir: aw.dir });
+            } else if (req.action === "openHub") {
+              state.hubDetail = null;
+              showPage("hub");
+              await loadHub();
+            } else if (req.action === "openTeamsJoin") {
+              state.joinTab = req.tab || "code";
+              showPage("teamsJoin");
+            } else if (req.action === "openTeamDetail" && req.teamId) {
+              state.teamTab = "assets";
+              showPage("teamDetail");
+              await loadTeamDetail(req.teamId);
+            } else if (req.action === "savePrefs") {
+              const res = await call("savePrefs", {
+                prefs: {
+                  ...(req.collabVisibility !== undefined ? { collabVisibility: req.collabVisibility } : {}),
+                  ...(req.teamUpdateReminders !== undefined ? { teamUpdateReminders: Boolean(req.teamUpdateReminders) } : {}),
+                },
+              });
+              if (res?.error) return notice(res.error);
+              if (res?.data?.prefs) state.prefs = res.data.prefs;
+              renderNav();
+              renderUpdateBar();
+              if (typeof refreshSidebarAccount === "function") refreshSidebarAccount(false);
+              if (state.page) renderPage();
+              notice("协作显示偏好已更新");
+            }
+          } catch {
+            notice("操作未完成，请稍后重试");
+          }
         });
         document.addEventListener("collab:accountAction", async (ev) => {
           try {

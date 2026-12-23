@@ -409,7 +409,7 @@ window.__ModuleLoader__.load({
         }
 
         const isProtected = (el) =>
-          Boolean(el.closest('[data-message-id], [data-model-menu], [data-provider-id], [data-model-id], [data-cc-team-dock], [data-cc-unified-footer], [data-cc-account-popover], [data-cc-settings-section], [role="menuitemradio"], [role="listbox"], .markdown, pre, code, [contenteditable="true"], textarea, input'));
+          Boolean(el.closest('[data-message-id], [data-model-menu], [data-provider-id], [data-model-id], [data-cc-team-dock], [data-cc-unified-footer], [data-cc-account-popover], [data-cc-settings-section], [data-cc-top-dock], [data-cc-dock-popover], [role="menuitemradio"], [role="listbox"], .markdown, pre, code, [contenteditable="true"], textarea, input'));
 
         // 1. Hide unwanted menu items, buttons, tabs, and mode options
         const actionNodes = document.body.querySelectorAll('[role="menuitem"], [role="option"], [role="tab"], button, a');
@@ -1064,6 +1064,7 @@ window.__ModuleLoader__.load({
         imageModel: '',
         imageModels: [],
         appVersion: '',
+        prefs: { collabVisibility: 'auto', teamUpdateReminders: true },
       };
       const subscribeAccount = (fn) => {
         acctListeners.add(fn);
@@ -1087,6 +1088,47 @@ window.__ModuleLoader__.load({
       document.addEventListener('collab:account', onAccountEvent);
       document.dispatchEvent(new CustomEvent('collab:requestAccount'));
       registrations.push(() => document.removeEventListener('collab:account', onAccountEvent));
+
+      const dockListeners = new Set();
+      let dockSnapshot = {
+        pageOpen: false,
+        workspaceId: '',
+        workspaceName: '默认工作区',
+        workspaceScope: 'personal',
+        workspaceDir: '',
+        teamId: '',
+        teamName: '',
+        counts: { rule: 0, skill: 0, material: 0, total: 0 },
+        localCounts: { rule: 0, skill: 0, material: 0, total: 0 },
+        collabVisibility: 'auto',
+        teamUpdateReminders: true,
+        showCollabTrigger: true,
+        teams: [],
+        pendingApprovalsCount: 0,
+        school: '',
+      };
+      const subscribeDock = (fn) => {
+        dockListeners.add(fn);
+        return () => dockListeners.delete(fn);
+      };
+      const getDockSnapshot = () => dockSnapshot;
+      const onDockEvent = (ev) => {
+        try {
+          const parsed = JSON.parse(ev.detail || '{}');
+          if (parsed && typeof parsed === 'object') {
+            dockSnapshot = { ...dockSnapshot, ...parsed };
+            for (const fn of dockListeners) {
+              try { fn(); } catch {}
+            }
+          }
+        } catch {}
+      };
+      const sendDockAction = (action, extra = {}) => {
+        document.dispatchEvent(new CustomEvent('collab:dockAction', { detail: JSON.stringify({ action, ...extra }) }));
+      };
+      document.addEventListener('collab:workspaceDock', onDockEvent);
+      document.dispatchEvent(new CustomEvent('collab:requestDock'));
+      registrations.push(() => document.removeEventListener('collab:workspaceDock', onDockEvent));
 
       function ccIconSvg(paths, size = 16) {
         return jsx('svg', {
@@ -1167,7 +1209,10 @@ window.__ModuleLoader__.load({
         }, [menuOpen]);
 
         const shortBal = formatShortBalance(acct.balance);
-        const subLine = [acct.school || acct.roleTitle, shortBal].filter(Boolean).join(' · ') || '账号与余额';
+        const isCollabHidden = acct.prefs?.collabVisibility === 'hide';
+        const subLine = isCollabHidden
+          ? (shortBal || '账号与余额')
+          : ([acct.school || acct.roleTitle, shortBal].filter(Boolean).join(' · ') || '账号与余额');
         const rawKeys = Array.isArray(settingsShortcut?.keys) ? settingsShortcut.keys.filter(Boolean) : [];
         const shortcutHint = rawKeys.length
           ? (rawKeys.includes('+') ? rawKeys.join('') : rawKeys.join('+'))
@@ -1221,7 +1266,7 @@ window.__ModuleLoader__.load({
                   onClick: () => { setMenuOpen(false); sendAccountAction('openProfile'); },
                   children: [
                     ccIconSvg(['M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2', 'M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z'], 14),
-                    jsx('span', { className: 'cc-uni-pop-lbl', children: '个人资料与协作统计' }),
+                    jsx('span', { className: 'cc-uni-pop-lbl', children: '个人资料' }),
                   ],
                 }),
                 jsxs('button', {
@@ -1339,8 +1384,10 @@ window.__ModuleLoader__.load({
           document.dispatchEvent(new CustomEvent('collab:requestAccount'));
         }, []);
 
-        const eduLine = [acct.school, acct.college, acct.major, acct.grade].filter(Boolean).join(' · ') || '尚未填写学校与专业，点击右侧完善个人资料';
+        const isCollabHidden = acct.prefs?.collabVisibility === 'hide';
+        const eduLine = [acct.school, acct.college, acct.major, acct.grade].filter(Boolean).join(' · ') || '点击右侧编辑个人资料';
         const st = acct.stats || { teamsCount: 0, uploaded: 0, updates: 0, hubPublished: 0 };
+        const hasCollabStats = !isCollabHidden && ((st.teamsCount || 0) + (st.uploaded || 0) + (st.updates || 0) + (st.hubPublished || 0) > 0);
 
         return jsxs('div', {
           className: 'cc-set-sec',
@@ -1412,16 +1459,18 @@ window.__ModuleLoader__.load({
                 }),
               ],
             }),
-            jsx('h3', { className: 'cc-set-group-title', children: '协作统计' }),
-            jsxs('div', {
-              className: 'cc-set-stats',
-              children: [
-                jsxs('div', { className: 'cc-set-stat', children: [jsx('strong', { children: st.teamsCount ?? 0 }), jsx('span', { children: '加入团队' })] }),
-                jsxs('div', { className: 'cc-set-stat', children: [jsx('strong', { children: st.uploaded ?? 0 }), jsx('span', { children: '团队上传' })] }),
-                jsxs('div', { className: 'cc-set-stat', children: [jsx('strong', { children: st.updates ?? 0 }), jsx('span', { children: '参与更新' })] }),
-                jsxs('div', { className: 'cc-set-stat', children: [jsx('strong', { children: st.hubPublished ?? 0 }), jsx('span', { children: '公共区分享' })] }),
-              ],
-            }),
+            hasCollabStats ? jsx('h3', { className: 'cc-set-group-title', children: '协作统计' }) : null,
+            hasCollabStats
+              ? jsxs('div', {
+                  className: 'cc-set-stats',
+                  children: [
+                    jsxs('div', { className: 'cc-set-stat', children: [jsx('strong', { children: st.teamsCount ?? 0 }), jsx('span', { children: '加入团队' })] }),
+                    jsxs('div', { className: 'cc-set-stat', children: [jsx('strong', { children: st.uploaded ?? 0 }), jsx('span', { children: '团队上传' })] }),
+                    jsxs('div', { className: 'cc-set-stat', children: [jsx('strong', { children: st.updates ?? 0 }), jsx('span', { children: '参与更新' })] }),
+                    jsxs('div', { className: 'cc-set-stat', children: [jsx('strong', { children: st.hubPublished ?? 0 }), jsx('span', { children: '公共区分享' })] }),
+                  ],
+                })
+              : null,
             jsx('h3', { className: 'cc-set-group-title', children: '账号与版本' }),
             jsx('div', {
               className: 'cc-set-card',
@@ -1432,7 +1481,7 @@ window.__ModuleLoader__.load({
                     className: 'cc-set-row-info',
                     children: [
                       jsx('span', { className: 'cc-set-row-lbl', children: `Cocollab 桌面端${acct.appVersion ? ' · v' + acct.appVersion : ''}` }),
-                      jsx('span', { className: 'cc-set-sub', children: '切换账号后将重新加载对应账号的工作区与团队权限' }),
+                      jsx('span', { className: 'cc-set-sub', children: '切换账号后将重新加载对应账号的工作区' }),
                     ],
                   }),
                   jsx('button', {
@@ -1554,7 +1603,369 @@ window.__ModuleLoader__.load({
         });
       }
 
+      function CocollabCollabSection({ close }) {
+        const acct = React.useSyncExternalStore(subscribeAccount, getAccountSnapshot);
+        const dock = React.useSyncExternalStore(subscribeDock, getDockSnapshot);
+
+        React.useEffect(() => {
+          document.dispatchEvent(new CustomEvent('collab:requestAccount'));
+          document.dispatchEvent(new CustomEvent('collab:requestDock'));
+        }, []);
+
+        const vis = acct.prefs?.collabVisibility || dock.collabVisibility || 'auto';
+        const reminders = acct.prefs?.teamUpdateReminders !== false;
+        const teamCount = Array.isArray(dock.teams) ? dock.teams.length : (acct.stats?.teamsCount || 0);
+
+        return jsxs('div', {
+          className: 'cc-set-sec',
+          'data-cc-settings-section': 'cocollab-collab',
+          children: [
+            jsx('h2', { className: 'cc-set-title', children: '协作与团队' }),
+            jsxs('div', {
+              className: 'cc-set-card',
+              children: [
+                jsxs('div', {
+                  className: 'cc-set-row',
+                  children: [
+                    jsxs('div', {
+                      className: 'cc-set-row-info',
+                      children: [
+                        jsx('span', { className: 'cc-set-row-lbl', children: '团队与协作入口' }),
+                        jsx('span', { className: 'cc-set-sub', children: '默认仅在加入团队后于左侧栏显示；选“隐藏”可进入纯净个人模式' }),
+                      ],
+                    }),
+                    jsx('select', {
+                      className: 'cc-set-select',
+                      'aria-label': '团队与协作入口',
+                      'data-cc-pref-visibility': '',
+                      value: vis,
+                      onChange: (ev) => sendDockAction('savePrefs', { collabVisibility: ev.target.value }),
+                      children: [
+                        jsx('option', { value: 'auto', children: '自动（有团队时显示）' }),
+                        jsx('option', { value: 'show', children: '始终显示' }),
+                        jsx('option', { value: 'hide', children: '隐藏（纯净个人模式）' }),
+                      ],
+                    }),
+                  ],
+                }),
+                jsx('div', { className: 'cc-set-divider' }),
+                jsxs('div', {
+                  className: 'cc-set-row',
+                  children: [
+                    jsxs('div', {
+                      className: 'cc-set-row-info',
+                      children: [
+                        jsx('span', { className: 'cc-set-row-lbl', children: '团队更新主动提醒' }),
+                        jsx('span', { className: 'cc-set-sub', children: '关闭后将静默团队工作区顶部的更新条与 AI 同步提醒' }),
+                      ],
+                    }),
+                    jsx('button', {
+                      type: 'button',
+                      role: 'switch',
+                      'aria-checked': reminders,
+                      'data-cc-pref-reminders': '',
+                      className: 'cc-set-switch' + (reminders ? ' is-on' : ''),
+                      onClick: () => sendDockAction('savePrefs', { teamUpdateReminders: !reminders }),
+                      children: jsx('span', { className: 'cc-set-switch-thumb' }),
+                    }),
+                  ],
+                }),
+              ],
+            }),
+            jsx('h3', { className: 'cc-set-group-title', children: '按需入口' }),
+            jsx('div', {
+              className: 'cc-set-card',
+              children: jsxs('div', {
+                className: 'cc-set-row',
+                children: [
+                  jsxs('div', {
+                    className: 'cc-set-row-info',
+                    children: [
+                      jsx('span', { className: 'cc-set-row-lbl', children: teamCount > 0 ? `已加入 ${teamCount} 个活跃团队` : '按需使用团队协作与公共资源库' }),
+                      jsx('span', { className: 'cc-set-sub', children: '即使处于纯净个人模式，仍可随时从这里浏览公开 Skills 或加入团队' }),
+                    ],
+                  }),
+                  jsxs('div', {
+                    className: 'cc-set-actions',
+                    children: [
+                      jsx('button', {
+                        type: 'button',
+                        className: 'cc-set-btn',
+                        'data-cc-set-open-hub': '',
+                        onClick: () => { close?.(); sendDockAction('openHub'); },
+                        children: '公共资源库',
+                      }),
+                      jsx('button', {
+                        type: 'button',
+                        className: 'cc-set-btn',
+                        'data-cc-set-open-teams': '',
+                        onClick: () => { close?.(); sendDockAction('openTeamsJoin', { tab: 'code' }); },
+                        children: '加入 / 创建团队',
+                      }),
+                    ],
+                  }),
+                ],
+              }),
+            }),
+          ],
+        });
+      }
+
+      function TopWorkspaceDock() {
+        const dock = React.useSyncExternalStore(subscribeDock, getDockSnapshot);
+        const [openMenu, setOpenMenu] = React.useState(''); // '' | 'assets' | 'collab'
+        const [rightPx, setRightPx] = React.useState(16);
+        const wrapRef = React.useRef(null);
+
+        React.useEffect(() => {
+          document.dispatchEvent(new CustomEvent('collab:requestDock'));
+        }, []);
+
+        React.useEffect(() => {
+          if (dock.pageOpen && openMenu) setOpenMenu('');
+        }, [dock.pageOpen, openMenu]);
+
+        React.useEffect(() => {
+          const calcRight = () => {
+            try {
+              const mainEl = document.querySelector('main');
+              const mainRight = mainEl ? mainEl.getBoundingClientRect().right : window.innerWidth;
+              let reserve = 16;
+              const corner = document.querySelector('[data-conversation-header-corner]');
+              if (corner) {
+                const cr = corner.getBoundingClientRect();
+                if (cr.width > 0 && cr.height > 0 && cr.top < 64 && cr.right <= mainRight + 4) {
+                  reserve = Math.max(reserve, Math.round(mainRight - cr.left) + 8);
+                }
+              }
+              const utilBtns = document.querySelectorAll('header [class*="headerUtilities"], header [class*="headerCorner"]');
+              for (const u of utilBtns) {
+                const r = u.getBoundingClientRect();
+                if (r.width > 4 && r.height > 4 && r.top < 64 && r.left > window.innerWidth * 0.45 && r.right <= mainRight + 4) {
+                  reserve = Math.max(reserve, Math.round(mainRight - r.left) + 8);
+                }
+              }
+              const fromViewportRight = Math.max(16, Math.round(window.innerWidth - mainRight) + reserve);
+              setRightPx((prev) => (Math.abs(prev - fromViewportRight) > 1 ? fromViewportRight : prev));
+            } catch {}
+          };
+          calcRight();
+          const obs = new MutationObserver(calcRight);
+          obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class', 'data-phase'] });
+          window.addEventListener('resize', calcRight);
+          return () => {
+            obs.disconnect();
+            window.removeEventListener('resize', calcRight);
+          };
+        }, []);
+
+        React.useEffect(() => {
+          if (!openMenu) return;
+          const onDocClick = (ev) => {
+            if (wrapRef.current && !wrapRef.current.contains(ev.target)) setOpenMenu('');
+          };
+          const onKey = (ev) => {
+            if (ev.key === 'Escape') setOpenMenu('');
+          };
+          document.addEventListener('mousedown', onDocClick, true);
+          document.addEventListener('keydown', onKey, true);
+          return () => {
+            document.removeEventListener('mousedown', onDocClick, true);
+            document.removeEventListener('keydown', onKey, true);
+          };
+        }, [openMenu]);
+
+        if (dock.pageOpen) return null;
+
+        const counts = dock.counts || { rule: 0, skill: 0, material: 0, total: 0 };
+        const total = counts.total || 0;
+        const teams = Array.isArray(dock.teams) ? dock.teams : [];
+        const hasPending = dock.showCollabTrigger && (dock.pendingApprovalsCount || 0) > 0;
+
+        return jsxs('div', {
+          ref: wrapRef,
+          className: 'cc-top-dock',
+          'data-cc-top-dock': '',
+          style: { right: rightPx + 'px' },
+          children: [
+            jsxs('button', {
+              type: 'button',
+              className: 'cc-dock-btn' + (openMenu === 'assets' ? ' is-open' : ''),
+              'data-cc-dock-assets': '',
+              title: `${dock.workspaceName || '当前工作区'} · 规范、Skills 与资料`,
+              'aria-expanded': openMenu === 'assets',
+              onClick: () => setOpenMenu((m) => (m === 'assets' ? '' : 'assets')),
+              children: [
+                ccIconSvg(['M12 2L2 7l10 5 10-5-10-5z', 'M2 17l10 5 10-5', 'M2 12l10 5 10-5'], 14),
+                jsx('span', { children: '工作区资料' }),
+                total > 0 ? jsx('span', { className: 'cc-dock-cnt', children: total }) : null,
+              ],
+            }),
+            dock.showCollabTrigger
+              ? jsxs('button', {
+                  type: 'button',
+                  className: 'cc-dock-ico-btn' + (openMenu === 'collab' ? ' is-open' : ''),
+                  'data-cc-dock-collab': '',
+                  title: '公共资源库与团队协作',
+                  'aria-label': '公共资源库与团队协作',
+                  'aria-expanded': openMenu === 'collab',
+                  onClick: () => setOpenMenu((m) => (m === 'collab' ? '' : 'collab')),
+                  children: [
+                    ccIconSvg(['M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z', 'M2 12h20', 'M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z'], 15),
+                    hasPending ? jsx('span', { className: 'cc-dock-dot', 'aria-hidden': 'true' }) : null,
+                  ],
+                })
+              : null,
+            openMenu === 'assets'
+              ? jsxs('div', {
+                  className: 'cc-dock-pop',
+                  role: 'menu',
+                  'data-cc-dock-popover': 'assets',
+                  children: [
+                    jsxs('div', {
+                      className: 'cc-dock-pop-head',
+                      children: [
+                        jsx('span', { className: 'cc-dock-pop-title', title: dock.workspaceDir || '', children: dock.workspaceScope === 'team' && dock.teamName ? `${dock.teamName} / ${dock.workspaceName}` : (dock.workspaceName || '默认工作区') }),
+                        jsxs('div', {
+                          className: 'cc-dock-pop-tools',
+                          children: [
+                            jsx('button', {
+                              type: 'button',
+                              className: 'cc-uni-ico-btn',
+                              title: '重新扫描本地磁盘',
+                              'aria-label': '刷新本地列表',
+                              onClick: () => sendDockAction('refreshWsCounts'),
+                              children: ccIconSvg(['M21 12a9 9 0 1 1-2.64-6.36', 'M21 3v6h-6'], 12),
+                            }),
+                            jsx('button', {
+                              type: 'button',
+                              className: 'cc-uni-ico-btn',
+                              title: '打开本地文件夹',
+                              'aria-label': '打开本地文件夹',
+                              onClick: () => { setOpenMenu(''); sendDockAction('openFolder'); },
+                              children: ccIconSvg(['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'], 12),
+                            }),
+                          ],
+                        }),
+                      ],
+                    }),
+                    jsx('div', { className: 'cc-uni-pop-sep' }),
+                    jsxs('button', {
+                      type: 'button',
+                      role: 'menuitem',
+                      className: 'cc-uni-pop-item',
+                      'data-cc-dock-act': 'rule',
+                      onClick: () => { setOpenMenu(''); sendDockAction('openWsAssets', { kind: 'rule' }); },
+                      children: [
+                        ccIconSvg(['M9 11l3 3L22 4', 'M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11'], 14),
+                        jsx('span', { className: 'cc-uni-pop-lbl', children: '规范' }),
+                        counts.rule > 0 ? jsx('span', { className: 'cc-dock-item-cnt', children: counts.rule }) : null,
+                      ],
+                    }),
+                    jsxs('button', {
+                      type: 'button',
+                      role: 'menuitem',
+                      className: 'cc-uni-pop-item',
+                      'data-cc-dock-act': 'skill',
+                      onClick: () => { setOpenMenu(''); sendDockAction('openWsAssets', { kind: 'skill' }); },
+                      children: [
+                        ccIconSvg(['M12 2L2 7l10 5 10-5-10-5z', 'M2 17l10 5 10-5', 'M2 12l10 5 10-5'], 14),
+                        jsx('span', { className: 'cc-uni-pop-lbl', children: 'Skills' }),
+                        counts.skill > 0 ? jsx('span', { className: 'cc-dock-item-cnt', children: counts.skill }) : null,
+                      ],
+                    }),
+                    jsxs('button', {
+                      type: 'button',
+                      role: 'menuitem',
+                      className: 'cc-uni-pop-item',
+                      'data-cc-dock-act': 'material',
+                      onClick: () => { setOpenMenu(''); sendDockAction('openWsAssets', { kind: 'material' }); },
+                      children: [
+                        ccIconSvg(['M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z', 'M14 2v6h6', 'M8 13h8', 'M8 17h5'], 14),
+                        jsx('span', { className: 'cc-uni-pop-lbl', children: '资料' }),
+                        counts.material > 0 ? jsx('span', { className: 'cc-dock-item-cnt', children: counts.material }) : null,
+                      ],
+                    }),
+                    jsx('div', { className: 'cc-uni-pop-sep' }),
+                    jsxs('button', {
+                      type: 'button',
+                      role: 'menuitem',
+                      className: 'cc-uni-pop-item',
+                      'data-cc-dock-act': 'createSkill',
+                      onClick: () => { setOpenMenu(''); sendDockAction('createInChat', { kind: 'skill' }); },
+                      children: [
+                        ccIconSvg(['M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z'], 14),
+                        jsx('span', { className: 'cc-uni-pop-lbl', children: '对话创建 Skill' }),
+                      ],
+                    }),
+                    jsxs('button', {
+                      type: 'button',
+                      role: 'menuitem',
+                      className: 'cc-uni-pop-item',
+                      'data-cc-dock-act': 'createRule',
+                      onClick: () => { setOpenMenu(''); sendDockAction('createInChat', { kind: 'rule' }); },
+                      children: [
+                        ccIconSvg(['M12 5v14', 'M5 12h14'], 14),
+                        jsx('span', { className: 'cc-uni-pop-lbl', children: '对话创建规范' }),
+                      ],
+                    }),
+                  ],
+                })
+              : null,
+            openMenu === 'collab'
+              ? jsxs('div', {
+                  className: 'cc-dock-pop',
+                  role: 'menu',
+                  'data-cc-dock-popover': 'collab',
+                  children: [
+                    jsxs('button', {
+                      type: 'button',
+                      role: 'menuitem',
+                      className: 'cc-uni-pop-item',
+                      'data-cc-dock-act': 'openHub',
+                      onClick: () => { setOpenMenu(''); sendDockAction('openHub'); },
+                      children: [
+                        ccIconSvg(['M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z', 'M2 12h20', 'M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z'], 14),
+                        jsx('span', { className: 'cc-uni-pop-lbl', children: '公共资源库' }),
+                      ],
+                    }),
+                    jsxs('button', {
+                      type: 'button',
+                      role: 'menuitem',
+                      className: 'cc-uni-pop-item',
+                      'data-cc-dock-act': 'openTeamsJoin',
+                      onClick: () => { setOpenMenu(''); sendDockAction('openTeamsJoin', { tab: 'code' }); },
+                      children: [
+                        ccIconSvg(['M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2', 'M9 7a4 4 0 1 0 0 8 4 4 0 0 0 0-8z', 'M19 8v6', 'M16 11h6'], 14),
+                        jsx('span', { className: 'cc-uni-pop-lbl', children: '加入或创建团队' }),
+                      ],
+                    }),
+                    teams.length > 0 ? jsx('div', { className: 'cc-uni-pop-sep' }) : null,
+                    teams.length > 0 ? jsx('div', { className: 'cc-dock-pop-sub', children: '我的团队' }) : null,
+                    ...teams.slice(0, 8).map((t) =>
+                      jsxs('button', {
+                        type: 'button',
+                        role: 'menuitem',
+                        className: 'cc-uni-pop-item',
+                        onClick: () => { setOpenMenu(''); sendDockAction('openTeamDetail', { teamId: t.id }); },
+                        children: [
+                          ccIconSvg(['M17.5 19H7a5 5 0 0 1-.5-9.98A7 7 0 0 1 20 11a4 4 0 0 1-2.5 8z'], 14),
+                          jsx('span', { className: 'cc-uni-pop-lbl', children: t.name }),
+                          t.pendingApprovals > 0 ? jsx('span', { className: 'cc-dock-badge', children: t.pendingApprovals }) : null,
+                        ],
+                      }, t.id)
+                    ),
+                  ],
+                })
+              : null,
+          ],
+        });
+      }
+
       registrations.push(
+        ctx.slots.inject('shell.overlay', () =>
+          ctx.slots.register({ name: 'shell.overlay', id: 'cocollab-top-dock', order: 10 }, TopWorkspaceDock)
+        ),
         ctx.slots.inject('settings.launcher', () =>
           ctx.slots.register({ name: 'settings.launcher', priority: -10 }, UnifiedAccountSettingsFooter)
         ),
@@ -1572,6 +1983,14 @@ window.__ModuleLoader__.load({
         ctx.slots.inject('settings.section.icon', () =>
           ctx.slots.register({ name: 'settings.section.icon', id: 'cocollab-ai-tools' }, ({ size = 16 }) =>
             ccIconSvg(['M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z', 'M5 19l1-2.5L8.5 15.5 6 14.5 5 12l-1 2.5L1.5 15.5 4 16.5 5 19z'], size)
+          )
+        ),
+        ctx.slots.inject('settings.section', () =>
+          ctx.slots.register({ name: 'settings.section', id: 'cocollab-collab', order: 8, label: '协作与团队' }, CocollabCollabSection)
+        ),
+        ctx.slots.inject('settings.section.icon', () =>
+          ctx.slots.register({ name: 'settings.section.icon', id: 'cocollab-collab' }, ({ size = 16 }) =>
+            ccIconSvg(['M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2', 'M9 7a4 4 0 1 0 0 8 4 4 0 0 0 0-8z', 'M22 21v-2a4 4 0 0 0-3-3.87', 'M16 3.13a4 4 0 0 1 0 7.75'], size)
           )
         )
       );
@@ -2632,6 +3051,137 @@ window.__ModuleLoader__.load({
             padding: 2px 8px;
             border-radius: 6px;
             white-space: nowrap;
+          }
+
+          /* ---- Top-Right Quiet Workspace Context & Explore Dock ---- */
+          .cc-top-dock {
+            position: fixed;
+            top: 10px;
+            right: 16px;
+            z-index: 12;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            pointer-events: auto;
+            -webkit-app-region: no-drag;
+          }
+          .cc-dock-btn {
+            height: 28px;
+            padding: 0 10px;
+            border-radius: 8px;
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            background: rgba(24, 24, 26, 0.86);
+            backdrop-filter: blur(8px);
+            color: #9E9E9E;
+            font-size: 12px;
+            font-weight: 500;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            cursor: pointer;
+            transition: background-color 150ms var(--cc-ease-gemini), border-color 150ms var(--cc-ease-gemini), color 150ms var(--cc-ease-gemini);
+          }
+          .cc-dock-btn:hover,
+          .cc-dock-btn.is-open {
+            background: #242426;
+            border-color: rgba(255, 255, 255, 0.16);
+            color: #ECECEC;
+          }
+          .cc-dock-cnt {
+            font-size: 11px;
+            font-weight: 500;
+            color: #9E9E9E;
+            font-variant-numeric: tabular-nums;
+          }
+          .cc-dock-ico-btn {
+            position: relative;
+            width: 28px;
+            height: 28px;
+            padding: 0;
+            border-radius: 8px;
+            border: 1px solid transparent;
+            background: transparent;
+            color: #6E6E73;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            transition: background-color 150ms var(--cc-ease-gemini), border-color 150ms var(--cc-ease-gemini), color 150ms var(--cc-ease-gemini);
+          }
+          .cc-dock-ico-btn:hover,
+          .cc-dock-ico-btn.is-open {
+            background: #242426;
+            border-color: rgba(255, 255, 255, 0.12);
+            color: #ECECEC;
+          }
+          .cc-dock-dot {
+            position: absolute;
+            top: 4px;
+            right: 4px;
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: #E5534B;
+          }
+          .cc-dock-pop {
+            position: absolute;
+            top: calc(100% + 6px);
+            right: 0;
+            width: 232px;
+            padding: 6px;
+            border-radius: 12px;
+            background: #1C1C1E;
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            box-shadow: 0 16px 40px rgba(0, 0, 0, 0.54);
+            z-index: 90;
+            animation: ccGeminiPopoverIn 150ms var(--cc-ease-gemini) both;
+          }
+          .cc-dock-pop-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 6px 8px 4px;
+          }
+          .cc-dock-pop-title {
+            font-size: 12px;
+            font-weight: 600;
+            color: #ECECEC;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            min-width: 0;
+            flex: 1;
+          }
+          .cc-dock-pop-tools {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            flex-shrink: 0;
+          }
+          .cc-dock-pop-sub {
+            font-size: 11px;
+            font-weight: 500;
+            color: #6E6E73;
+            padding: 4px 10px 2px;
+          }
+          .cc-dock-item-cnt {
+            font-size: 11px;
+            font-weight: 500;
+            color: #9E9E9E;
+            font-variant-numeric: tabular-nums;
+          }
+          .cc-dock-badge {
+            background: #E5534B;
+            color: #fff;
+            font-size: 11px;
+            font-weight: 600;
+            padding: 0 5px;
+            border-radius: 999px;
+            line-height: 16px;
+            min-width: 16px;
+            text-align: center;
+            font-variant-numeric: tabular-nums;
           }
 
           /* ---- Message Turns, Cards, Popovers & Modals ---- */

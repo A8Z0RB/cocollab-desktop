@@ -87,6 +87,14 @@ async function collabRequest(account, apiPath, { method = "GET", body, requireAu
   }
 }
 
+function normalizePrefs(raw) {
+  const p = raw && typeof raw === "object" ? raw : {};
+  return {
+    collabVisibility: ["auto", "show", "hide"].includes(p.collabVisibility) ? p.collabVisibility : "auto",
+    teamUpdateReminders: typeof p.teamUpdateReminders === "boolean" ? p.teamUpdateReminders : true,
+  };
+}
+
 function readStateFile(filePath, defaultWorkspaceDir) {
   let state = null;
   try {
@@ -99,6 +107,7 @@ function readStateFile(filePath, defaultWorkspaceDir) {
   if (!state || !Array.isArray(state.workspaces)) {
     state = { workspaces: [], activeWorkspaceId: "" };
   }
+  state.prefs = normalizePrefs(state.prefs);
   // Ensure at least one default personal workspace exists
   if (state.workspaces.length === 0 && defaultWorkspaceDir) {
     const dir = path.resolve(defaultWorkspaceDir);
@@ -106,7 +115,7 @@ function readStateFile(filePath, defaultWorkspaceDir) {
     const ws = {
       id: randomUUID(),
       scope: "personal",
-      name: "默认个人工作区",
+      name: "默认工作区",
       dir,
       teamId: "",
       teamName: "",
@@ -141,6 +150,28 @@ function registerStudy({
   dialog,
 }) {
   const getGlobalAgentsDir = () => (typeof agentsHome === "function" ? agentsHome() : "");
+  const getCollabPrefsBridgeFile = () => {
+    const ag = getGlobalAgentsDir();
+    const baseDir = ag ? path.dirname(ag) : directory;
+    return path.join(baseDir, "collab-prefs.json");
+  };
+  const writeCollabPrefsBridge = (prefs, activeTeamsCount = null) => {
+    try {
+      const bridgePath = getCollabPrefsBridgeFile();
+      let prev = {};
+      try {
+        if (fs.existsSync(bridgePath)) prev = JSON.parse(fs.readFileSync(bridgePath, "utf8")) || {};
+      } catch {}
+      const normalized = normalizePrefs(prefs);
+      const next = {
+        collabVisibility: normalized.collabVisibility,
+        teamUpdateReminders: normalized.teamUpdateReminders,
+        activeTeamsCount: typeof activeTeamsCount === "number" ? activeTeamsCount : (typeof prev.activeTeamsCount === "number" ? prev.activeTeamsCount : 0),
+        updatedAt: Date.now(),
+      };
+      writeStateFile(bridgePath, next);
+    } catch {}
+  };
   const getWorkspacesBase = () => {
     if (typeof workspacesRoot === "function") return workspacesRoot();
     if (typeof workspace === "function") return path.join(path.dirname(workspace()), "workspaces");
@@ -466,6 +497,21 @@ function registerStudy({
       writeStateFile(stateFile, state);
       return { data: { hasUpdate: false, dismissed: true, workspace: ws, workspaces: state.workspaces } };
     }
+    const prefs = normalizePrefs(state.prefs);
+    if (!prefs.teamUpdateReminders || prefs.collabVisibility === "hide") {
+      ws.pendingUpdate = diff;
+      clearPendingUpdateNotice(ws.dir);
+      writeStateFile(stateFile, state);
+      return {
+        data: {
+          hasUpdate: true,
+          muted: true,
+          pendingUpdate: diff,
+          workspace: ws,
+          workspaces: state.workspaces,
+        },
+      };
+    }
     ws.pendingUpdate = diff;
     writePendingUpdateNotice(ws.dir, diff);
     writeStateFile(stateFile, state);
@@ -529,6 +575,10 @@ function registerStudy({
     if (action === "init") {
       writeStateFile(stateFile, state);
       const meRes = await collabRequest(account, "/client-api/collab/me");
+      const activeTeamsCount = Array.isArray(meRes?.data?.teams)
+        ? meRes.data.teams.filter((t) => !t.archived).length
+        : 0;
+      writeCollabPrefsBridge(state.prefs, activeTeamsCount);
       const activeWsId = state.activeWorkspaceId || state.workspaces[0]?.id || "";
       const wsCountsMap = collectAllWorkspaceCounts(state.workspaces);
       const activeEntry = wsCountsMap[activeWsId] || {
@@ -543,11 +593,30 @@ function registerStudy({
         activeWsCounts: activeEntry.total,
         activeWsLocalCounts: activeEntry.local,
         wsCountsMap,
+        prefs: state.prefs,
         me: meRes.data || null,
         meError: meRes.error || "",
       };
     }
     if (id !== payload.id) throw Error("请重新打开协作空间");
+
+    if (action === "savePrefs") {
+      const next = normalizePrefs({
+        ...state.prefs,
+        ...(payload.prefs || payload),
+      });
+      state.prefs = next;
+      writeStateFile(stateFile, state);
+      writeCollabPrefsBridge(next);
+      if (!next.teamUpdateReminders || next.collabVisibility === "hide") {
+        for (const w of state.workspaces || []) {
+          if (w?.scope === "team" && w.dir) {
+            try { clearPendingUpdateNotice(w.dir); } catch {}
+          }
+        }
+      }
+      return { data: { prefs: next } };
+    }
 
     if (action === "setActiveWorkspace") {
       const ws = state.workspaces.find((w) => w.id === payload.workspaceId);
@@ -1100,7 +1169,11 @@ function registerStudy({
 
     // ---- Server Collaboration Proxies ----
     if (action === "collabMe") {
-      return await collabRequest(account, "/client-api/collab/me");
+      const res = await collabRequest(account, "/client-api/collab/me");
+      if (!res.error && res.data && Array.isArray(res.data.teams)) {
+        writeCollabPrefsBridge(state.prefs, res.data.teams.filter((t) => !t.archived).length);
+      }
+      return res;
     }
     if (action === "collabSaveProfile") {
       return await collabRequest(account, "/client-api/collab/profile", {
