@@ -336,7 +336,18 @@ app.whenReady().then(async () => {
   await delay(300);
   await snap("collab-unified-footer");
 
+  // Verify the school button in the account popover opens Public Hub directly
+  const schoolBtnText = await run(`(() => document.querySelector('[data-cc-pop-act="schoolHub"]')?.textContent || '')()`);
+  assert.ok(schoolBtnText.includes("青岛理工大学"), "Account popover must show clickable school Public Hub entry, got: " + schoolBtnText);
+  await clickAttr("data-cc-pop-act", "schoolHub");
+  await delay(450);
+  await snap("collab-hub-from-account");
+  await clickAttr("data-do", "closePage");
+  await delay(300);
+
   // Open Profile page from unified account popover to verify clean placeholder-free form
+  await clickAttr("data-cc-account-trigger", "");
+  await delay(250);
   await clickAttr("data-cc-pop-act", "profile");
   await delay(400);
   await snap("collab-profile");

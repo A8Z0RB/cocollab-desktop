@@ -1238,7 +1238,36 @@ window.__ModuleLoader__.load({
                       className: 'cc-uni-pop-id',
                       children: [
                         jsx('span', { className: 'cc-uni-pop-name', children: acct.displayName || '我的账号' }),
-                        acct.school ? jsx('span', { className: 'cc-uni-pop-school', children: acct.school }) : null,
+                        acct.school
+                          ? jsxs('button', {
+                              type: 'button',
+                              className: 'cc-uni-pop-school-btn',
+                              'data-cc-pop-act': 'schoolHub',
+                              title: `进入「${acct.school}」公共资源库`,
+                              onClick: () => {
+                                setMenuOpen(false);
+                                sendDockAction('openHub', { school: acct.school });
+                              },
+                              children: [
+                                ccIconSvg(['M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z', 'M2 12h20', 'M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z'], 12),
+                                jsx('span', { className: 'cc-uni-pop-school-txt', children: acct.school }),
+                                jsx('span', { className: 'cc-uni-pop-school-chev', 'aria-hidden': 'true', children: '›' }),
+                              ],
+                            })
+                          : jsxs('button', {
+                              type: 'button',
+                              className: 'cc-uni-pop-school-btn is-empty',
+                              'data-cc-pop-act': 'fillSchool',
+                              title: '填写所在高校以访问本校公共资源库',
+                              onClick: () => {
+                                setMenuOpen(false);
+                                sendAccountAction('openProfile', { focusSchool: true });
+                              },
+                              children: [
+                                jsx('span', { className: 'cc-uni-pop-school-txt', children: '填写学校' }),
+                                jsx('span', { className: 'cc-uni-pop-school-chev', 'aria-hidden': 'true', children: '›' }),
+                              ],
+                            }),
                       ],
                     }),
                     jsxs('div', {
@@ -2771,6 +2800,48 @@ window.__ModuleLoader__.load({
             overflow: hidden;
             text-overflow: ellipsis;
             max-width: 110px;
+          }
+          .cc-uni-pop-school-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            max-width: 142px;
+            padding: 2px 7px;
+            border-radius: 6px;
+            border: 1px solid transparent;
+            background: transparent;
+            color: #9E9E9E;
+            font-size: 11px;
+            font-weight: 500;
+            line-height: 16px;
+            cursor: pointer;
+            flex-shrink: 0;
+            transition: background-color 140ms var(--cc-ease-gemini), border-color 140ms var(--cc-ease-gemini), color 140ms var(--cc-ease-gemini);
+          }
+          .cc-uni-pop-school-btn:hover {
+            background: #2B2B2E;
+            border-color: rgba(255, 255, 255, 0.10);
+            color: #ECECEC;
+          }
+          .cc-uni-pop-school-btn.is-empty {
+            color: #8AB4F8;
+          }
+          .cc-uni-pop-school-btn.is-empty:hover {
+            background: rgba(138, 180, 248, 0.12);
+            border-color: rgba(138, 180, 248, 0.28);
+            color: #B9D4FF;
+          }
+          .cc-uni-pop-school-txt {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            min-width: 0;
+          }
+          .cc-uni-pop-school-chev {
+            font-size: 12px;
+            line-height: 1;
+            opacity: 0.72;
+            flex-shrink: 0;
           }
           .cc-uni-pop-bal-row {
             display: flex;

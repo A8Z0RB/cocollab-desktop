@@ -666,9 +666,16 @@ function registerStudy({
     }
 
     if (action === "openExternal" && typeof payload.url === "string") {
-      if (!/^https?:\/\//i.test(payload.url.trim())) return { error: "仅支持打开 http/https 链接" };
-      if (typeof openExternal === "function") await openExternal(payload.url.trim());
-      return { ok: true };
+      try {
+        const parsed = new URL(payload.url.trim());
+        if (!["https:", "http:"].includes(parsed.protocol) || parsed.username || parsed.password) {
+          return { error: "仅支持打开安全的 http/https 链接" };
+        }
+        if (typeof openExternal === "function") await openExternal(parsed.href);
+        return { ok: true };
+      } catch {
+        return { error: "外链地址格式无效" };
+      }
     }
 
     if (action === "openFolder" && typeof payload.dir === "string") {
@@ -1742,11 +1749,27 @@ function registerStudy({
       });
       if (res.error) return res;
       const item = res.data.asset;
+      const existingAssets = collectWorkspaceAssets(ws).localAssets || [];
+      const baseSlug = sanitizeSlug(item.slug || item.title, item.kind);
+      let safeSlug = baseSlug;
+      const collides = (cand) =>
+        existingAssets.some(
+          (a) =>
+            a.kind === item.kind &&
+            sanitizeSlug(a.slug || a.title, a.kind) === cand &&
+            String(a.sourceHubId || "") !== String(item.id || "")
+        );
+      if (collides(safeSlug)) {
+        safeSlug = sanitizeSlug(`${baseSlug}-hub`, item.kind);
+        for (let idx = 2; collides(safeSlug) && idx < 50; idx++) {
+          safeSlug = sanitizeSlug(`${baseSlug}-hub-${idx}`, item.kind);
+        }
+      }
       upsertPersonalAsset(
         ws.dir,
         {
           kind: item.kind,
-          slug: item.slug,
+          slug: safeSlug,
           title: item.title,
           description: item.description,
           content: item.content,
@@ -1755,7 +1778,7 @@ function registerStudy({
         },
         { workspaceName: ws.name }
       );
-      return { data: { workspace: ws, asset: item } };
+      return { data: { workspace: ws, asset: { ...item, slug: safeSlug }, renamedFromCollision: safeSlug !== baseSlug } };
     }
     if (action === "collabHubDownloadTeam") {
       const teamId = String(payload.teamId || "").trim();

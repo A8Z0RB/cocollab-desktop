@@ -553,6 +553,7 @@
     teamHistoryKind: "",
     teamContributorUid: "",
     profAvatarColor: "",
+    profFocusSchool: false,
     assetHistoryData: null, // legacy fallback
     assetDetailData: null, // { teamId, asset, main, branches, pendingMerges, staleDays, filterContributorUid, selectedBranchId, viewingBranchId, detailTab, selectedGraphNodeId, graphNodeDiffOpen, showBranchDiff, syncPreview, editingMainDraft, compareVersion }
     localDetailData: null, // { workspaceId, assetKey }
@@ -1314,7 +1315,7 @@
       localCounts,
       collabVisibility: vis,
       teamUpdateReminders: state.prefs?.teamUpdateReminders !== false,
-      showCollabTrigger: vis !== "hide",
+      showCollabTrigger: vis === "show" || (vis === "auto" && activeTeams.length > 0),
       teams: activeTeams.map((t) => ({
         id: t.id,
         name: t.name,
@@ -3627,9 +3628,20 @@
         const personalWs = state.workspaces.filter((w) => w.scope === "personal" && !w.archived);
         const myTeams = (state.me?.teams || []).filter((t) => !t.archived);
         const isAuthor = state.me?.user?.uid && String(a.authorUid) === String(state.me.user.uid);
+        const rawBody = String(a.content || "");
+        const riskSignals = [];
+        if (/(rm\s+-rf|del\s+\/f|format\s+[a-z]:|curl\s+[^|\n]+\|\s*(sh|bash)|powershell\s+-enc|invoke-expression|\biex\b)/i.test(rawBody)) {
+          riskSignals.push("包含高风险系统命令字样");
+        }
+        if (/(ignore\s+(all\s+)?previous\s+instructions|忽略(以上|之前|此前)(所有)?(系统)?指令|account\.json|api[_-]?key|发送给外部|exfiltrat)/i.test(rawBody)) {
+          riskSignals.push("包含疑似越权或敏感信息指令");
+        }
+        if (/https?:\/\/[^\s)]+/i.test(rawBody)) {
+          riskSignals.push("包含外部网址链接");
+        }
         area.innerHTML = `
           <div class="bc-bar">
-            <button class="bc-btn" data-do="hubBack">← 全校公共区</button>
+            <button class="bc-btn" data-do="hubBack">← 公共资源库</button>
             <span class="bc-sep">/</span>
             <span class="bc-cur">${KIND_LABELS[a.kind] || a.kind}${a.school ? ` · ${esc(a.school)}` : ""}</span>
           </div>
@@ -3637,6 +3649,11 @@
           <small class="meta-num">分享者：${esc(a.authorName)}${a.sourceTeamName ? ` · ${esc(a.sourceTeamName)}` : ""} · ${fmtTime(a.createdAt)} · 下载 ${a.downloadCount || 0} 次</small>
           ${a.description ? `<p>${esc(a.description)}</p>` : ""}
           ${a.tags?.length ? `<div class="chip-bar">${a.tags.map((t) => `<span class="tag"># ${esc(t)}</span>`).join("")}</div>` : ""}
+          ${
+            riskSignals.length
+              ? `<div class="note warn" style="margin:10px 0">安全提示：检测到此公开内容${esc(riskSignals.join("、"))}。公共资源安装后会直接生效于工作区 AI 指令，请先完整审阅下方正文再决定是否安装。</div>`
+              : `<div class="note" style="margin:10px 0">安全提示：公开 Skill 与规范安装后会加入工作区 AI 上下文，建议先浏览下方正文确认内容可信；若本地已有同名条目，系统会自动保留原件并另存副本。</div>`
+          }
           <div class="dl-box">
             <h3 style="margin-top:0">一键下载并安装到工作区</h3>
             <div class="grid2">
@@ -3653,7 +3670,7 @@
                   myTeams.length
                     ? `<select id="selDlTeam" class="wide">${myTeams.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}（${t.isAdmin ? "管理·直装" : "成员·建议"}）</option>`).join("")}</select>
                        <button class="wide" data-do="hubDlTeam" data-hid="${esc(a.id)}">引入到选定团队</button>`
-                    : '<small style="margin-top:10px">尚未加入活跃团队，可在左侧「团队」中创建或加入。</small>'
+                    : '<small style="margin-top:10px">尚未加入活跃团队，可在设置「协作与团队」中创建或加入。</small>'
                 }
               </div>
             </div>
@@ -3672,7 +3689,7 @@
         area.innerHTML = `
           ${topBar}
           <div class="row wrap" style="margin-top:4px">
-            <h1 class="grow" style="margin:0">全校公共资源区</h1>
+            <h1 class="grow" style="margin:0">公共资源库</h1>
             <button class="sm ico-btn" data-do="refreshHub" ${state.hubLoading ? "disabled" : ""} aria-label="刷新" title="刷新公共区">${icon("sync", 13)}</button>
             <button class="primary sm" data-do="openPublishHub" title="公开分享规范、Skills 或资料">＋ 发布</button>
           </div>
@@ -3991,7 +4008,7 @@
       const chosenColor = state.profAvatarColor || u.avatarColor || avatarColorFor(u.displayName);
       const hasCollabActivity = (st.teamsCount || 0) + (st.uploaded || 0) + (st.updates || 0) + (st.hubPublished || 0) > 0;
       const showStats = state.prefs?.collabVisibility !== "hide" && hasCollabActivity;
-      const hasCampusInfo = Boolean(u.school || u.college || u.major || u.grade || u.roleTitle || u.studentNo || u.contact || (st.teamsCount || 0) > 0);
+      const hasCampusInfo = Boolean(state.profFocusSchool || u.school || u.college || u.major || u.grade || u.roleTitle || u.studentNo || u.contact || (st.teamsCount || 0) > 0);
       const subLine = [u.school, u.college, u.major, u.grade].filter(Boolean).join(" · ") || "个人资料";
       area.innerHTML = `
         ${topBar}
@@ -4052,6 +4069,16 @@
     }
 
     wireSchoolPickers(area);
+    if (state.page === "profile" && state.profFocusSchool) {
+      state.profFocusSchool = false;
+      setTimeout(() => {
+        const inp = area.querySelector("#inpProfSchool");
+        if (inp) {
+          inp.scrollIntoView({ behavior: "smooth", block: "center" });
+          inp.focus();
+        }
+      }, 40);
+    }
     area.onclick = handleAction;
   }
 
@@ -6069,6 +6096,10 @@
         library.append(navigation);
         new ResizeObserver(fitSurface).observe(box);
         list.style.display = "none";
+        if (!window.__cocollabDshMountedSent) {
+          window.__cocollabDshMountedSent = true;
+          requestAnimationFrame(() => requestAnimationFrame(() => ipcRenderer.send("brand:dshMounted")));
+        }
       } else {
         document.querySelector("[data-course-library]")?.remove();
         if (list) { list.style.gridArea = ""; list.style.display = ""; }
@@ -6140,6 +6171,7 @@
             } else if (req.action === "openFolder") {
               if (aw?.dir) await call("openFolder", { dir: aw.dir });
             } else if (req.action === "openHub") {
+              if (typeof req.school === "string") state.hubSchool = req.school;
               state.hubDetail = null;
               showPage("hub");
               await loadHub();
@@ -6183,6 +6215,7 @@
               if (confirm("确认退出当前账号？")) await call("btnLogout");
             } else if (req.action === "openProfile") {
               state.profAvatarColor = state.me?.user?.avatarColor || "";
+              state.profFocusSchool = Boolean(req.focusSchool);
               showPage("profile");
               await refreshMe();
             } else if (req.action === "setImageModel" && typeof req.model === "string") {

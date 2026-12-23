@@ -131,7 +131,20 @@ let dshPort = null;
 let dshReadyUrl = "";
 let dshBootGeneration = 0;
 let dshStarting = false;
+let dshRevealTimer = null;
+let dshModalOpen = false;
 let bootstrapCache = null;
+
+function isSafeExternalUrl(raw) {
+  try {
+    const u = new URL(String(raw || "").trim());
+    if (u.protocol !== "https:" && u.protocol !== "http:") return false;
+    if (u.username || u.password) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function readBrandConfig() {
   return JSON.parse(fs.readFileSync(BRAND_CONFIG_PATH, "utf8"));
@@ -593,6 +606,19 @@ function updateDshViewBounds() {
   });
 }
 
+function revealDshView() {
+  if (dshRevealTimer) {
+    clearTimeout(dshRevealTimer);
+    dshRevealTimer = null;
+  }
+  if (!mainWindow || mainWindow.isDestroyed() || !dshView || !dshReadyUrl) return;
+  updateDshViewBounds();
+  if (!dshModalOpen) {
+    dshView.setVisible(true);
+  }
+  emitDshStatus({ state: "ready", url: dshReadyUrl });
+}
+
 function showDshView(url) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   if (!dshView) {
@@ -603,22 +629,47 @@ function showDshView(url) {
         nodeIntegration: false,
       },
     });
+    if (typeof dshView.setBackgroundColor === "function") {
+      dshView.setBackgroundColor("#121213");
+    }
     dshView.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
-      if (/^https?:\/\//i.test(targetUrl)) {
+      if (isSafeExternalUrl(targetUrl)) {
         shell.openExternal(targetUrl);
       }
       return { action: "deny" };
     });
+    dshView.webContents.on("will-navigate", (event, targetUrl) => {
+      if (targetUrl === "about:blank") return;
+      try {
+        const expectedOrigin = dshReadyUrl ? new URL(dshReadyUrl).origin : "";
+        const nextOrigin = new URL(targetUrl).origin;
+        if (expectedOrigin && nextOrigin === expectedOrigin) return;
+      } catch {}
+      event.preventDefault();
+      if (isSafeExternalUrl(targetUrl)) {
+        shell.openExternal(targetUrl);
+      }
+    });
     mainWindow.contentView.addChildView(dshView);
   }
   updateDshViewBounds();
-  dshView.setVisible(true);
-  if (url && dshView.webContents.getURL() !== url) {
+  const isNewLoad = Boolean(url && dshView.webContents.getURL() !== url);
+  if (isNewLoad) {
+    dshView.setVisible(false);
+    if (dshRevealTimer) clearTimeout(dshRevealTimer);
+    // Keep single seamless shell loading screen until DSH mounts (study.js signals ready) or fallback timer fires
+    dshRevealTimer = setTimeout(revealDshView, 4500);
     dshView.webContents.loadURL(url);
+  } else {
+    revealDshView();
   }
 }
 
 function hideDshView() {
+  if (dshRevealTimer) {
+    clearTimeout(dshRevealTimer);
+    dshRevealTimer = null;
+  }
   if (dshView) {
     dshView.setVisible(false);
     try {
@@ -851,7 +902,6 @@ async function startDshForAccount(account, bootstrap) {
   }
   dshReadyUrl = targetUrl;
   showDshView(dshReadyUrl);
-  emitDshStatus({ state: "ready", url: dshReadyUrl });
   return dshReadyUrl;
 }
 
@@ -912,6 +962,7 @@ function createWindow() {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
     },
   });
 
@@ -935,7 +986,7 @@ function createWindow() {
   mainWindow.on("focus", emitWindowState);
   mainWindow.on("blur", emitWindowState);
   mainWindow.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
-    if (/^https?:\/\//i.test(targetUrl)) {
+    if (isSafeExternalUrl(targetUrl)) {
       shell.openExternal(targetUrl);
     }
     return { action: "deny" };
@@ -1167,13 +1218,20 @@ ipcMain.handle("brand:refreshBalance", async () => {
 });
 
 ipcMain.handle("brand:setModalOpen", async (_event, open) => {
-  if (open) {
+  dshModalOpen = Boolean(open);
+  if (dshModalOpen) {
     if (dshView) dshView.setVisible(false);
   } else if (dshView && dshReadyUrl) {
     updateDshViewBounds();
     dshView.setVisible(true);
   }
   return { ok: true };
+});
+
+ipcMain.on("brand:dshMounted", (event) => {
+  if (dshView && event.sender === dshView.webContents) {
+    revealDshView();
+  }
 });
 
 ipcMain.handle("brand:redeemCode", async (_event, { code, username, password } = {}) => {
@@ -1276,7 +1334,7 @@ ipcMain.handle("brand:logout", async () => {
 });
 
 ipcMain.handle("brand:openExternal", async (_event, url) => {
-  if (typeof url === "string" && /^https?:\/\//i.test(url)) {
+  if (isSafeExternalUrl(url)) {
     await shell.openExternal(url);
   }
 });
