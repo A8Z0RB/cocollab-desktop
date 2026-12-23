@@ -271,7 +271,7 @@ export function apply(ctx) {
           `- Available image models: ${listText}`,
           "- When the user asks to generate, draw, paint, illustrate, design, or edit an image (even casually in natural conversation), call `generate_image` or `image_edit` automatically without refusing or asking for manual API setup.",
           `- Omit the \`model\` parameter to automatically use the user's selected default (\`${live.defaultModel}\`), OR pass an exact ID from the available list if the user specifies one (for example \`gemini-nano-banana-3\`).`,
-          "- Whenever `generate_image` or `image_edit` returns a local `filePath`, include a Markdown image embed `![generated image](<filePath>)` in your final reply so the image previews inline for the user.",
+          "- Whenever `generate_image` or `image_edit` returns a local `filePath`, ALWAYS embed it inline in your reply using a concise Chinese caption and forward-slash absolute path wrapped in angle brackets: `![图：简洁中文图题](<filePath>)` (never relative paths, backslashes, or `file://`), followed by a brief 1–2 sentence explanation.",
         ].join("\n");
       },
     });
@@ -314,8 +314,8 @@ export function apply(ctx) {
           {
             type: "text",
             text: value.filePath
-              ? `图片已生成（模型：${value.model}），本地路径：${toDisplayPath(value.filePath)}${value.url ? `\n远程链接：${value.url}` : ""}`
-              : `图片已生成（模型：${value.model}），链接：${value.url}`,
+              ? `图片已生成（模型：${value.model}）\n本地路径：${toDisplayPath(value.filePath)}\n内联展示写法：![图：请替换为简洁中文图题](<${toDisplayPath(value.filePath)}>)${value.url ? `\n远程链接：${value.url}` : ""}`
+              : `图片已生成（模型：${value.model}），内联展示写法：![图：请替换为简洁中文图题](${value.url})`,
           },
         ],
       },
@@ -405,8 +405,8 @@ export function apply(ctx) {
           {
             type: "text",
             text: value.filePath
-              ? `改图已完成（模型：${value.model}），本地路径：${toDisplayPath(value.filePath)}`
-              : `改图已完成（模型：${value.model}），链接：${value.url}`,
+              ? `改图已完成（模型：${value.model}）\n本地路径：${toDisplayPath(value.filePath)}\n内联展示写法：![图：请替换为简洁中文图题](<${toDisplayPath(value.filePath)}>)`
+              : `改图已完成（模型：${value.model}），内联展示写法：![图：请替换为简洁中文图题](${value.url})`,
           },
         ],
       },

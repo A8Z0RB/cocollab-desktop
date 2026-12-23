@@ -841,3 +841,21 @@ test("local provenance detects modified team assets, protects edits on sync, and
   assert.equal(foundBin.assetId, "asset-cad-1");
   assert.equal(foundBin.revisionId, "rev-cad-v1");
 });
+
+test("official China higher education catalog validates universities & colleges strictly and exposes schoolCatalog IPC", async () => {
+  const {
+    CHINA_UNIVERSITIES,
+    isOfficialChinaSchool,
+    normalizeOfficialSchool,
+    getRawSchoolCatalogRows,
+  } = require(path.join(__dirname, "..", "electron", "china-universities.cjs"));
+
+  assert.ok(CHINA_UNIVERSITIES.length > 3200, "Catalog should contain 3200+ official Chinese universities & colleges");
+  assert.ok(getRawSchoolCatalogRows().length === CHINA_UNIVERSITIES.length);
+  assert.equal(isOfficialChinaSchool("青岛理工大学"), true);
+  assert.equal(isOfficialChinaSchool("中央美术学院"), true);
+  assert.equal(isOfficialChinaSchool("清华大学"), true);
+  assert.equal(normalizeOfficialSchool("中国石油大学(华东)"), "中国石油大学（华东）");
+  assert.equal(isOfficialChinaSchool("随便自己乱写大学"), false);
+  assert.equal(normalizeOfficialSchool("不存在的野鸡学院"), "");
+});

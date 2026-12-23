@@ -605,3 +605,33 @@
 }
 #collabPanel .mapi-table th{color:var(--cc-ink-3);font-weight:600;font-size:11px}
 #collabPanel .mapi-table td.num,#collabPanel .mapi-table th.num{text-align:right;font-variant-numeric:tabular-nums}
+
+/* ---- Strict Searchable China University & College Picker ---- */
+#collabPanel .sp-wrap{position:relative;width:100%}
+#collabPanel .sp-input-row{position:relative;display:flex;align-items:center}
+#collabPanel .sp-input-row input.sp-input{padding-right:32px;width:100%}
+#collabPanel .sp-input-row input.sp-input.is-valid{border-color:rgba(138,180,248,.34)}
+#collabPanel .sp-input-row input.sp-input.is-invalid{border-color:rgba(242,139,130,.55);box-shadow:0 0 0 3px rgba(242,139,130,.12)}
+#collabPanel .sp-clear{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:22px;height:22px;padding:0;border:none;border-radius:6px;background:transparent;color:var(--cc-ink-3);font-size:14px;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
+#collabPanel .sp-clear:hover{background:var(--cc-hover);color:var(--cc-ink)}
+#collabPanel .sp-menu{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:80;max-height:240px;overflow-y:auto;background:var(--cc-surface);border:1px solid var(--cc-hairline-strong);border-radius:var(--cc-r-md);padding:4px;box-shadow:0 16px 40px rgba(0,0,0,.52)}
+#collabPanel .sp-opt{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:7px 10px;border:none;border-radius:var(--cc-r-xs);background:transparent;color:var(--cc-ink);font-size:13px;font-weight:400;text-align:left;cursor:pointer;line-height:1.4}
+#collabPanel .sp-opt:hover,#collabPanel .sp-opt.active{background:var(--cc-elevated)}
+#collabPanel .sp-opt-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#collabPanel .sp-opt-hl{background:transparent;color:var(--cc-blue);font-weight:600}
+#collabPanel .sp-opt-meta{flex:none;font-size:12px;color:var(--cc-ink-3);white-space:nowrap}
+#collabPanel .sp-empty{padding:10px 12px;font-size:12px;color:var(--cc-ink-3);text-align:center}
+#collabPanel .sp-err{margin-top:4px;font-size:12px;color:var(--cc-err);line-height:1.4}
+
+/* ---- macOS / AI Studio Dark Setting Toggle Row ---- */
+#collabPanel .cc-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 14px;margin-top:12px;border-radius:var(--cc-r-sm);background:var(--cc-subtle);border:1px solid var(--cc-hairline);cursor:pointer}
+#collabPanel .cc-toggle-row:hover{border-color:var(--cc-hairline-strong)}
+#collabPanel .cc-toggle-copy{min-width:0;flex:1}
+#collabPanel .cc-toggle-title{display:block;font-size:13px;font-weight:500;color:var(--cc-ink);line-height:1.4}
+#collabPanel .cc-toggle-desc{display:block;margin-top:2px;font-size:12px;color:var(--cc-ink-2);line-height:1.45}
+#collabPanel .cc-switch{position:relative;flex:none;width:38px;height:22px;display:inline-flex;align-items:center}
+#collabPanel .cc-switch input{opacity:0;width:0;height:0;position:absolute;margin:0;padding:0;border:0}
+#collabPanel .cc-switch-track{display:block;width:38px;height:22px;border-radius:999px;background:#3A3A3E;border:1px solid var(--cc-hairline-strong);transition:background-color 160ms var(--cc-ease),border-color 160ms var(--cc-ease);position:relative}
+#collabPanel .cc-switch-track::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#ECECEC;transition:transform 160ms var(--cc-ease)}
+#collabPanel .cc-switch input:checked + .cc-switch-track{background:var(--cc-blue);border-color:var(--cc-blue)}
+#collabPanel .cc-switch input:checked + .cc-switch-track::after{transform:translateX(16px);background:#121213}

@@ -206,6 +206,17 @@ app.whenReady().then(async () => {
           staleDays: 30,
         });
       }
+      if (u.pathname === `/client-api/collab/teams/${teamId}/model-apis` && req.method === "GET") {
+        return ok({ apis: [], limits: { teamDailyRequests: 500, memberDailyRequests: 100, teamMaxConcurrency: 4, maxOutputTokens: 4096 }, usage: null });
+      }
+      if (u.pathname === `/client-api/collab/teams/${teamId}/update` && req.method === "POST") {
+        const parsed = body ? JSON.parse(body) : {};
+        if (typeof parsed.name === "string" && parsed.name.trim()) teamData.name = parsed.name.trim();
+        if (typeof parsed.school === "string") teamData.school = parsed.school.trim();
+        if (typeof parsed.description === "string") teamData.description = parsed.description.trim();
+        if (typeof parsed.discoverable === "boolean") teamData.discoverable = parsed.discoverable;
+        return ok({ team: teamData });
+      }
       if (u.pathname === `/client-api/collab/teams/${teamId}/sync`) {
         return ok({ teamId, teamName: teamData.name, school: teamData.school, revision: teamData.revision, unchanged: false, assets: teamData.assets });
       }
@@ -342,6 +353,53 @@ app.whenReady().then(async () => {
 
   await clickAttr("data-do", "openTeamDetail");
   await delay(400);
+
+  // Verify Team Settings: searchability toggle (discoverable) + strict China university combobox!
+  await clickAttr("data-tab", "settings");
+  await delay(450);
+  await snap("collab-team-settings");
+
+  // Type "中央美术" into school picker -> verify dropdown shows "中央美术学院", capture screenshot, select it, toggle discoverable OFF, and save!
+  {
+    const { root: doc } = await send("DOM.getDocument", { depth: -1, pierce: true });
+    function findId(n, idVal) {
+      if (n.attributes?.some((x, i) => i % 2 === 0 && x === "id" && n.attributes[i + 1] === idVal)) return n;
+      for (const c of [...(n.children || []), ...(n.shadowRoots || [])]) {
+        const hit = findId(c, idVal);
+        if (hit) return hit;
+      }
+    }
+    const schoolInp = findId(doc, "inpTeamEditSchool");
+    assert.ok(schoolInp, "Missing #inpTeamEditSchool in team settings");
+    const discChk = findId(doc, "chkTeamEditDiscoverable");
+    assert.ok(discChk, "Missing #chkTeamEditDiscoverable in team settings");
+
+    const { object: sObj } = await send("DOM.resolveNode", { nodeId: schoolInp.nodeId });
+    await send("Runtime.callFunctionOn", {
+      objectId: sObj.objectId,
+      functionDeclaration: 'function(){this.focus();this.value="中央美术";this.dispatchEvent(new Event("input",{bubbles:true}));}',
+    });
+    await delay(350);
+    await snap("collab-school-picker");
+
+    // Select first matching option via Enter key and toggle discoverable OFF
+    await send("Runtime.callFunctionOn", {
+      objectId: sObj.objectId,
+      functionDeclaration: 'function(){this.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}));}',
+    });
+    await delay(150);
+    const { object: dObj } = await send("DOM.resolveNode", { nodeId: discChk.nodeId });
+    await send("Runtime.callFunctionOn", {
+      objectId: dObj.objectId,
+      functionDeclaration: 'function(){this.checked=false;this.dispatchEvent(new Event("change",{bubbles:true}));}',
+    });
+    await delay(100);
+  }
+  await clickAttr("data-do", "renameTeam");
+  await delay(500);
+  assert.equal(teamData.school, "中央美术学院", "Team school should be updated via China university picker");
+  assert.equal(teamData.discoverable, false, "Team discoverable setting should persist as false");
+
   await clickAttr("data-tab", "assets");
   await delay(300);
 

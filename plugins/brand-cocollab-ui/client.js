@@ -563,6 +563,31 @@ window.__ModuleLoader__.load({
           item.dataset.ccPriceAligned = '1';
         }
         applyHealthDots();
+
+        // 5. Enhance Markdown inline figures with clean auto-captions when descriptive alt text is provided
+        const imgBtns = document.querySelectorAll('[data-message-id] [class*="G5Nw3G_imageButton"]');
+        for (const btn of imgBtns) {
+          if (btn.dataset.ccFigDone === '1') continue;
+          const img = btn.querySelector('img');
+          if (!img) continue;
+          btn.dataset.ccFigDone = '1';
+          const alt = String(img.getAttribute('alt') || '').trim();
+          const isGeneric = !alt || /^(?:image|img|generated image|photo|picture|screenshot|图|图片|\S+\.(?:png|jpe?g|webp|gif|svg))$/i.test(alt);
+          const p = btn.parentElement;
+          const isMultiImgRow = p && p.querySelectorAll('[class*="G5Nw3G_imageButton"]').length > 1;
+          if (isMultiImgRow && p) p.classList.add('cc-fig-row');
+          if (!isGeneric && !isMultiImgRow) {
+            const nextEl = btn.nextElementSibling || p?.nextElementSibling;
+            const nextText = (nextEl?.textContent || '').trim();
+            const alreadyCaptioned = nextEl && (nextEl.classList?.contains('cc-fig-cap') || (nextText.length <= 80 && /^(?:图\s*\d+|figure\s*\d+|fig\.\s*\d+)/i.test(nextText)));
+            if (!alreadyCaptioned) {
+              const cap = document.createElement('span');
+              cap.className = 'cc-fig-cap';
+              cap.textContent = alt;
+              btn.insertAdjacentElement('afterend', cap);
+            }
+          }
+        }
       };
 
       scrub();
@@ -1527,6 +1552,117 @@ window.__ModuleLoader__.load({
             box-shadow:
               0 12px 38px rgba(0, 0, 0, 0.42),
               0 0 0 3px rgba(138, 180, 248, 0.10) !important;
+          }
+
+          /* ---- Standardized Editorial Rich Text & Image Output (Pure Graphite Dark) ---- */
+          [data-message-id] [class*="G5Nw3G_markdown"] {
+            color: #ECECEC;
+            line-height: 1.65;
+          }
+          [data-message-id] [class*="G5Nw3G_markdown"] h1,
+          [data-message-id] [class*="G5Nw3G_markdown"] h2,
+          [data-message-id] [class*="G5Nw3G_markdown"] h3,
+          [data-message-id] [class*="G5Nw3G_markdown"] h4 {
+            color: #ECECEC;
+            font-weight: 600;
+            letter-spacing: -0.015em;
+            margin-top: 1.25em;
+            margin-bottom: 0.5em;
+            line-height: 1.35;
+          }
+          [data-message-id] [class*="G5Nw3G_markdown"] h1 { font-size: 16px; }
+          [data-message-id] [class*="G5Nw3G_markdown"] h2 { font-size: 14px; padding-bottom: 4px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+          [data-message-id] [class*="G5Nw3G_markdown"] h3 { font-size: 13px; }
+          [data-message-id] [class*="G5Nw3G_markdown"] blockquote {
+            margin: 12px 0;
+            padding: 8px 14px;
+            background: #1C1C1E;
+            border-left: 2px solid #8AB4F8;
+            border-radius: 0 8px 8px 0;
+            color: #D0D0D4;
+          }
+          [data-message-id] [class*="G5Nw3G_markdown"] table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 12px 0;
+            font-size: 13px;
+            font-variant-numeric: tabular-nums;
+            background: #1C1C1E;
+            border: 1px solid rgba(255, 255, 255, 0.09);
+            border-radius: 10px;
+            overflow: hidden;
+          }
+          [data-message-id] [class*="G5Nw3G_markdown"] th {
+            background: #242426;
+            color: #ECECEC;
+            font-weight: 600;
+            text-align: left;
+            padding: 8px 12px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+          }
+          [data-message-id] [class*="G5Nw3G_markdown"] td {
+            padding: 7px 12px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+            color: #D8D8DC;
+          }
+          [data-message-id] [class*="G5Nw3G_markdown"] tr:last-child td {
+            border-bottom: none;
+          }
+          [data-message-id] [class*="G5Nw3G_imageButton"] {
+            display: block !important;
+            width: fit-content;
+            max-width: 100%;
+            margin: 10px 0 4px !important;
+            padding: 4px !important;
+            border-radius: 12px !important;
+            background: #1C1C1E !important;
+            border: 1px solid rgba(255, 255, 255, 0.10) !important;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+            overflow: hidden;
+            transition: border-color 160ms var(--cc-ease-gemini), box-shadow 160ms var(--cc-ease-gemini) !important;
+          }
+          [data-message-id] [class*="G5Nw3G_imageButton"]:hover {
+            border-color: rgba(138, 180, 248, 0.42) !important;
+            box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+          }
+          [data-message-id] [class*="G5Nw3G_imageButton"] [class*="G5Nw3G_image"] {
+            border-radius: 8px !important;
+            max-width: min(100%, 620px) !important;
+            max-height: 420px !important;
+            background: #181818;
+          }
+          [data-message-id] p.cc-fig-row {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: flex-start;
+            gap: 10px;
+            margin: 10px 0;
+          }
+          [data-message-id] p.cc-fig-row [class*="G5Nw3G_imageButton"] {
+            margin: 0 !important;
+          }
+          [data-message-id] p.cc-fig-row [class*="G5Nw3G_imageButton"] [class*="G5Nw3G_image"] {
+            max-width: 300px !important;
+            max-height: 260px !important;
+          }
+          [data-message-id] .cc-fig-cap {
+            display: block;
+            margin: 4px 0 12px 2px;
+            font-size: 12px;
+            line-height: 1.45;
+            color: #9E9E9E;
+          }
+          [data-message-id] [class*="G5Nw3G_imageAlt"] {
+            display: inline-flex;
+            align-items: center;
+            padding: 4px 10px;
+            margin: 4px 0;
+            border-radius: 8px;
+            background: #1C1C1E;
+            border: 1px dashed rgba(255, 255, 255, 0.14);
+            color: #9E9E9E !important;
+            font-style: normal !important;
+            font-size: 12px;
           }
 
           /* ---- Message Turns, Cards, Popovers & Modals ---- */

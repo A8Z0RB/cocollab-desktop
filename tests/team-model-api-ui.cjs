@@ -290,7 +290,7 @@ app.whenReady().then(async () => {
       "Content-Type": "application/json",
       "X-Cocollab-User": encodeURIComponent("Alice"),
     },
-    body: JSON.stringify({ name: "数模队", school: "测试大学", description: "竞赛建模团队" }),
+    body: JSON.stringify({ name: "数模队", school: "青岛理工大学", description: "竞赛建模团队" }),
   });
   const teamId = (await createTeamResp.json()).data.team.id;
 

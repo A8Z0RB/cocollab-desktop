@@ -263,6 +263,265 @@
   let loading = null;
   let noticeTimer = null;
 
+  // ---- Official China Higher Education Institutions Catalog (教育部全国高校名单) ----
+  let schoolCatalog = null;
+  let schoolCanonMap = null;
+  let schoolCatalogPromise = null;
+
+  function canonSchoolKey(str) {
+    return String(str || "").trim().replace(/\(/g, "（").replace(/\)/g, "）").replace(/\s+/g, "");
+  }
+
+  async function ensureSchoolCatalog() {
+    if (schoolCatalog) return schoolCatalog;
+    if (!schoolCatalogPromise) {
+      schoolCatalogPromise = call("schoolCatalog")
+        .then((rows) => {
+          const list = Array.isArray(rows) ? rows : [];
+          const map = new Map();
+          const parsed = list.map((r) => {
+            const name = String(r[0] || "");
+            const item = {
+              name,
+              province: String(r[1] || ""),
+              city: String(r[2] || ""),
+              level: String(r[3] || ""),
+              py: String(r[4] || "").toLowerCase(),
+              aliases: String(r[5] || ""),
+            };
+            map.set(canonSchoolKey(name), name);
+            return item;
+          });
+          schoolCatalog = parsed;
+          schoolCanonMap = map;
+          return parsed;
+        })
+        .catch(() => {
+          schoolCatalogPromise = null;
+          return [];
+        });
+    }
+    return schoolCatalogPromise;
+  }
+
+  function normalizeCatalogSchool(raw) {
+    const key = canonSchoolKey(raw);
+    if (!key || !schoolCanonMap) return "";
+    return schoolCanonMap.get(key) || "";
+  }
+
+  function searchCatalogSchools(query = "", limit = 40) {
+    const list = schoolCatalog || [];
+    const q = String(query || "").trim().toLowerCase();
+    if (!q) return list.slice(0, limit);
+    const scored = [];
+    for (const item of list) {
+      const nameL = item.name.toLowerCase();
+      const aliasL = item.aliases.toLowerCase();
+      let score = 0;
+      if (nameL === q) score = 1000;
+      else if (aliasL && aliasL.split(/\s+/).includes(q)) score = 950;
+      else if (nameL.startsWith(q)) score = 850;
+      else if (item.py && item.py === q) score = 820;
+      else if (item.py && item.py.startsWith(q)) score = 760;
+      else if (nameL.includes(q)) score = 680 - nameL.indexOf(q);
+      else if (aliasL && aliasL.includes(q)) score = 640;
+      else if (item.py && item.py.includes(q)) score = 520;
+      else if (item.province.toLowerCase().includes(q) || item.city.toLowerCase().includes(q)) score = 400;
+      else continue;
+      if (item.level === "本科") score += 20;
+      scored.push({ score, item });
+    }
+    scored.sort((a, b) => b.score - a.score || a.item.name.length - b.item.name.length);
+    return scored.slice(0, limit).map((x) => x.item);
+  }
+
+  function highlightMatch(text, query) {
+    const q = String(query || "").trim();
+    if (!q) return esc(text);
+    const idx = text.toLowerCase().indexOf(q.toLowerCase());
+    if (idx < 0) return esc(text);
+    return `${esc(text.slice(0, idx))}<mark class="sp-opt-hl">${esc(text.slice(idx, idx + q.length))}</mark>${esc(text.slice(idx + q.length))}`;
+  }
+
+  function schoolPickerHtml(inputId, value = "", placeholder = "输入大学或学院名称、简称或拼音搜索并选择…") {
+    const initVal = String(value || "").trim();
+    return `<div class="sp-wrap" data-school-picker>
+      <div class="sp-input-row">
+        <input id="${esc(inputId)}" class="sp-input" type="text" autocomplete="off" maxlength="40" value="${esc(initVal)}" data-canonical-school="${esc(initVal)}" placeholder="${esc(placeholder)}">
+        <button type="button" class="sp-clear" data-sp-clear title="清空学校" aria-label="清空学校" ${initVal ? "" : "hidden"}>×</button>
+      </div>
+      <div class="sp-menu" data-sp-menu hidden></div>
+      <div class="sp-err" data-sp-err hidden></div>
+    </div>`;
+  }
+
+  function wireSchoolPickers(root) {
+    if (!root) return;
+    const wraps = root.querySelectorAll("[data-school-picker]");
+    if (!wraps.length) return;
+    ensureSchoolCatalog();
+
+    for (const wrap of wraps) {
+      const inp = wrap.querySelector("input.sp-input");
+      const menu = wrap.querySelector("[data-sp-menu]");
+      const errEl = wrap.querySelector("[data-sp-err]");
+      const clearBtn = wrap.querySelector("[data-sp-clear]");
+      if (!inp || !menu) continue;
+
+      let activeIdx = 0;
+      let currentItems = [];
+
+      const setError = (msg) => {
+        if (!errEl) return;
+        if (msg) {
+          errEl.textContent = msg;
+          errEl.hidden = false;
+          inp.classList.add("is-invalid");
+          inp.classList.remove("is-valid");
+        } else {
+          errEl.textContent = "";
+          errEl.hidden = true;
+          inp.classList.remove("is-invalid");
+        }
+      };
+
+      const syncClearBtn = () => {
+        if (clearBtn) clearBtn.hidden = !inp.value.trim();
+      };
+
+      const commitSelection = (schoolName) => {
+        inp.value = schoolName;
+        inp.dataset.canonicalSchool = schoolName;
+        menu.hidden = true;
+        setError("");
+        inp.classList.toggle("is-valid", Boolean(schoolName));
+        syncClearBtn();
+      };
+
+      const renderMenu = async () => {
+        await ensureSchoolCatalog();
+        const q = inp.value.trim();
+        currentItems = searchCatalogSchools(q, 40);
+        activeIdx = 0;
+        if (!currentItems.length) {
+          menu.innerHTML = '<div class="sp-empty">未匹配到中国高校库中的院校，请核对名称后重试</div>';
+        } else {
+          menu.innerHTML = currentItems
+            .map((it, i) => {
+              const loc = it.city && it.city !== it.province ? `${it.province} · ${it.city}` : it.province;
+              const meta = [loc, it.level].filter(Boolean).join(" · ");
+              return `<button type="button" class="sp-opt ${i === 0 ? "active" : ""}" data-sp-idx="${i}">
+                <span class="sp-opt-name">${highlightMatch(it.name, q)}</span>
+                <span class="sp-opt-meta">${esc(meta)}</span>
+              </button>`;
+            })
+            .join("");
+        }
+        menu.hidden = false;
+      };
+
+      const updateActive = (nextIdx) => {
+        if (!currentItems.length) return;
+        activeIdx = (nextIdx + currentItems.length) % currentItems.length;
+        const btns = menu.querySelectorAll(".sp-opt");
+        btns.forEach((btn, i) => btn.classList.toggle("active", i === activeIdx));
+        btns[activeIdx]?.scrollIntoView({ block: "nearest" });
+      };
+
+      inp.addEventListener("focus", () => { renderMenu(); });
+      inp.addEventListener("input", () => {
+        const canonical = normalizeCatalogSchool(inp.value);
+        inp.dataset.canonicalSchool = canonical;
+        inp.classList.toggle("is-valid", Boolean(canonical));
+        setError("");
+        syncClearBtn();
+        renderMenu();
+      });
+      inp.addEventListener("keydown", (ev) => {
+        if (menu.hidden && (ev.key === "ArrowDown" || ev.key === "ArrowUp")) {
+          ev.preventDefault();
+          renderMenu();
+          return;
+        }
+        if (menu.hidden) return;
+        if (ev.key === "ArrowDown") { ev.preventDefault(); updateActive(activeIdx + 1); }
+        else if (ev.key === "ArrowUp") { ev.preventDefault(); updateActive(activeIdx - 1); }
+        else if (ev.key === "Enter") {
+          if (currentItems[activeIdx]) {
+            ev.preventDefault();
+            commitSelection(currentItems[activeIdx].name);
+          }
+        } else if (ev.key === "Escape") {
+          ev.preventDefault();
+          menu.hidden = true;
+        }
+      });
+      inp.addEventListener("blur", () => {
+        setTimeout(() => {
+          menu.hidden = true;
+          const raw = inp.value.trim();
+          if (!raw) {
+            inp.dataset.canonicalSchool = "";
+            inp.classList.remove("is-valid");
+            setError("");
+            syncClearBtn();
+            return;
+          }
+          const canonical = normalizeCatalogSchool(raw);
+          if (canonical) {
+            commitSelection(canonical);
+          } else {
+            inp.dataset.canonicalSchool = "";
+            setError("请从列表中点击选择中国高校库内的正规院校，不支持自定义填写");
+          }
+        }, 120);
+      });
+
+      menu.addEventListener("mousedown", (ev) => {
+        const opt = ev.target.closest("[data-sp-idx]");
+        if (!opt) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        const item = currentItems[Number(opt.dataset.spIdx)];
+        if (item) commitSelection(item.name);
+      });
+
+      if (clearBtn) {
+        clearBtn.addEventListener("mousedown", (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          commitSelection("");
+          inp.focus();
+        });
+      }
+    }
+  }
+
+  async function readStrictSchoolInput(container, selector) {
+    const inp = container?.querySelector(selector);
+    if (!inp) return { ok: true, value: "" };
+    const raw = inp.value.trim();
+    if (!raw) return { ok: true, value: "" };
+    await ensureSchoolCatalog();
+    const canonical = normalizeCatalogSchool(raw);
+    if (!canonical) {
+      const wrap = inp.closest("[data-school-picker]");
+      const errEl = wrap?.querySelector("[data-sp-err]");
+      if (errEl) {
+        errEl.textContent = "请从列表中点击选择中国高校库内的正规院校，不支持自定义填写";
+        errEl.hidden = false;
+      }
+      inp.classList.add("is-invalid");
+      inp.focus();
+      notice("请从中国高校库中搜索并点击选择正规大学或学院，不支持自定义填写");
+      return { ok: false, value: "" };
+    }
+    inp.value = canonical;
+    inp.dataset.canonicalSchool = canonical;
+    return { ok: true, value: canonical };
+  }
+
   const state = {
     sidebarMode: "personal",
     showArchivedSidebar: false,
@@ -694,6 +953,7 @@
           state.me = res.me || null;
           state.meError = res.meError || "";
           if (state.me?.user?.school && !state.hubSchool) state.hubSchool = state.me.user.school;
+          ensureSchoolCatalog().catch(() => {});
           renderNav();
           if (typeof refreshSidebarAccount === "function") refreshSidebarAccount();
           if (state.page) renderPage();
@@ -3042,13 +3302,38 @@
             ${
               isOwner && !t.archived
                 ? `<div class="card">
-                    <h3 style="margin-top:0">团队基本信息</h3>
-                    <div class="row wrap" style="gap:8px">
-                      <input id="inpRenameTeam" class="grow" maxlength="60" value="${esc(t.name)}" placeholder="团队名称">
-                      <button class="sm primary" data-do="renameTeam" data-tid="${esc(t.id)}">保存团队名称</button>
+                    <h3 style="margin-top:0">团队基本信息与可见性</h3>
+                    <div class="grid2" style="margin-top:8px">
+                      <label class="field" style="margin:0">团队名称
+                        <input id="inpRenameTeam" maxlength="60" value="${esc(t.name)}" placeholder="团队名称">
+                      </label>
+                      <label class="field" style="margin:0">所属学校（选填）
+                        ${schoolPickerHtml("inpTeamEditSchool", t.school || "", "搜索并选择中国大学 / 学院…")}
+                      </label>
+                    </div>
+                    <label class="field" style="margin-top:10px">团队简介（选填）
+                      <textarea id="inpTeamEditDesc" rows="2" maxlength="300" placeholder="说明研究方向、课程或共享规范…">${esc(t.description || "")}</textarea>
+                    </label>
+                    <label class="cc-toggle-row" for="chkTeamEditDiscoverable">
+                      <span class="cc-toggle-copy">
+                        <span class="cc-toggle-title">允许被搜索到</span>
+                        <span class="cc-toggle-desc">开启后同学可按团队名或学校搜到并申请加入；关闭后仅支持 8 位邀请码加入</span>
+                      </span>
+                      <span class="cc-switch">
+                        <input type="checkbox" id="chkTeamEditDiscoverable" ${t.discoverable !== false ? "checked" : ""}>
+                        <span class="cc-switch-track"></span>
+                      </span>
+                    </label>
+                    <div class="row wrap" style="margin-top:12px">
+                      <button class="sm primary" data-do="renameTeam" data-tid="${esc(t.id)}">保存团队设置</button>
                     </div>
                   </div>`
-                : ""
+                : `<div class="card">
+                    <div class="row wrap">
+                      <span class="grow" style="font-size:13px;color:var(--cc-ink-2)">搜索可见性：${t.discoverable !== false ? "允许被其他同学搜索并申请加入" : "已关闭搜索（仅支持邀请码加入）"}</span>
+                      ${t.school ? `<span class="badge muted">${esc(t.school)}</span>` : ""}
+                    </div>
+                  </div>`
             }
             ${
               t.isAdmin && !t.archived
@@ -3056,7 +3341,7 @@
                     <h3 style="margin-top:0">团队 8 位邀请码（成员输入即可直接加入）</h3>
                     <div class="invite-box">
                       <span class="invite-code grow">${esc(t.inviteCode || "")}</span>
-                      <button class="sm primary" data-do="copyInvite" data-code="${esc(t.inviteCode || "")}">复制邀请码</button>
+                      <button class="sm" data-do="copyInvite" data-code="${esc(t.inviteCode || "")}">复制邀请码</button>
                       <button class="sm" data-do="resetInvite" data-tid="${esc(t.id)}">重置邀请码</button>
                     </div>
                   </div>`
@@ -3224,9 +3509,18 @@
                 }`
               : `<div class="card white">
                   <label class="field">团队名称<input id="inpTeamName" maxlength="60" placeholder="例如：智能制造课题组 / 2026国赛建模一队"></label>
-                  <label class="field">所属学校（选填）<input id="inpTeamSchool" maxlength="40" value="${esc(state.me?.user?.school || "")}" placeholder="例如：青岛理工大学"></label>
+                  <label class="field">所属学校（选填）${schoolPickerHtml("inpTeamSchool", state.me?.user?.school || "", "输入大学或学院名、简称或拼音搜索并选择…")}</label>
                   <label class="field">团队简介（选填）<textarea id="inpTeamDesc" rows="3" maxlength="300" placeholder="说明研究方向、课程或计划共用的方法与规范…"></textarea></label>
-                  <label class="row" style="margin:10px 0"><input type="checkbox" id="chkDiscoverable" checked><span>允许同学搜索团队名提交加入申请（同时支持邀请码直进）</span></label>
+                  <label class="cc-toggle-row" for="chkDiscoverable" style="margin-bottom:12px">
+                    <span class="cc-toggle-copy">
+                      <span class="cc-toggle-title">允许被搜索到</span>
+                      <span class="cc-toggle-desc">允许同学搜索团队名提交加入申请（同时支持 8 位邀请码直进）</span>
+                    </span>
+                    <span class="cc-switch">
+                      <input type="checkbox" id="chkDiscoverable" checked>
+                      <span class="cc-switch-track"></span>
+                    </span>
+                  </label>
                   <button class="primary" data-do="doCreateTeam">创建团队</button>
                 </div>`
         }
@@ -3405,7 +3699,7 @@
           }`;
           })()}
           <label class="field">标题<input id="edTitle" maxlength="80" value="${esc(a.title || "")}" placeholder="例如：课题组论文格式规范 / 文献精读三步法 / 国赛数据集网盘"></label>
-          ${ed.mode === "hub_publish" ? `<label class="field">所属学校<input id="edSchool" maxlength="40" value="${esc(ed.school || state.me?.user?.school || "")}" placeholder="例如：青岛理工大学"></label>` : ""}
+          ${ed.mode === "hub_publish" ? `<label class="field">所属学校${schoolPickerHtml("edSchool", ed.school || state.me?.user?.school || "", "输入大学或学院名搜索并选择…")}</label>` : ""}
           <div id="edLinkFields" style="display:${a.kind === "link" ? "block" : "none"}">
             <div class="grid2">
               <label class="field" style="margin:0">外链网址（https:// 开头）<input id="edLinkUrl" maxlength="1000" value="${esc(a.linkMeta?.url || "")}" placeholder="粘贴飞书、腾讯文档、夸克/百度/校园网盘分享链接"></label>
@@ -3638,7 +3932,7 @@
               <input id="inpProfRoleTitle" list="roleTitleList" maxlength="24" value="${esc(u.roleTitle || "")}" placeholder="如：本科生 / 硕士研究生 / 导师">
               <datalist id="roleTitleList">${ROLE_TITLE_PRESETS.map((r) => `<option value="${esc(r)}">`).join("")}</datalist>
             </label>
-            <label class="field" style="margin:0">所在学校<input id="inpProfSchool" maxlength="40" value="${esc(u.school || "")}" placeholder="例如：青岛理工大学"></label>
+            <label class="field" style="margin:0">所在学校${schoolPickerHtml("inpProfSchool", u.school || "", "输入大学或学院名、简称或拼音搜索并选择…")}</label>
             <label class="field" style="margin:0">学院 / 系别<input id="inpProfCollege" maxlength="40" value="${esc(u.college || "")}" placeholder="例如：建筑与城乡规划学院"></label>
             <label class="field" style="margin:0">专业 / 研究方向<input id="inpProfMajor" maxlength="40" value="${esc(u.major || "")}" placeholder="例如：建筑学 / 城市更新"></label>
             <label class="field" style="margin:0">年级 / 届别<input id="inpProfGrade" maxlength="20" value="${esc(u.grade || "")}" placeholder="例如：2023级 / 研二 / 教研室"></label>
@@ -3654,6 +3948,7 @@
       `;
     }
 
+    wireSchoolPickers(area);
     area.onclick = handleAction;
   }
 
@@ -4533,8 +4828,15 @@
           const area = b.closest(".page");
           const name = area?.querySelector("#inpRenameTeam")?.value.trim() || "";
           if (!name) return notice("团队名称不能为空");
+          const schoolRes = await readStrictSchoolInput(area, "#inpTeamEditSchool");
+          if (!schoolRes.ok) return;
+          const descriptionEl = area?.querySelector("#inpTeamEditDesc");
+          const discEl = area?.querySelector("#chkTeamEditDiscoverable");
+          const payload = { teamId: b.dataset.tid, name, school: schoolRes.value };
+          if (descriptionEl) payload.description = descriptionEl.value.trim();
+          if (discEl) payload.discoverable = Boolean(discEl.checked);
           b.disabled = true;
-          const res = await call("collabUpdateTeam", { teamId: b.dataset.tid, name });
+          const res = await call("collabUpdateTeam", payload);
           b.disabled = false;
           if (res?.error) return notice(res.error);
           for (const w of state.workspaces) {
@@ -4543,7 +4845,7 @@
           await loadTeamDetail(b.dataset.tid);
           await refreshMe();
           notifyTeamModelsContext(activeWorkspace(), true);
-          notice(`团队名称已更新为「${name}」（模型选中项已自动保留）`);
+          notice("团队设置已保存");
           return;
         }
         case "openAddModelApi": {
@@ -4882,7 +5184,9 @@
         case "doCreateTeam": {
           const area = b.closest(".page");
           const name = area.querySelector("#inpTeamName")?.value.trim() || "";
-          const school = area.querySelector("#inpTeamSchool")?.value.trim() || "";
+          const schoolRes = await readStrictSchoolInput(area, "#inpTeamSchool");
+          if (!schoolRes.ok) return;
+          const school = schoolRes.value;
           const description = area.querySelector("#inpTeamDesc")?.value.trim() || "";
           const discoverable = area.querySelector("#chkDiscoverable")?.checked !== false;
           if (!name) return notice("请填写团队名称");
@@ -5429,7 +5733,9 @@
             notice("已提交给导师/管理员审阅"); state.teamTab = "submissions"; showPage("teamDetail"); await loadTeamDetail(targetTeamId);
           } else if (ed.mode === "hub_publish") {
             if (!area.querySelector("#edPrivacy")?.checked) { b.disabled = false; return notice("请先勾选隐私与公开发布确认"); }
-            const school = area.querySelector("#edSchool")?.value.trim() || "";
+            const schoolRes = await readStrictSchoolInput(area, "#edSchool");
+            if (!schoolRes.ok) { b.disabled = false; return; }
+            const school = schoolRes.value;
             const res = await call("collabHubPublish", { asset: { kind, title, description, tags, content, school, sourceTeamName: ed.sourceTeamName || "" } });
             b.disabled = false;
             if (res?.error) return notice(res.error);
@@ -5505,7 +5811,9 @@
           const area = b.closest(".page");
           const displayName = area.querySelector("#inpProfName")?.value.trim() || "";
           const roleTitle = area.querySelector("#inpProfRoleTitle")?.value.trim() || "";
-          const school = area.querySelector("#inpProfSchool")?.value.trim() || "";
+          const schoolRes = await readStrictSchoolInput(area, "#inpProfSchool");
+          if (!schoolRes.ok) return;
+          const school = schoolRes.value;
           const college = area.querySelector("#inpProfCollege")?.value.trim() || "";
           const major = area.querySelector("#inpProfMajor")?.value.trim() || "";
           const grade = area.querySelector("#inpProfGrade")?.value.trim() || "";

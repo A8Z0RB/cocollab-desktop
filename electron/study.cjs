@@ -38,6 +38,7 @@ const {
   buildAssetFormatPrompt,
   parseNormalizedAssetJson,
 } = require("./workspace-sync.cjs");
+const { getRawSchoolCatalogRows } = require("./china-universities.cjs");
 
 function owner(account) {
   if (!account?.apiKey) return null;
@@ -503,6 +504,7 @@ function registerStudy({
     if (!sender || sender !== chatOf() || senderFrame !== sender.mainFrame) throw Error("无效窗口");
     const shell = windowOf()?.webContents;
     if (action === "style") return fs.readFileSync(path.join(__dirname, "study.css"), "utf8");
+    if (action === "schoolCatalog") return getRawSchoolCatalogRows();
     if (action === "profile") return shell.executeJavaScript("window.desktopControls.profile()");
     if (["btnLogout", "btnTopup", "btnRefresh"].includes(action)) {
       return shell.executeJavaScript("window.desktopControls.run(" + JSON.stringify(action) + ")");
