@@ -6032,12 +6032,7 @@
       } else {
         await initData();
         const aw = activeWorkspace();
-        menu.innerHTML = `<small>${esc(aw ? (aw.scope === "team" ? `${aw.teamName} / ${aw.name}` : aw.name) : "当前工作区")}</small><button data-act="wsAssets">工作区资料</button>${aw?.scope === "team" ? '<button data-act="syncNow">同步团队更新</button>' : ""}<hr><small>默认生图模型</small><select aria-label="默认生图模型">${(p.models || []).map(([v, l]) => `<option value="${esc(v)}" ${v === p.image ? "selected" : ""}>${esc(l)}</option>`).join("")}</select><hr><button data-act="openSettings">偏好与账号设置</button>`;
-        menu.querySelector("select").onchange = async (ev) => {
-          if (!ev.isTrusted) return;
-          await call("image", { model: ev.target.value });
-          if (typeof refreshSidebarAccount === "function") refreshSidebarAccount(true);
-        };
+        menu.innerHTML = `<small>${esc(aw ? (aw.scope === "team" ? `${aw.teamName} / ${aw.name}` : aw.name) : "当前工作区")}</small><button data-act="wsAssets">工作区资料</button>${aw?.scope === "team" ? '<button data-act="syncNow">同步团队更新</button>' : ""}<hr><button data-act="openSettings">偏好与账号设置</button>`;
       }
       menu.onclick = async (ev) => {
         const act = ev.target.dataset.act;

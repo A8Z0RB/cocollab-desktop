@@ -243,7 +243,27 @@ app.whenReady().then(async () => {
   fixture.gatewayOrigin = "http://127.0.0.1:" + gateway.address().port;
 
   const url = await startDsh();
-  ipcMain.handle("brand:getState", () => ({ brandName: "Cocollab", account: { username: "Alice" }, dshUrl: url }));
+  let lastSelectedImageModel = "gemini-nano-banana-3";
+  ipcMain.handle("brand:getState", () => ({
+    brandName: "Cocollab",
+    account: { username: "Alice", preferredImageModel: lastSelectedImageModel },
+    dshUrl: url,
+    bootstrap: {
+      brandName: "Cocollab",
+      models: {
+        ...models,
+        defaultImage: "gemini-nano-banana-3",
+        image: [
+          { id: "gemini-nano-banana-3", label: "gemini-nano-banana-3 · 约¥0.44/张" },
+          { id: "gpt-image-1.5", label: "gpt-image-1.5 · 约¥0.28/张" },
+        ],
+      },
+    },
+  }));
+  ipcMain.handle("brand:setImageModel", (_ev, modelId) => {
+    lastSelectedImageModel = String(modelId || "");
+    return { ok: true, model: lastSelectedImageModel };
+  });
   ipcMain.handle("brand:getCuaState", () => null);
   shell = new BrowserWindow({ show: false, webPreferences: { preload: path.join(root, "preload.cjs") } });
   await shell.loadFile(path.join(root, "shell.html"));
@@ -331,6 +351,26 @@ app.whenReady().then(async () => {
   await snap("collab-top-dock-assets");
   await clickAttr("data-cc-dock-assets", "");
   await delay(200);
+
+  // Open composer Model Menu and verify native 生图模型 option & submenu pane switching!
+  const openedModelMenu = await run(`(() => {
+    const comp = document.querySelector('[data-composer-card]') || document;
+    const btn = Array.from(comp.querySelectorAll('button[aria-haspopup="menu"]')).find((b) => !b.closest('[data-cc-cua-pill]') && (b.textContent || '').trim());
+    if (!btn) return false;
+    btn.click();
+    return true;
+  })()`);
+  assert.equal(openedModelMenu, true, "Composer model menu trigger must exist");
+  await delay(400);
+  await snap("collab-model-menu");
+  const hasImgOpt = await run(`Boolean(document.querySelector('[data-cc-img-model-opt]'))`);
+  assert.equal(hasImgOpt, true, "Composer model menu must include 生图模型 option");
+  await clickAttr("data-cc-img-model-opt", "");
+  await delay(350);
+  await snap("collab-image-model-pane");
+  await clickAttr("data-cc-img-model-choice", "gpt-image-1.5");
+  await delay(450);
+  assert.equal(lastSelectedImageModel, "gpt-image-1.5", "Clicking image model choice in model menu must switch default image model");
 
   await clickAttr("data-cc-account-trigger", "");
   await delay(300);

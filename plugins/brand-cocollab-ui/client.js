@@ -356,6 +356,7 @@ window.__ModuleLoader__.load({
       const applyHealthDots = () => {
         const menuItems = document.querySelectorAll('[data-model-menu] [role="menuitemradio"]');
         for (const item of menuItems) {
+          if (item.hasAttribute('data-cc-img-model-choice')) continue;
           const provId = item.querySelector('[data-provider-id]')?.dataset.providerId || '';
           const nameEl = item.querySelector('.cc-model-name');
           if (provId.startsWith('teamapi-')) {
@@ -409,7 +410,7 @@ window.__ModuleLoader__.load({
         }
 
         const isProtected = (el) =>
-          Boolean(el.closest('[data-message-id], [data-model-menu], [data-provider-id], [data-model-id], [data-cc-team-dock], [data-cc-unified-footer], [data-cc-account-popover], [data-cc-settings-section], [data-cc-top-dock], [data-cc-dock-popover], [role="menuitemradio"], [role="listbox"], .markdown, pre, code, [contenteditable="true"], textarea, input'));
+          Boolean(el.closest('[data-message-id], [data-model-menu], [data-provider-id], [data-model-id], [data-cc-team-dock], [data-cc-unified-footer], [data-cc-account-popover], [data-cc-settings-section], [data-cc-top-dock], [data-cc-dock-popover], [data-cc-img-model-opt], [data-cc-img-model-pane], [role="menuitemradio"], [role="listbox"], .markdown, pre, code, [contenteditable="true"], textarea, input'));
 
         // 1. Hide unwanted menu items, buttons, tabs, and mode options
         const actionNodes = document.body.querySelectorAll('[role="menuitem"], [role="option"], [role="tab"], button, a');
@@ -1991,7 +1992,111 @@ window.__ModuleLoader__.load({
         });
       }
 
+      function formatImageModelParts(id, label) {
+        const raw = String(label || id || '').trim();
+        const idx = raw.indexOf(' · ');
+        if (idx > 0) {
+          return { name: raw.slice(0, idx).trim(), meta: raw.slice(idx + 3).trim() };
+        }
+        return { name: raw, meta: '' };
+      }
+
+      function ImageModelMenuOption({ openPane, locked }) {
+        const acct = React.useSyncExternalStore(subscribeAccount, getAccountSnapshot);
+        React.useEffect(() => {
+          if (!acct.imageModels || acct.imageModels.length === 0) {
+            document.dispatchEvent(new CustomEvent('collab:requestAccount'));
+          }
+        }, []);
+
+        const models = Array.isArray(acct.imageModels) ? acct.imageModels : [];
+        const currentId = acct.imageModel || models[0]?.[0] || '';
+        const matched = models.find(([v]) => v === currentId);
+        const displayLabel = matched ? matched[1] : (currentId || '默认');
+
+        return jsxs('button', {
+          type: 'button',
+          role: 'menuitem',
+          className: 'cc-img-menu-opt',
+          'data-cc-img-model-opt': '',
+          'data-model-menu-pane': 'cocollab-image-model',
+          disabled: Boolean(locked),
+          title: `默认生图模型：${displayLabel}`,
+          onClick: () => openPane?.({ key: 'cocollab-image-model', title: '生图模型' }),
+          children: [
+            jsx('span', { className: 'cc-img-menu-lbl', children: '生图模型' }),
+            jsx('span', { className: 'cc-img-menu-val', children: displayLabel }),
+            ccIconSvg(['M9 6l6 6-6 6'], 12),
+          ],
+        });
+      }
+
+      function ImageModelMenuPane({ dismiss, locked }) {
+        const acct = React.useSyncExternalStore(subscribeAccount, getAccountSnapshot);
+        React.useEffect(() => {
+          document.dispatchEvent(new CustomEvent('collab:requestAccount'));
+        }, []);
+
+        const models = Array.isArray(acct.imageModels) && acct.imageModels.length > 0
+          ? acct.imageModels
+          : (acct.imageModel ? [[acct.imageModel, acct.imageModel]] : []);
+        const currentId = acct.imageModel || models[0]?.[0] || '';
+
+        const choose = (modelId) => {
+          if (locked || !modelId) return;
+          acctSnapshot = { ...acctSnapshot, imageModel: modelId };
+          for (const fn of acctListeners) {
+            try { fn(); } catch {}
+          }
+          sendAccountAction('setImageModel', { model: modelId });
+          dismiss?.();
+        };
+
+        return jsxs('div', {
+          className: 'cc-img-menu-pane',
+          role: 'group',
+          'aria-label': '生图模型列表',
+          'data-cc-img-model-pane': '',
+          children: [
+            models.length === 0
+              ? jsx('div', { className: 'cc-img-menu-empty', children: '暂无可用生图模型' })
+              : models.map(([v, l]) => {
+                  const selected = v === currentId;
+                  const parts = formatImageModelParts(v, l);
+                  return jsxs('button', {
+                    type: 'button',
+                    role: 'menuitemradio',
+                    'aria-checked': selected,
+                    disabled: Boolean(locked),
+                    className: 'cc-img-menu-item' + (selected ? ' is-selected' : ''),
+                    'data-cc-img-model-choice': v,
+                    title: l || v,
+                    onClick: () => choose(v),
+                    children: [
+                      jsxs('span', {
+                        className: 'cc-img-menu-item-main',
+                        children: [
+                          jsx('span', { className: 'cc-img-menu-item-name', children: parts.name }),
+                          parts.meta ? jsx('span', { className: 'cc-img-menu-item-meta', children: parts.meta }) : null,
+                        ],
+                      }),
+                      selected
+                        ? ccIconSvg(['M20 6L9 17l-5-5'], 14)
+                        : jsx('span', { className: 'cc-img-menu-check-pad', 'aria-hidden': 'true' }),
+                    ],
+                  }, v);
+                }),
+          ],
+        });
+      }
+
       registrations.push(
+        ctx.slots.inject('conversation.input.model.options', () =>
+          ctx.slots.register({ name: 'conversation.input.model.options', id: 'cocollab-image-model', order: -10 }, ImageModelMenuOption)
+        ),
+        ctx.slots.inject('conversation.input.model.pane', () =>
+          ctx.slots.register({ name: 'conversation.input.model.pane', key: 'cocollab-image-model' }, ImageModelMenuPane)
+        ),
         ctx.slots.inject('shell.overlay', () =>
           ctx.slots.register({ name: 'shell.overlay', id: 'cocollab-top-dock', order: 10 }, TopWorkspaceDock)
         ),
@@ -3122,6 +3227,127 @@ window.__ModuleLoader__.load({
             padding: 2px 8px;
             border-radius: 6px;
             white-space: nowrap;
+          }
+
+          /* ---- Native Composer Model Menu: Image Model Option & Submenu Pane ---- */
+          .cc-img-menu-opt {
+            box-sizing: border-box;
+            width: 100%;
+            height: 34px;
+            padding: 0 8px;
+            border: 0;
+            border-radius: var(--dsw-radius-md, 8px);
+            background: transparent;
+            color: var(--dsw-alias-label-primary, #ECECEC);
+            font-family: inherit;
+            font-size: 13px;
+            font-weight: 400;
+            line-height: 20px;
+            text-align: start;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            cursor: pointer;
+          }
+          .cc-img-menu-opt:hover:not(:disabled),
+          .cc-img-menu-opt:focus-visible {
+            background: var(--dsw-alias-interactive-bg-hover, rgba(255, 255, 255, 0.06));
+            outline: none;
+          }
+          .cc-img-menu-opt:disabled {
+            opacity: 0.45;
+            cursor: default;
+          }
+          .cc-img-menu-lbl {
+            flex: 0 0 auto;
+            white-space: nowrap;
+            color: var(--dsw-alias-label-primary, #ECECEC);
+          }
+          .cc-img-menu-val {
+            flex: 1;
+            min-width: 0;
+            text-align: right;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            color: var(--dsw-alias-label-tertiary, #9E9E9E);
+            font-size: 12px;
+            font-variant-numeric: tabular-nums;
+          }
+          .cc-img-menu-opt svg {
+            color: var(--dsw-alias-label-tertiary, #6E6E73);
+            flex: none;
+          }
+          .cc-img-menu-pane {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            min-width: 0;
+            padding: 2px 0;
+          }
+          .cc-img-menu-empty {
+            padding: 8px 10px;
+            font-size: 12px;
+            color: var(--dsw-alias-label-tertiary, #6E6E73);
+          }
+          .cc-img-menu-item {
+            box-sizing: border-box;
+            width: 100%;
+            min-height: 34px;
+            padding: 6px 8px;
+            border: 0;
+            border-radius: var(--dsw-radius-md, 8px);
+            background: transparent;
+            color: var(--dsw-alias-label-primary, #ECECEC);
+            font-family: inherit;
+            font-size: 13px;
+            font-weight: 400;
+            line-height: 20px;
+            text-align: start;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            cursor: pointer;
+          }
+          .cc-img-menu-item:hover:not(:disabled),
+          .cc-img-menu-item:focus-visible {
+            background: var(--dsw-alias-interactive-bg-hover, rgba(255, 255, 255, 0.06));
+            outline: none;
+          }
+          .cc-img-menu-item.is-selected {
+            background: var(--dsw-alias-interactive-bg-active, rgba(255, 255, 255, 0.09));
+          }
+          .cc-img-menu-item-main {
+            display: flex;
+            align-items: baseline;
+            gap: 6px;
+            min-width: 0;
+            flex: 1;
+            overflow: hidden;
+          }
+          .cc-img-menu-item-name {
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            color: var(--dsw-alias-label-primary, #ECECEC);
+            font-weight: 500;
+          }
+          .cc-img-menu-item-meta {
+            white-space: nowrap;
+            flex: none;
+            font-size: 12px;
+            color: var(--dsw-alias-label-tertiary, #9E9E9E);
+            font-variant-numeric: tabular-nums;
+          }
+          .cc-img-menu-item svg {
+            color: #8AB4F8;
+            flex: none;
+          }
+          .cc-img-menu-check-pad {
+            width: 14px;
+            height: 14px;
+            flex: none;
           }
 
           /* ---- Top-Right Quiet Workspace Context & Explore Dock ---- */
