@@ -344,11 +344,11 @@
     return `${esc(text.slice(0, idx))}<mark class="sp-opt-hl">${esc(text.slice(idx, idx + q.length))}</mark>${esc(text.slice(idx + q.length))}`;
   }
 
-  function schoolPickerHtml(inputId, value = "", placeholder = "输入大学或学院名称、简称或拼音搜索并选择…") {
+  function schoolPickerHtml(inputId, value = "") {
     const initVal = String(value || "").trim();
     return `<div class="sp-wrap" data-school-picker>
       <div class="sp-input-row">
-        <input id="${esc(inputId)}" class="sp-input" type="text" autocomplete="off" maxlength="40" value="${esc(initVal)}" data-canonical-school="${esc(initVal)}" placeholder="${esc(placeholder)}">
+        <input id="${esc(inputId)}" class="sp-input" type="text" autocomplete="off" maxlength="40" value="${esc(initVal)}" data-canonical-school="${esc(initVal)}">
         <button type="button" class="sp-clear" data-sp-clear title="清空学校" aria-label="清空学校" ${initVal ? "" : "hidden"}>×</button>
       </div>
       <div class="sp-menu" data-sp-menu hidden></div>
@@ -2331,7 +2331,7 @@
                                  : ""
                              }
                              <label class="field" style="margin:0 0 8px">内容<textarea id="brContent" rows="11">${esc(d.content || "")}</textarea></label>
-                             <label class="field" style="margin:0 0 10px">提交说明<input id="brNote" maxlength="240" placeholder="记录本次改动要点（创建提交时写入历史）"></label>
+                             <label class="field" style="margin:0 0 10px">提交说明<input id="brNote" maxlength="240"></label>
                              <div class="row wrap">
                                <button class="sm" data-do="saveBranchDraft" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-bid="${esc(b.id)}" title="仅保存草稿，不生成新提交">保存草稿</button>
                                <button class="primary sm" data-do="commitBranchRevision" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}" data-bid="${esc(b.id)}" title="在当前分支上记录一次不可变提交">创建提交</button>
@@ -2538,7 +2538,7 @@
                                : ""
                            }
                            <label class="field" style="margin:0 0 8px">正文内容<textarea id="mainContent" rows="11">${esc(mainEdSrc.content || "")}</textarea></label>
-                           <label class="field" style="margin:0 0 10px">提交说明（仅「提交并发布」时写入历史）<input id="mainNote" maxlength="240" placeholder="例如：补充了图层与出图标准"></label>
+                           <label class="field" style="margin:0 0 10px">提交说明<input id="mainNote" maxlength="240"></label>
                            <div class="row wrap">
                              <button class="sm" data-do="saveMainDraft" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}">保存草稿</button>
                              <button class="primary sm" data-do="publishMainDraft" data-tid="${esc(teamId)}" data-aid="${esc(asset.id)}">提交并发布</button>
@@ -3204,11 +3204,11 @@
                         <button class="sm" data-do="cancelModelApiForm">取消</button>
                       </div>
                       <div class="grid2">
-                        <label class="field" style="margin:0">API 显示名（例：百炼、课题组 DeepSeek）<input id="mapiDisplayName" maxlength="40" value="${esc(ed.displayName || "")}" placeholder="例如：百炼"></label>
-                        <label class="field" style="margin:0">OpenAI 兼容 HTTPS Base URL<input id="mapiBaseUrl" maxlength="512" value="${esc(ed.baseUrl || "")}" placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1"></label>
+                        <label class="field" style="margin:0">API 显示名<input id="mapiDisplayName" maxlength="40" value="${esc(ed.displayName || "")}"></label>
+                        <label class="field" style="margin:0">OpenAI 兼容 HTTPS Base URL<input id="mapiBaseUrl" maxlength="512" value="${esc(ed.baseUrl || "")}"></label>
                       </div>
                       <label class="field" style="margin-top:8px">API Key（仅服务端 AES-256-GCM 加密存储，绝不向成员明文下发）
-                        <input id="mapiApiKey" type="password" value="${esc(ed.apiKey || "")}" placeholder="${ed.mode === "edit" ? "留空保持原 API Key 不变；重填将替换并作废旧授权" : "sk-..."}">
+                        <input id="mapiApiKey" type="password" value="${esc(ed.apiKey || "")}"${ed.mode === "edit" ? ' placeholder="留空保持不变"' : ""}>
                       </label>
                       <div style="margin-top:10px">
                         <div class="row wrap" style="margin-bottom:4px">
@@ -3218,8 +3218,8 @@
                         ${(ed.models || [])
                           .map(
                             (m, idx) => `<div class="mapi-mrow" data-mapi-row data-idx="${idx}" data-mid="${esc(m.id || "")}">
-                              <input data-mapi-mid value="${esc(m.modelId || "")}" placeholder="上游模型 ID（必填，如 qwen-plus）">
-                              <input data-mapi-mname value="${esc(m.displayName || "")}" placeholder="可选显示名（如 通义千问 Plus）">
+                              <input data-mapi-mid value="${esc(m.modelId || "")}" placeholder="模型 ID（必填）">
+                              <input data-mapi-mname value="${esc(m.displayName || "")}" placeholder="显示名（选填）">
                               <div class="mapi-caps">
                                 <label><input type="checkbox" data-mapi-tools ${m.tools !== false ? "checked" : ""}>工具</label>
                                 <label><input type="checkbox" data-mapi-thinking ${m.thinking ? "checked" : ""}>思考</label>
@@ -3305,14 +3305,14 @@
                     <h3 style="margin-top:0">团队基本信息与可见性</h3>
                     <div class="grid2" style="margin-top:8px">
                       <label class="field" style="margin:0">团队名称
-                        <input id="inpRenameTeam" maxlength="60" value="${esc(t.name)}" placeholder="团队名称">
+                        <input id="inpRenameTeam" maxlength="60" value="${esc(t.name)}">
                       </label>
                       <label class="field" style="margin:0">所属学校（选填）
-                        ${schoolPickerHtml("inpTeamEditSchool", t.school || "", "搜索并选择中国大学 / 学院…")}
+                        ${schoolPickerHtml("inpTeamEditSchool", t.school || "")}
                       </label>
                     </div>
                     <label class="field" style="margin-top:10px">团队简介（选填）
-                      <textarea id="inpTeamEditDesc" rows="2" maxlength="300" placeholder="说明研究方向、课程或共享规范…">${esc(t.description || "")}</textarea>
+                      <textarea id="inpTeamEditDesc" rows="2" maxlength="300">${esc(t.description || "")}</textarea>
                     </label>
                     <label class="cc-toggle-row" for="chkTeamEditDiscoverable">
                       <span class="cc-toggle-copy">
@@ -3377,20 +3377,20 @@
                           <div id="stProviderTip" class="note" style="margin-top:6px">${esc(activePreset.tip)}</div>
                           <div id="stDavFields" style="display:${isDav ? "block" : "none"}">
                             <div class="grid2" style="margin-top:8px">
-                              <label class="field" style="margin:0">WebDAV 地址（https:// 开头）<input id="stDavEndpoint" value="${esc(st.mode === "webdav" ? st.endpoint || "" : activePreset.endpoint || "")}" placeholder="https://dav.jianguoyun.com/dav"></label>
-                              <label class="field" style="margin:0">同步目录名（选填）<input id="stDavBasePath" value="${esc(st.mode === "webdav" ? st.basePath || "Cocollab" : "Cocollab")}" placeholder="Cocollab"></label>
-                              <label class="field" style="margin:0">账号（坚果云注册邮箱）<input id="stDavUser" value="${esc(st.mode === "webdav" ? st.username || "" : "")}" placeholder="例如：mentor@edu.cn"></label>
-                              <label class="field" style="margin:0">应用密码（非登录密码）<input id="stDavPass" type="password" value="" placeholder="${st.configured && st.mode === "webdav" ? "留空保持原应用密码不变" : "填入坚果云生成的第三方应用密码"}"></label>
+                              <label class="field" style="margin:0">WebDAV 地址（https:// 开头）<input id="stDavEndpoint" value="${esc(st.mode === "webdav" ? st.endpoint || "" : activePreset.endpoint || "")}"></label>
+                              <label class="field" style="margin:0">同步目录名（选填）<input id="stDavBasePath" value="${esc(st.mode === "webdav" ? st.basePath || "Cocollab" : "Cocollab")}"></label>
+                              <label class="field" style="margin:0">账号<input id="stDavUser" value="${esc(st.mode === "webdav" ? st.username || "" : "")}"></label>
+                              <label class="field" style="margin:0">应用密码<input id="stDavPass" type="password" value=""${st.configured && st.mode === "webdav" ? ' placeholder="留空保持不变"' : ""}></label>
                             </div>
                           </div>
                           <div id="stS3Fields" style="display:${isDav ? "none" : "block"}">
                             <div class="grid2" style="margin-top:8px">
-                              <label class="field" style="margin:0">存储桶名（Bucket）<input id="stBucket" value="${esc(st.mode !== "webdav" ? st.bucket || "" : "")}" placeholder="例如：lab-docs"></label>
-                              <label class="field" style="margin:0">Endpoint（https:// 开头）<input id="stEndpoint" value="${esc(st.mode !== "webdav" ? st.endpoint || "" : activePreset.endpoint || "")}" placeholder="https://s3.bitiful.net"></label>
-                              <label class="field" style="margin:0">Region（区域代号）<input id="stRegion" value="${esc(st.mode !== "webdav" ? st.region || "cn-east-1" : activePreset.region || "cn-east-1")}" placeholder="cn-east-1 / auto"></label>
-                              <label class="field" style="margin:0">Access Key ID<input id="stAk" value="" placeholder="${st.configured && st.mode !== "webdav" ? `当前：${st.accessKeyMasked}（重填可更换）` : "填入 Access Key"}"></label>
-                              <label class="field" style="margin:0">Secret Access Key<input id="stSk" type="password" value="" placeholder="${st.configured && st.mode !== "webdav" ? "留空保持原密钥不变" : "填入 Secret Key（加密保存）"}"></label>
-                              <label class="field" style="margin:0">自定义下载域名（选填）<input id="stPublicUrl" value="${esc(st.mode !== "webdav" ? st.publicBaseUrl || "" : "")}" placeholder="留空自动使用 5 分钟临时链接"></label>
+                              <label class="field" style="margin:0">存储桶名（Bucket）<input id="stBucket" value="${esc(st.mode !== "webdav" ? st.bucket || "" : "")}"></label>
+                              <label class="field" style="margin:0">Endpoint（https:// 开头）<input id="stEndpoint" value="${esc(st.mode !== "webdav" ? st.endpoint || "" : activePreset.endpoint || "")}"></label>
+                              <label class="field" style="margin:0">Region（区域代号）<input id="stRegion" value="${esc(st.mode !== "webdav" ? st.region || "cn-east-1" : activePreset.region || "cn-east-1")}"></label>
+                              <label class="field" style="margin:0">Access Key ID<input id="stAk" value=""${st.configured && st.mode !== "webdav" ? ` placeholder="当前：${esc(st.accessKeyMasked)}"` : ""}></label>
+                              <label class="field" style="margin:0">Secret Access Key<input id="stSk" type="password" value=""${st.configured && st.mode !== "webdav" ? ' placeholder="留空保持不变"' : ""}></label>
+                              <label class="field" style="margin:0">自定义下载域名（选填）<input id="stPublicUrl" value="${esc(st.mode !== "webdav" ? st.publicBaseUrl || "" : "")}"></label>
                             </div>
                             <label class="row" style="margin:8px 0 0"><input type="checkbox" id="stPathStyle" ${st.mode !== "webdav" ? (st.pathStyle !== false ? "checked" : "") : activePreset.pathStyle !== false ? "checked" : ""}><span>使用路径风格（Path-Style，缤纷云 / 七牛云 / Supabase / R2 / MinIO 建议勾选；腾讯云 COS / 阿里云 OSS 建议取消）</span></label>
                           </div>
@@ -3486,12 +3486,12 @@
         ${
           state.joinTab === "code"
             ? `<div class="card white">
-                <label class="field">团队 8 位邀请码<input id="inpInviteCode" maxlength="16" placeholder="例如：QUT2026A" style="text-transform:uppercase;font-family:Consolas,monospace"></label>
+                <label class="field">团队 8 位邀请码<input id="inpInviteCode" maxlength="16" style="text-transform:uppercase;font-family:Consolas,monospace"></label>
                 <button class="primary" data-do="doJoinCode">立即加入团队</button>
               </div>`
             : state.joinTab === "search"
               ? `<div class="row">
-                  <input class="grow" id="inpDiscoverQ" type="search" value="${esc(state.discoverQ)}" placeholder="搜索团队名称、课题组或学校…">
+                  <input class="grow" id="inpDiscoverQ" type="search" value="${esc(state.discoverQ)}" aria-label="搜索团队">
                   <button class="primary" data-do="doDiscover">搜索</button>
                 </div>
                 ${state.discoverLoading ? '<div class="note">搜索中…</div>' : ""}
@@ -3508,9 +3508,9 @@
                         .join("")
                 }`
               : `<div class="card white">
-                  <label class="field">团队名称<input id="inpTeamName" maxlength="60" placeholder="例如：智能制造课题组 / 2026国赛建模一队"></label>
-                  <label class="field">所属学校（选填）${schoolPickerHtml("inpTeamSchool", state.me?.user?.school || "", "输入大学或学院名、简称或拼音搜索并选择…")}</label>
-                  <label class="field">团队简介（选填）<textarea id="inpTeamDesc" rows="3" maxlength="300" placeholder="说明研究方向、课程或计划共用的方法与规范…"></textarea></label>
+                  <label class="field">团队名称<input id="inpTeamName" maxlength="60"></label>
+                  <label class="field">所属学校（选填）${schoolPickerHtml("inpTeamSchool", state.me?.user?.school || "")}</label>
+                  <label class="field">团队简介（选填）<textarea id="inpTeamDesc" rows="3" maxlength="300"></textarea></label>
                   <label class="cc-toggle-row" for="chkDiscoverable" style="margin-bottom:12px">
                     <span class="cc-toggle-copy">
                       <span class="cc-toggle-title">允许被搜索到</span>
@@ -3583,7 +3583,7 @@
             <button class="primary sm" data-do="openPublishHub" title="公开分享规范、Skills 或资料">＋ 发布</button>
           </div>
           <div class="row" style="margin-top:12px">
-            <input class="grow" id="inpHubQ" type="search" value="${esc(state.hubQ)}" placeholder="搜索规范、Skills、资料或标签…">
+            <input class="grow" id="inpHubQ" type="search" value="${esc(state.hubQ)}" aria-label="搜索公共资源">
             <button class="sm" data-do="hubSearch">搜索</button>
           </div>
           <div class="row wrap" style="margin:10px 0 6px;gap:12px">
@@ -3634,10 +3634,10 @@
         <h1>${isTeam ? `在「${esc(state.createWsTeamName)}」下新建团队工作区` : "新建个人工作区"}</h1>
         <small>${isTeam ? "创建后会自动拉取并同步该团队的全部方法、流程、规范与文档到此目录。" : "每个个人工作区对应一个独立本地文件夹，可自由管理自己的方法与资料。"}</small>
         <div class="card white">
-          <label class="field">工作区名称<input id="inpWsName" maxlength="60" placeholder="${isTeam ? "例如：开题实验工作区" : "例如：毕业论文 / 课程实验"}"></label>
+          <label class="field">工作区名称<input id="inpWsName" maxlength="60"></label>
           <label class="field">本地目录（留空自动创建独立目录）
             <div class="row" style="margin-top:5px">
-              <input class="grow" id="inpWsDir" style="margin-top:0" value="${esc(state.createWsCustomDir)}" placeholder="默认自动创建，或点右侧选择电脑上已有文件夹">
+              <input class="grow" id="inpWsDir" style="margin-top:0" value="${esc(state.createWsCustomDir)}">
               <button type="button" data-do="pickWsDir">选择文件夹…</button>
             </div>
           </label>
@@ -3698,20 +3698,20 @@
               : ""
           }`;
           })()}
-          <label class="field">标题<input id="edTitle" maxlength="80" value="${esc(a.title || "")}" placeholder="例如：课题组论文格式规范 / 文献精读三步法 / 国赛数据集网盘"></label>
-          ${ed.mode === "hub_publish" ? `<label class="field">所属学校${schoolPickerHtml("edSchool", ed.school || state.me?.user?.school || "", "输入大学或学院名搜索并选择…")}</label>` : ""}
+          <label class="field">标题<input id="edTitle" maxlength="80" value="${esc(a.title || "")}"></label>
+          ${ed.mode === "hub_publish" ? `<label class="field">所属学校${schoolPickerHtml("edSchool", ed.school || state.me?.user?.school || "")}</label>` : ""}
           <div id="edLinkFields" style="display:${a.kind === "link" ? "block" : "none"}">
             <div class="grid2">
-              <label class="field" style="margin:0">外链网址（https:// 开头）<input id="edLinkUrl" maxlength="1000" value="${esc(a.linkMeta?.url || "")}" placeholder="粘贴飞书、腾讯文档、夸克/百度/校园网盘分享链接"></label>
-              <label class="field" style="margin:0">提取码（选填）<input id="edLinkCode" maxlength="32" value="${esc(a.linkMeta?.extractCode || "")}" placeholder="例如：8888（无提取码可留空）"></label>
+              <label class="field" style="margin:0">外链网址（https:// 开头）<input id="edLinkUrl" maxlength="1000" value="${esc(a.linkMeta?.url || "")}"></label>
+              <label class="field" style="margin:0">提取码（选填）<input id="edLinkCode" maxlength="32" value="${esc(a.linkMeta?.extractCode || "")}"></label>
             </div>
           </div>
-          <label class="field">一句话说明（选填）<input id="edDesc" maxlength="240" value="${esc(a.description || "")}" placeholder="简述适用场景与作用"></label>
-          <label class="field">标签（选填，空格分隔）<input id="edTags" maxlength="80" value="${esc(Array.isArray(a.tags) ? a.tags.join(" ") : a.tags || "")}" placeholder="例如：实验报告 论文 规范"></label>
-          <label class="field"><span id="edContentLabel">${a.kind === "link" ? "使用说明与备注（选填）" : "正文内容"}</span><textarea id="edContent" rows="${a.kind === "link" ? "5" : "12"}" placeholder="${a.kind === "link" ? "选填：例如解压步骤、目录放置位置或文档阅读提示…" : "编写规范细则、操作步骤方法或参考资料正文…"}">${esc(a.content || "")}</textarea></label>
+          <label class="field">一句话说明（选填）<input id="edDesc" maxlength="240" value="${esc(a.description || "")}"></label>
+          <label class="field">标签（选填，空格分隔）<input id="edTags" maxlength="80" value="${esc(Array.isArray(a.tags) ? a.tags.join(" ") : a.tags || "")}"></label>
+          <label class="field"><span id="edContentLabel">${a.kind === "link" ? "使用说明与备注（选填）" : "正文内容"}</span><textarea id="edContent" rows="${a.kind === "link" ? "5" : "12"}">${esc(a.content || "")}</textarea></label>
           ${
             ed.mode === "team_direct" || ed.mode === "team_submit" || ed.mode === "resubmit"
-              ? `<label class="field">${ed.mode === "team_direct" ? "本次变更说明（记入历史版本，选填）" : "给导师/管理员的修改说明（选填）"}<input id="edNote" maxlength="240" value="${esc(ed.note || "")}" placeholder="例如：补充了新款仪器的校准要求"></label>`
+              ? `<label class="field">${ed.mode === "team_direct" ? "本次变更说明（选填）" : "修改说明（选填）"}<input id="edNote" maxlength="240" value="${esc(ed.note || "")}"></label>`
               : ""
           }
           ${ed.mode === "hub_publish" ? `<label class="row" style="margin:10px 0"><input type="checkbox" id="edPrivacy"><span>我已确认不含学号、保密数据与个人隐私，同意公开发布到全校公共区</span></label>` : ""}
@@ -3745,7 +3745,6 @@
         if (lbl) lbl.textContent = isLk ? "使用说明与备注（选填）" : "正文内容";
         if (ta) {
           ta.rows = isLk ? 5 : 12;
-          ta.placeholder = isLk ? "选填：例如解压步骤、目录放置位置或文档阅读提示…" : "编写规范细则、操作步骤方法或参考资料正文…";
         }
       };
       if (catSel) catSel.onchange = syncEditorFields;
@@ -3927,19 +3926,19 @@
             </div>
           </div>
           <div class="grid2">
-            <label class="field" style="margin:0">显示昵称 / 姓名<input id="inpProfName" maxlength="40" value="${esc(u.displayName || "")}" placeholder="团队内显示的名字"></label>
+            <label class="field" style="margin:0">显示昵称 / 姓名<input id="inpProfName" maxlength="40" value="${esc(u.displayName || "")}"></label>
             <label class="field" style="margin:0">身份角色
-              <input id="inpProfRoleTitle" list="roleTitleList" maxlength="24" value="${esc(u.roleTitle || "")}" placeholder="如：本科生 / 硕士研究生 / 导师">
+              <input id="inpProfRoleTitle" list="roleTitleList" maxlength="24" value="${esc(u.roleTitle || "")}">
               <datalist id="roleTitleList">${ROLE_TITLE_PRESETS.map((r) => `<option value="${esc(r)}">`).join("")}</datalist>
             </label>
-            <label class="field" style="margin:0">所在学校${schoolPickerHtml("inpProfSchool", u.school || "", "输入大学或学院名、简称或拼音搜索并选择…")}</label>
-            <label class="field" style="margin:0">学院 / 系别<input id="inpProfCollege" maxlength="40" value="${esc(u.college || "")}" placeholder="例如：建筑与城乡规划学院"></label>
-            <label class="field" style="margin:0">专业 / 研究方向<input id="inpProfMajor" maxlength="40" value="${esc(u.major || "")}" placeholder="例如：建筑学 / 城市更新"></label>
-            <label class="field" style="margin:0">年级 / 届别<input id="inpProfGrade" maxlength="20" value="${esc(u.grade || "")}" placeholder="例如：2023级 / 研二 / 教研室"></label>
-            <label class="field" style="margin:0">学号 / 工号 <span style="font-weight:400;color:var(--cc-ink-3)">(选填·仅同团队可见)</span><input id="inpProfStudentNo" maxlength="30" value="${esc(u.studentNo || "")}" placeholder="仅在团队成员列表展示，公共区隐藏"></label>
-            <label class="field" style="margin:0">联系方式 <span style="font-weight:400;color:var(--cc-ink-3)">(选填·仅同团队可见)</span><input id="inpProfContact" maxlength="60" value="${esc(u.contact || "")}" placeholder="邮箱 / 微信 / QQ，便于组内联系"></label>
+            <label class="field" style="margin:0">所在学校${schoolPickerHtml("inpProfSchool", u.school || "")}</label>
+            <label class="field" style="margin:0">学院 / 系别<input id="inpProfCollege" maxlength="40" value="${esc(u.college || "")}"></label>
+            <label class="field" style="margin:0">专业 / 研究方向<input id="inpProfMajor" maxlength="40" value="${esc(u.major || "")}"></label>
+            <label class="field" style="margin:0">年级 / 届别<input id="inpProfGrade" maxlength="20" value="${esc(u.grade || "")}"></label>
+            <label class="field" style="margin:0">学号 / 工号 <span style="font-weight:400;color:var(--cc-ink-3)">(选填·仅同团队可见)</span><input id="inpProfStudentNo" maxlength="30" value="${esc(u.studentNo || "")}"></label>
+            <label class="field" style="margin:0">联系方式 <span style="font-weight:400;color:var(--cc-ink-3)">(选填·仅同团队可见)</span><input id="inpProfContact" maxlength="60" value="${esc(u.contact || "")}"></label>
           </div>
-          <label class="field">个人简介 / 擅长领域<textarea id="inpProfBio" rows="3" maxlength="200" placeholder="例如：擅长 CAD 施工图、Rhino/Grasshopper 参数化建模、LaTeX 排版…">${esc(u.bio || "")}</textarea></label>
+          <label class="field">个人简介 / 擅长领域<textarea id="inpProfBio" rows="3" maxlength="200">${esc(u.bio || "")}</textarea></label>
           <div class="row wrap" style="margin-top:12px">
             <button class="primary" data-do="doSaveProfile">保存个人资料</button>
             <button class="plain" data-do="closePage">取消</button>
@@ -4353,7 +4352,7 @@
           const name = await askInput({
             title: "新建分支",
             message: "将从主分支派生一条独立分支，你可以自由修改并提交，随后发起合并请求。",
-            placeholder: "输入分支名称",
+            placeholder: "",
             defaultValue: defaultName,
             confirmText: "创建分支",
             maxLength: 60,
@@ -4372,7 +4371,7 @@
           const name = await askInput({
             title: "由此分支派生",
             message: "将基于该分支创建属于你的新分支，并自动记录父级来源。",
-            placeholder: "输入新分支名称",
+            placeholder: "",
             defaultValue: defaultName,
             confirmText: "创建分支",
             maxLength: 60,
@@ -4457,7 +4456,7 @@
             const inp = await askInput({
               title: "文件提交说明",
               message: "为本次文件提交填写一句变更说明（选填）：",
-              placeholder: "例如：更新第 3 版平面图纸",
+              placeholder: "",
               defaultValue: "",
               confirmText: "继续选择文件",
             });
@@ -4534,7 +4533,7 @@
           const inp = await askInput({
             title: "发起合并请求",
             message: "向团队管理员简要说明本次分支合并的改动要点（选填）：",
-            placeholder: "例如：补充了图层命名规则与线宽要求",
+            placeholder: "",
             defaultValue: br?.headRevision?.note || "",
             confirmText: "发起合并请求",
           });
@@ -4732,7 +4731,7 @@
           const nextName = await askInput({
             title: "复用资料创建新届团队",
             message: "将复制本组所有活跃规范、Skills 与文档，建立新一届团队。",
-            placeholder: "输入新届团队名称",
+            placeholder: "",
             defaultValue: `${b.dataset.tname}（新届）`,
             confirmText: "创建团队",
             maxLength: 60,
@@ -5170,7 +5169,7 @@
           const msg = await askInput({
             title: "申请加入团队",
             message: "填写简短申请说明，方便导师或管理员核实身份（选填）：",
-            placeholder: "例如：建筑23级，负责建模与出图",
+            placeholder: "",
             defaultValue: "",
             confirmText: "提交申请",
             maxLength: 200,
@@ -5234,7 +5233,7 @@
             const inp = await askInput({
               title: "退回合并请求",
               message: "填写退回评语，方便成员修改后重新发起（选填）：",
-              placeholder: "说明需要补充或修改的地方…",
+              placeholder: "",
               defaultValue: "",
               confirmText: "确认退回",
               multiline: true,
@@ -5260,7 +5259,7 @@
           const inp = await askInput({
             title: "添加评审留言",
             message: "输入留言或评审意见：",
-            placeholder: "写下你的评审建议…",
+            placeholder: "",
             defaultValue: "",
             confirmText: "发送留言",
             multiline: true,
@@ -5784,7 +5783,7 @@
           const inp = await askInput({
             title: "举报公共区资源",
             message: "请填写举报原因：",
-            placeholder: "说明违规、失效或侵权情况…",
+            placeholder: "",
             defaultValue: "",
             confirmText: "提交举报",
             multiline: true,

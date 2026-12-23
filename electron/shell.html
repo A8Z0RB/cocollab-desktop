@@ -553,46 +553,46 @@
           <div id="paneAccount">
             <div class="field">
               <label>用户名</label>
-              <input id="inputUser" type="text" placeholder="请输入平台用户名" autocomplete="username" />
+              <input id="inputUser" type="text" autocomplete="username" />
             </div>
             <div class="field">
               <label>密码</label>
-              <input id="inputPass" type="password" placeholder="请输入密码" autocomplete="current-password" />
+              <input id="inputPass" type="password" autocomplete="current-password" />
             </div>
             <button class="btn btn-primary submit-btn" id="btnLoginAccount">一键登录并自动配置</button>
           </div>
 
           <div id="paneKey" style="display: none;">
             <div class="field">
-              <label>专属令牌（sk-...）</label>
-              <input id="inputKey" type="password" placeholder="粘贴 sk- 开头的令牌" />
+              <label>专属令牌</label>
+              <input id="inputKey" type="password" />
             </div>
             <button class="btn btn-primary submit-btn" id="btnLoginKey">验证令牌并进入</button>
           </div>
 
           <div id="paneRegister" style="display: none;">
             <div class="field">
-              <label>用户名</label>
-              <input id="regUser" type="text" maxlength="20" placeholder="设置用户名（字母或数字）" autocomplete="username" />
+              <label>用户名（字母或数字）</label>
+              <input id="regUser" type="text" maxlength="20" autocomplete="username" />
             </div>
             <div class="field">
               <label>邮箱</label>
-              <input id="regEmail" type="email" placeholder="支持 QQ / 163 / Gmail / Outlook 等常用邮箱" autocomplete="email" />
+              <input id="regEmail" type="email" autocomplete="email" />
             </div>
             <div class="field">
               <label>邮箱验证码</label>
               <div class="code-row">
-                <input id="regCode" type="text" inputmode="numeric" maxlength="8" placeholder="输入收到的验证码" />
+                <input id="regCode" type="text" inputmode="numeric" maxlength="8" />
                 <button class="btn code-btn" id="btnSendCode" type="button">获取验证码</button>
               </div>
             </div>
             <div class="field">
-              <label>密码</label>
-              <input id="regPass" type="password" placeholder="8-20 位密码" autocomplete="new-password" />
+              <label>密码（8–20 位）</label>
+              <input id="regPass" type="password" autocomplete="new-password" />
             </div>
             <div class="field">
               <label>确认密码</label>
-              <input id="regPass2" type="password" placeholder="再次输入密码" autocomplete="new-password" />
+              <input id="regPass2" type="password" autocomplete="new-password" />
             </div>
             <button class="btn btn-primary submit-btn" id="btnRegister">注册并登录</button>
           </div>
@@ -607,7 +607,7 @@
             <div class="adv-body">
               <div class="field" style="margin-bottom: 0;">
                 <label>网关 Origin（默认 https://api.cocollab.top）</label>
-                <input id="inputGateway" type="url" placeholder="https://api.cocollab.top" />
+                <input id="inputGateway" type="url" />
               </div>
             </div>
           </details>
@@ -634,16 +634,18 @@
           <div class="topup-reauth" id="topupReauthBox">
             <div class="topup-reauth-tip">当前账号为令牌登录或登录状态需校验，请输入一次登录账号与密码完成兑换：</div>
             <div class="field" style="margin-bottom: 8px;">
-              <input id="topupReauthUser" placeholder="用户名或邮箱" autocomplete="username" />
+              <label>用户名或邮箱</label>
+              <input id="topupReauthUser" autocomplete="username" />
             </div>
             <div class="field" style="margin-bottom: 0;">
-              <input id="topupReauthPass" type="password" placeholder="登录密码" autocomplete="current-password" />
+              <label>登录密码</label>
+              <input id="topupReauthPass" type="password" autocomplete="current-password" />
             </div>
           </div>
 
           <div class="field" style="margin-bottom: 12px;">
             <label>充值卡密（兑换码）</label>
-            <input id="topupCodeInput" placeholder="粘贴购买到的卡密，例如：abc123..." />
+            <input id="topupCodeInput" />
           </div>
           <button class="btn btn-primary submit-btn" id="btnRedeemSubmit">立即兑换到账</button>
 
