@@ -307,8 +307,40 @@ app.whenReady().then(async () => {
     }
   }
 
-  // 1. Capture personal workspace sidebar
+  // 1. Capture personal workspace sidebar + unified bottom-left account/settings popover & native Settings modal!
   await snap("collab-personal");
+
+  await clickAttr("data-cc-account-trigger", "");
+  await delay(300);
+  await snap("collab-unified-footer");
+
+  await clickAttr("data-cc-settings-trigger", "");
+  await delay(500);
+  await snap("collab-native-settings-account");
+
+  // Verify pruned DSH upstream sections (agent-presets / remote-connection) are absent and our Cocollab tabs exist
+  const settingsNavText = await run(`(() => {
+    const dlg = document.querySelector('[data-shortcut-modal="settings"]');
+    return dlg ? (dlg.querySelector('nav')?.textContent || '') : '';
+  })()`);
+  assert.ok(settingsNavText.includes("账号与余额"), "Unified Settings must include 账号与余额 tab, got: " + settingsNavText);
+  assert.ok(settingsNavText.includes("生图与能力"), "Unified Settings must include 生图与能力 tab, got: " + settingsNavText);
+  assert.ok(!settingsNavText.includes("远程连接"), "Pruned 远程连接 tab must not appear");
+
+  // Switch to 生图与能力 tab inside native Settings modal and capture screenshot, then close modal
+  await run(`(() => {
+    const dlg = document.querySelector('[data-shortcut-modal="settings"]');
+    const btn = Array.from(dlg?.querySelectorAll('nav button') || []).find((b) => (b.textContent || '').includes('生图与能力'));
+    btn?.click();
+  })()`);
+  await delay(350);
+  await snap("collab-native-settings-ai");
+  await run(`(() => {
+    const dlg = document.querySelector('[data-shortcut-modal="settings"]');
+    const mask = dlg?.parentElement?.querySelector('[aria-hidden="true"]');
+    mask?.click();
+  })()`);
+  await delay(300);
 
   // 2. Switch to Team tab, open Team Detail, inspect Asset Detail two-column branch view, then create a Team Workspace
   await clickAttr("data-mode", "team");

@@ -409,7 +409,7 @@ window.__ModuleLoader__.load({
         }
 
         const isProtected = (el) =>
-          Boolean(el.closest('[data-message-id], [data-model-menu], [data-provider-id], [data-model-id], [data-cc-team-dock], [role="menuitemradio"], [role="listbox"], .markdown, pre, code, [contenteditable="true"], textarea, input'));
+          Boolean(el.closest('[data-message-id], [data-model-menu], [data-provider-id], [data-model-id], [data-cc-team-dock], [data-cc-unified-footer], [data-cc-account-popover], [data-cc-settings-section], [role="menuitemradio"], [role="listbox"], .markdown, pre, code, [contenteditable="true"], textarea, input'));
 
         // 1. Hide unwanted menu items, buttons, tabs, and mode options
         const actionNodes = document.body.querySelectorAll('[role="menuitem"], [role="option"], [role="tab"], button, a');
@@ -1019,6 +1019,563 @@ window.__ModuleLoader__.load({
 
       document.addEventListener('collab:openWorkspace',openWorkspace);
       document.addEventListener('collab:openSession',openSession);
+
+      // ---- Unified Account + Native DSH Settings Integration ----
+      const PRUNED_SLOTS = {
+        'settings.section': new Set(['agent-presets', 'remote-connection', 'account']),
+        'settings.general.group': new Set(['updates']),
+        'settings.general.item': new Set(['appearance']),
+        'settings.general.group.data.item': new Set(['deepseek-chat-import']),
+      };
+      if (ctx.slots && typeof ctx.slots.entriesOfSlot === 'function' && !ctx.slots.__cocollabPruned) {
+        const origEntriesOfSlot = ctx.slots.entriesOfSlot.bind(ctx.slots);
+        const origEntries = typeof ctx.slots.entries === 'function' ? ctx.slots.entries.bind(ctx.slots) : null;
+        const filterSlotEntries = (key, entries) => {
+          const hiddenIds = PRUNED_SLOTS[key];
+          if (!hiddenIds || !Array.isArray(entries)) return entries;
+          return entries.filter((entry) => !hiddenIds.has(entry?.options?.id));
+        };
+        ctx.slots.__cocollabPruned = true;
+        ctx.slots.entriesOfSlot = (key) => filterSlotEntries(key, origEntriesOfSlot(key));
+        if (origEntries) {
+          ctx.slots.entries = (key) => filterSlotEntries(key, origEntries(key));
+        }
+        registrations.push(() => {
+          ctx.slots.entriesOfSlot = origEntriesOfSlot;
+          if (origEntries) ctx.slots.entries = origEntries;
+          delete ctx.slots.__cocollabPruned;
+        });
+      }
+
+      const acctListeners = new Set();
+      let acctSnapshot = {
+        displayName: '我的账号',
+        username: '',
+        balance: '--',
+        logoutLabel: '切换账号',
+        roleTitle: '',
+        school: '',
+        college: '',
+        major: '',
+        grade: '',
+        uid: '',
+        avatarColor: '#365d93',
+        stats: { teamsCount: 0, uploaded: 0, updates: 0, hubPublished: 0 },
+        imageModel: '',
+        imageModels: [],
+        appVersion: '',
+      };
+      const subscribeAccount = (fn) => {
+        acctListeners.add(fn);
+        return () => acctListeners.delete(fn);
+      };
+      const getAccountSnapshot = () => acctSnapshot;
+      const onAccountEvent = (ev) => {
+        try {
+          const parsed = JSON.parse(ev.detail || '{}');
+          if (parsed && typeof parsed === 'object') {
+            acctSnapshot = { ...acctSnapshot, ...parsed };
+            for (const fn of acctListeners) {
+              try { fn(); } catch {}
+            }
+          }
+        } catch {}
+      };
+      const sendAccountAction = (action, extra = {}) => {
+        document.dispatchEvent(new CustomEvent('collab:accountAction', { detail: JSON.stringify({ action, ...extra }) }));
+      };
+      document.addEventListener('collab:account', onAccountEvent);
+      document.dispatchEvent(new CustomEvent('collab:requestAccount'));
+      registrations.push(() => document.removeEventListener('collab:account', onAccountEvent));
+
+      function ccIconSvg(paths, size = 16) {
+        return jsx('svg', {
+          width: size,
+          height: size,
+          viewBox: '0 0 24 24',
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 1.75,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': 'true',
+          style: { flexShrink: 0, display: 'block' },
+          children: paths.map((d, idx) => jsx('path', { d }, idx)),
+        });
+      }
+
+      function AvatarBadge({ name, color, size = 28 }) {
+        const ch = (String(name || '我').trim()[0] || '我').toUpperCase();
+        return jsx('span', {
+          className: 'cc-uni-avatar',
+          style: {
+            width: size + 'px',
+            height: size + 'px',
+            fontSize: Math.max(11, Math.round(size * 0.44)) + 'px',
+            backgroundColor: color || '#365d93',
+          },
+          children: ch,
+        });
+      }
+
+      function formatShortBalance(bal) {
+        const s = String(bal || '').trim();
+        if (!s || s === '--') return '';
+        const parts = s.split('·').map((x) => x.trim()).filter(Boolean);
+        return parts.length > 1 ? parts[parts.length - 1] : s;
+      }
+
+      function UnifiedAccountSettingsFooter({ wide, settingsOpen, openSettings, settingsShortcut }) {
+        const acct = React.useSyncExternalStore(subscribeAccount, getAccountSnapshot);
+        const [menuOpen, setMenuOpen] = React.useState(false);
+        const [refreshing, setRefreshing] = React.useState(false);
+        const wrapRef = React.useRef(null);
+
+        React.useEffect(() => {
+          document.dispatchEvent(new CustomEvent('collab:requestAccount'));
+        }, []);
+
+        React.useEffect(() => {
+          const onOpenSettings = (ev) => {
+            try {
+              const d = JSON.parse(ev.detail || '{}');
+              openSettings(d?.sectionId || undefined);
+            } catch {
+              openSettings();
+            }
+          };
+          document.addEventListener('collab:openSettings', onOpenSettings);
+          return () => document.removeEventListener('collab:openSettings', onOpenSettings);
+        }, [openSettings]);
+
+        React.useEffect(() => {
+          if (!menuOpen) return;
+          const onDocClick = (ev) => {
+            if (wrapRef.current && !wrapRef.current.contains(ev.target)) {
+              setMenuOpen(false);
+            }
+          };
+          const onKeyDown = (ev) => {
+            if (ev.key === 'Escape') setMenuOpen(false);
+          };
+          document.addEventListener('mousedown', onDocClick, true);
+          document.addEventListener('keydown', onKeyDown, true);
+          return () => {
+            document.removeEventListener('mousedown', onDocClick, true);
+            document.removeEventListener('keydown', onKeyDown, true);
+          };
+        }, [menuOpen]);
+
+        const shortBal = formatShortBalance(acct.balance);
+        const subLine = [acct.school || acct.roleTitle, shortBal].filter(Boolean).join(' · ') || '账号与余额';
+        const rawKeys = Array.isArray(settingsShortcut?.keys) ? settingsShortcut.keys.filter(Boolean) : [];
+        const shortcutHint = rawKeys.length
+          ? (rawKeys.includes('+') ? rawKeys.join('') : rawKeys.join('+'))
+          : 'Ctrl+,';
+
+        const triggerRefresh = () => {
+          if (refreshing) return;
+          setRefreshing(true);
+          sendAccountAction('refresh');
+          setTimeout(() => setRefreshing(false), 900);
+        };
+
+        const popover = menuOpen
+          ? jsxs('div', {
+              className: 'cc-uni-pop',
+              role: 'menu',
+              'data-cc-account-popover': '',
+              children: [
+                jsxs('div', {
+                  className: 'cc-uni-pop-head',
+                  children: [
+                    jsxs('div', {
+                      className: 'cc-uni-pop-id',
+                      children: [
+                        jsx('span', { className: 'cc-uni-pop-name', children: acct.displayName || '我的账号' }),
+                        acct.school ? jsx('span', { className: 'cc-uni-pop-school', children: acct.school }) : null,
+                      ],
+                    }),
+                    jsxs('div', {
+                      className: 'cc-uni-pop-bal-row',
+                      children: [
+                        jsx('strong', { className: 'cc-uni-pop-bal', children: acct.balance || '--' }),
+                        jsx('button', {
+                          type: 'button',
+                          className: 'cc-uni-ico-btn' + (refreshing ? ' is-spin' : ''),
+                          title: '刷新余额',
+                          'aria-label': '刷新余额',
+                          onClick: triggerRefresh,
+                          children: ccIconSvg(['M21 12a9 9 0 1 1-2.64-6.36', 'M21 3v6h-6'], 13),
+                        }),
+                      ],
+                    }),
+                  ],
+                }),
+                jsx('div', { className: 'cc-uni-pop-sep' }),
+                jsxs('button', {
+                  type: 'button',
+                  role: 'menuitem',
+                  className: 'cc-uni-pop-item',
+                  'data-cc-pop-act': 'profile',
+                  onClick: () => { setMenuOpen(false); sendAccountAction('openProfile'); },
+                  children: [
+                    ccIconSvg(['M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2', 'M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z'], 14),
+                    jsx('span', { className: 'cc-uni-pop-lbl', children: '个人资料与协作统计' }),
+                  ],
+                }),
+                jsxs('button', {
+                  type: 'button',
+                  role: 'menuitem',
+                  className: 'cc-uni-pop-item',
+                  'data-cc-pop-act': 'topup',
+                  onClick: () => { setMenuOpen(false); sendAccountAction('topup'); },
+                  children: [
+                    ccIconSvg(['M2 7a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7z', 'M2 10h20'], 14),
+                    jsx('span', { className: 'cc-uni-pop-lbl', children: '充值与兑换' }),
+                  ],
+                }),
+                jsxs('button', {
+                  type: 'button',
+                  role: 'menuitem',
+                  className: 'cc-uni-pop-item',
+                  'data-cc-pop-act': 'settings',
+                  onClick: () => { setMenuOpen(false); openSettings('cocollab-account'); },
+                  children: [
+                    ccIconSvg(['M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z'], 14),
+                    jsx('span', { className: 'cc-uni-pop-lbl', children: '设置' }),
+                    jsx('span', { className: 'cc-uni-pop-kbd', children: shortcutHint }),
+                  ],
+                }),
+                jsx('div', { className: 'cc-uni-pop-sep' }),
+                jsxs('button', {
+                  type: 'button',
+                  role: 'menuitem',
+                  className: 'cc-uni-pop-item is-danger',
+                  'data-cc-pop-act': 'logout',
+                  onClick: () => { setMenuOpen(false); sendAccountAction('logout'); },
+                  children: [
+                    ccIconSvg(['M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4', 'M16 17l5-5-5-5', 'M21 12H9'], 14),
+                    jsx('span', { className: 'cc-uni-pop-lbl', children: acct.logoutLabel || '切换账号' }),
+                  ],
+                }),
+              ],
+            })
+          : null;
+
+        if (!wide) {
+          return jsxs('div', {
+            ref: wrapRef,
+            className: 'cc-uni-footer is-rail',
+            'data-cc-unified-footer': 'rail',
+            children: [
+              popover,
+              jsx('button', {
+                type: 'button',
+                className: 'cc-uni-rail-btn',
+                title: `${acct.displayName || '我的账号'}${acct.school ? ' · ' + acct.school : ''} · 账号与设置`,
+                'aria-label': '账号与设置',
+                'aria-expanded': menuOpen,
+                onClick: () => {
+                  document.dispatchEvent(new CustomEvent('collab:requestAccount'));
+                  setMenuOpen((v) => !v);
+                },
+                children: jsx(AvatarBadge, { name: acct.displayName, color: acct.avatarColor, size: 26 }),
+              }),
+            ],
+          });
+        }
+
+        return jsxs('div', {
+          ref: wrapRef,
+          className: 'cc-uni-footer',
+          'data-cc-unified-footer': 'wide',
+          children: [
+            popover,
+            jsxs('button', {
+              type: 'button',
+              className: 'cc-uni-acct-trigger' + (menuOpen ? ' is-open' : ''),
+              'data-cc-account-trigger': '',
+              title: `${acct.displayName || '我的账号'}${acct.school ? ' · ' + acct.school : ''}${acct.balance ? ' · ' + acct.balance : ''}`,
+              'aria-expanded': menuOpen,
+              onClick: () => {
+                document.dispatchEvent(new CustomEvent('collab:requestAccount'));
+                setMenuOpen((v) => !v);
+              },
+              children: [
+                jsx(AvatarBadge, { name: acct.displayName, color: acct.avatarColor, size: 28 }),
+                jsxs('span', {
+                  className: 'cc-uni-acct-meta',
+                  children: [
+                    jsx('span', { className: 'cc-uni-acct-name', children: acct.displayName || '我的账号' }),
+                    jsx('span', { className: 'cc-uni-acct-sub', children: subLine }),
+                  ],
+                }),
+              ],
+            }),
+            jsx('button', {
+              type: 'button',
+              className: 'cc-uni-gear-btn' + (settingsOpen ? ' is-active' : ''),
+              'data-cc-settings-trigger': '',
+              title: `设置 (${shortcutHint})`,
+              'aria-label': '设置',
+              'aria-haspopup': 'dialog',
+              'aria-expanded': settingsOpen,
+              onClick: () => {
+                setMenuOpen(false);
+                openSettings();
+              },
+              children: ccIconSvg(['M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z'], 15),
+            }),
+          ],
+        });
+      }
+
+      function CocollabAccountSection({ close }) {
+        const acct = React.useSyncExternalStore(subscribeAccount, getAccountSnapshot);
+        const [refreshing, setRefreshing] = React.useState(false);
+
+        React.useEffect(() => {
+          document.dispatchEvent(new CustomEvent('collab:requestAccount'));
+        }, []);
+
+        const eduLine = [acct.school, acct.college, acct.major, acct.grade].filter(Boolean).join(' · ') || '尚未填写学校与专业，点击右侧完善个人资料';
+        const st = acct.stats || { teamsCount: 0, uploaded: 0, updates: 0, hubPublished: 0 };
+
+        return jsxs('div', {
+          className: 'cc-set-sec',
+          'data-cc-settings-section': 'cocollab-account',
+          children: [
+            jsx('h2', { className: 'cc-set-title', children: '账号与余额' }),
+            jsxs('div', {
+              className: 'cc-set-card',
+              children: [
+                jsxs('div', {
+                  className: 'cc-set-profile-row',
+                  children: [
+                    jsx(AvatarBadge, { name: acct.displayName, color: acct.avatarColor, size: 42 }),
+                    jsxs('div', {
+                      className: 'cc-set-profile-meta',
+                      children: [
+                        jsxs('div', {
+                          className: 'cc-set-name-row',
+                          children: [
+                            jsx('strong', { children: acct.displayName || '我的账号' }),
+                            acct.roleTitle ? jsx('span', { className: 'cc-set-role', children: acct.roleTitle }) : null,
+                          ],
+                        }),
+                        jsx('div', { className: 'cc-set-sub', children: eduLine }),
+                      ],
+                    }),
+                    jsx('button', {
+                      type: 'button',
+                      className: 'cc-set-btn',
+                      onClick: () => { close?.(); sendAccountAction('openProfile'); },
+                      children: '编辑资料',
+                    }),
+                  ],
+                }),
+                jsx('div', { className: 'cc-set-divider' }),
+                jsxs('div', {
+                  className: 'cc-set-row',
+                  children: [
+                    jsxs('div', {
+                      className: 'cc-set-row-info',
+                      children: [
+                        jsx('span', { className: 'cc-set-row-lbl', children: '账户余额' }),
+                        jsx('strong', { className: 'cc-set-bal', children: acct.balance || '--' }),
+                      ],
+                    }),
+                    jsxs('div', {
+                      className: 'cc-set-actions',
+                      children: [
+                        jsx('button', {
+                          type: 'button',
+                          className: 'cc-set-btn',
+                          disabled: refreshing,
+                          onClick: () => {
+                            setRefreshing(true);
+                            sendAccountAction('refresh');
+                            setTimeout(() => setRefreshing(false), 900);
+                          },
+                          children: refreshing ? '刷新中…' : '刷新余额',
+                        }),
+                        jsx('button', {
+                          type: 'button',
+                          className: 'cc-set-btn is-primary',
+                          onClick: () => { close?.(); sendAccountAction('topup'); },
+                          children: '充值与兑换',
+                        }),
+                      ],
+                    }),
+                  ],
+                }),
+              ],
+            }),
+            jsx('h3', { className: 'cc-set-group-title', children: '协作统计' }),
+            jsxs('div', {
+              className: 'cc-set-stats',
+              children: [
+                jsxs('div', { className: 'cc-set-stat', children: [jsx('strong', { children: st.teamsCount ?? 0 }), jsx('span', { children: '加入团队' })] }),
+                jsxs('div', { className: 'cc-set-stat', children: [jsx('strong', { children: st.uploaded ?? 0 }), jsx('span', { children: '团队上传' })] }),
+                jsxs('div', { className: 'cc-set-stat', children: [jsx('strong', { children: st.updates ?? 0 }), jsx('span', { children: '参与更新' })] }),
+                jsxs('div', { className: 'cc-set-stat', children: [jsx('strong', { children: st.hubPublished ?? 0 }), jsx('span', { children: '公共区分享' })] }),
+              ],
+            }),
+            jsx('h3', { className: 'cc-set-group-title', children: '账号与版本' }),
+            jsx('div', {
+              className: 'cc-set-card',
+              children: jsxs('div', {
+                className: 'cc-set-row',
+                children: [
+                  jsxs('div', {
+                    className: 'cc-set-row-info',
+                    children: [
+                      jsx('span', { className: 'cc-set-row-lbl', children: `Cocollab 桌面端${acct.appVersion ? ' · v' + acct.appVersion : ''}` }),
+                      jsx('span', { className: 'cc-set-sub', children: '切换账号后将重新加载对应账号的工作区与团队权限' }),
+                    ],
+                  }),
+                  jsx('button', {
+                    type: 'button',
+                    className: 'cc-set-btn is-danger',
+                    onClick: () => { close?.(); sendAccountAction('logout'); },
+                    children: acct.logoutLabel || '切换账号',
+                  }),
+                ],
+              }),
+            }),
+          ],
+        });
+      }
+
+      function CocollabAiToolsSection() {
+        const acct = React.useSyncExternalStore(subscribeAccount, getAccountSnapshot);
+        const [cuaEnabled, setCuaEnabled] = React.useState(true);
+        const [cuaBusy, setCuaBusy] = React.useState(false);
+
+        React.useEffect(() => {
+          document.dispatchEvent(new CustomEvent('collab:requestAccount'));
+          let alive = true;
+          fetch('/api/cocollab/cua', { credentials: 'same-origin' })
+            .then((r) => r.json())
+            .then((d) => { if (alive && typeof d?.enabled === 'boolean') setCuaEnabled(d.enabled); })
+            .catch(() => {});
+          return () => { alive = false; };
+        }, []);
+
+        const toggleCua = async () => {
+          if (cuaBusy) return;
+          setCuaBusy(true);
+          try {
+            const next = !cuaEnabled;
+            const resp = await fetch('/api/cocollab/cua', {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ enabled: next }),
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (resp.ok && data.ok) setCuaEnabled(Boolean(data.enabled));
+          } finally {
+            setCuaBusy(false);
+          }
+        };
+
+        const models = Array.isArray(acct.imageModels) ? acct.imageModels : [];
+
+        return jsxs('div', {
+          className: 'cc-set-sec',
+          'data-cc-settings-section': 'cocollab-ai-tools',
+          children: [
+            jsx('h2', { className: 'cc-set-title', children: '生图与能力' }),
+            jsxs('div', {
+              className: 'cc-set-card',
+              children: [
+                jsxs('div', {
+                  className: 'cc-set-row',
+                  children: [
+                    jsxs('div', {
+                      className: 'cc-set-row-info',
+                      children: [
+                        jsx('span', { className: 'cc-set-row-lbl', children: '默认生图模型' }),
+                        jsx('span', { className: 'cc-set-sub', children: '在对话中要求生成或修改图片时默认调用此模型' }),
+                      ],
+                    }),
+                    models.length > 0
+                      ? jsx('select', {
+                          className: 'cc-set-select',
+                          'aria-label': '默认生图模型',
+                          value: acct.imageModel || models[0]?.[0] || '',
+                          onChange: (ev) => sendAccountAction('setImageModel', { model: ev.target.value }),
+                          children: models.map(([v, l]) => jsx('option', { value: v, children: l }, v)),
+                        })
+                      : jsx('span', { className: 'cc-set-sub', children: acct.imageModel || '默认模型' }),
+                  ],
+                }),
+                jsx('div', { className: 'cc-set-divider' }),
+                jsxs('div', {
+                  className: 'cc-set-row',
+                  children: [
+                    jsxs('div', {
+                      className: 'cc-set-row-info',
+                      children: [
+                        jsx('span', { className: 'cc-set-row-lbl', children: '电脑操控（Computer Use）' }),
+                        jsx('span', { className: 'cc-set-sub', children: '允许支持的模型（DeepSeek Flash / Gemini 4 系列）操作本地桌面窗口' }),
+                      ],
+                    }),
+                    jsx('button', {
+                      type: 'button',
+                      role: 'switch',
+                      'aria-checked': cuaEnabled,
+                      disabled: cuaBusy,
+                      className: 'cc-set-switch' + (cuaEnabled ? ' is-on' : ''),
+                      onClick: toggleCua,
+                      children: jsx('span', { className: 'cc-set-switch-thumb' }),
+                    }),
+                  ],
+                }),
+                jsx('div', { className: 'cc-set-divider' }),
+                jsxs('div', {
+                  className: 'cc-set-row',
+                  children: [
+                    jsxs('div', {
+                      className: 'cc-set-row-info',
+                      children: [
+                        jsx('span', { className: 'cc-set-row-lbl', children: 'Agent 图文输出规范' }),
+                        jsx('span', { className: 'cc-set-sub', children: '统一先结论后展开、本地图表绝对路径内联预览、自动图注与暗色背景保护' }),
+                      ],
+                    }),
+                    jsx('span', { className: 'cc-set-pill-ok', children: '已启用' }),
+                  ],
+                }),
+              ],
+            }),
+          ],
+        });
+      }
+
+      registrations.push(
+        ctx.slots.inject('settings.launcher', () =>
+          ctx.slots.register({ name: 'settings.launcher', priority: -10 }, UnifiedAccountSettingsFooter)
+        ),
+        ctx.slots.inject('settings.section', () =>
+          ctx.slots.register({ name: 'settings.section', id: 'cocollab-account', order: -20, label: '账号与余额' }, CocollabAccountSection)
+        ),
+        ctx.slots.inject('settings.section.icon', () =>
+          ctx.slots.register({ name: 'settings.section.icon', id: 'cocollab-account' }, ({ size = 16 }) =>
+            ccIconSvg(['M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2', 'M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z'], size)
+          )
+        ),
+        ctx.slots.inject('settings.section', () =>
+          ctx.slots.register({ name: 'settings.section', id: 'cocollab-ai-tools', order: 5, label: '生图与能力' }, CocollabAiToolsSection)
+        ),
+        ctx.slots.inject('settings.section.icon', () =>
+          ctx.slots.register({ name: 'settings.section.icon', id: 'cocollab-ai-tools' }, ({ size = 16 }) =>
+            ccIconSvg(['M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z', 'M5 19l1-2.5L8.5 15.5 6 14.5 5 12l-1 2.5L1.5 15.5 4 16.5 5 19z'], size)
+          )
+        )
+      );
+
       registrations.push(
         ()=>document.removeEventListener('collab:openWorkspace',openWorkspace),
         ()=>document.removeEventListener('collab:openSession',openSession),
@@ -1663,6 +2220,418 @@ window.__ModuleLoader__.load({
             color: #9E9E9E !important;
             font-style: normal !important;
             font-size: 12px;
+          }
+
+          /* ---- Unified Bottom-Left Account + Settings Footer & Native Settings Sections ---- */
+          [class*="_footerActions"]:has(> [data-cocollab-seat="sidebar"][data-wide="yes"]) {
+            display: none !important;
+          }
+          .cc-uni-footer {
+            position: relative;
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            width: 100%;
+            min-width: 0;
+          }
+          .cc-uni-footer.is-rail {
+            justify-content: center;
+          }
+          .cc-uni-acct-trigger {
+            flex: 1 1 auto;
+            min-width: 0;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 8px;
+            border: 1px solid transparent;
+            border-radius: 10px;
+            background: transparent;
+            color: #ECECEC;
+            text-align: left;
+            cursor: pointer;
+          }
+          .cc-uni-acct-trigger:hover,
+          .cc-uni-acct-trigger.is-open {
+            background: #242426;
+            border-color: rgba(255, 255, 255, 0.08);
+          }
+          .cc-uni-avatar {
+            flex: none;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 50%;
+            color: #FFFFFF;
+            font-weight: 600;
+            line-height: 1;
+            user-select: none;
+          }
+          .cc-uni-acct-meta {
+            display: flex;
+            flex-direction: column;
+            min-width: 0;
+            flex: 1;
+          }
+          .cc-uni-acct-name {
+            font-size: 13px;
+            font-weight: 500;
+            line-height: 1.3;
+            color: #ECECEC;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+          }
+          .cc-uni-acct-sub {
+            font-size: 11px;
+            font-weight: 400;
+            line-height: 1.35;
+            color: #9E9E9E;
+            font-variant-numeric: tabular-nums;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+          }
+          .cc-uni-gear-btn,
+          .cc-uni-rail-btn {
+            flex: none;
+            width: 30px;
+            height: 30px;
+            padding: 0;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            border: 1px solid transparent;
+            border-radius: 8px;
+            background: transparent;
+            color: #9E9E9E;
+            cursor: pointer;
+          }
+          .cc-uni-gear-btn:hover,
+          .cc-uni-gear-btn.is-active,
+          .cc-uni-rail-btn:hover {
+            background: #242426;
+            border-color: rgba(255, 255, 255, 0.08);
+            color: #ECECEC;
+          }
+          .cc-uni-pop {
+            position: absolute;
+            left: 0;
+            bottom: calc(100% + 8px);
+            width: 244px;
+            padding: 6px;
+            border-radius: 12px;
+            background: #1C1C1E;
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            box-shadow: 0 16px 40px rgba(0, 0, 0, 0.54);
+            z-index: 90;
+            animation: ccGeminiPopoverIn 160ms var(--cc-ease-gemini) both;
+          }
+          .cc-uni-pop-head {
+            padding: 8px 10px 6px;
+          }
+          .cc-uni-pop-id {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 4px;
+          }
+          .cc-uni-pop-name {
+            font-size: 12px;
+            font-weight: 500;
+            color: #9E9E9E;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+          }
+          .cc-uni-pop-school {
+            font-size: 11px;
+            color: #6E6E73;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            max-width: 110px;
+          }
+          .cc-uni-pop-bal-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+          }
+          .cc-uni-pop-bal {
+            font-size: 16px;
+            font-weight: 600;
+            color: #ECECEC;
+            font-variant-numeric: tabular-nums;
+          }
+          .cc-uni-ico-btn {
+            width: 26px;
+            height: 26px;
+            padding: 0;
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 6px;
+            background: #242426;
+            color: #9E9E9E;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+          }
+          .cc-uni-ico-btn:hover {
+            background: #2B2B2E;
+            color: #ECECEC;
+          }
+          .cc-uni-ico-btn.is-spin svg {
+            animation: ccThinkingOrbit 0.8s linear infinite;
+          }
+          .cc-uni-pop-sep {
+            height: 1px;
+            margin: 4px 6px;
+            background: rgba(255, 255, 255, 0.08);
+          }
+          .cc-uni-pop-item {
+            width: 100%;
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            padding: 8px 10px;
+            border: none;
+            border-radius: 8px;
+            background: transparent;
+            color: #ECECEC;
+            font-size: 13px;
+            font-weight: 400;
+            text-align: left;
+            cursor: pointer;
+          }
+          .cc-uni-pop-item:hover {
+            background: #2B2B2E;
+          }
+          .cc-uni-pop-item.is-danger {
+            color: #F28B82;
+          }
+          .cc-uni-pop-item.is-danger:hover {
+            background: rgba(242, 139, 130, 0.12);
+          }
+          .cc-uni-pop-lbl {
+            flex: 1;
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+          }
+          .cc-uni-pop-kbd {
+            font-size: 11px;
+            color: #6E6E73;
+            font-variant-numeric: tabular-nums;
+          }
+
+          /* ---- Native DSH Settings Modal: Cocollab Account & AI Tools Sections ---- */
+          .cc-set-sec {
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+            color: #ECECEC;
+          }
+          .cc-set-title {
+            margin: 0 0 2px;
+            font-size: 16px;
+            font-weight: 600;
+            line-height: 1.35;
+            color: #ECECEC;
+          }
+          .cc-set-group-title {
+            margin: 6px 0 -4px;
+            font-size: 12px;
+            font-weight: 500;
+            color: #9E9E9E;
+          }
+          .cc-set-card {
+            background: #1C1C1E;
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 12px;
+            padding: 14px 16px;
+          }
+          .cc-set-profile-row {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+          }
+          .cc-set-profile-meta {
+            flex: 1;
+            min-width: 0;
+          }
+          .cc-set-name-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+          }
+          .cc-set-name-row strong {
+            font-size: 14px;
+            font-weight: 600;
+            color: #ECECEC;
+          }
+          .cc-set-role {
+            font-size: 11px;
+            font-weight: 500;
+            color: #9E9E9E;
+            padding: 1px 6px;
+            border-radius: 6px;
+            background: #242426;
+          }
+          .cc-set-sub {
+            display: block;
+            margin-top: 2px;
+            font-size: 12px;
+            line-height: 1.45;
+            color: #9E9E9E;
+          }
+          .cc-set-divider {
+            height: 1px;
+            margin: 12px 0;
+            background: rgba(255, 255, 255, 0.08);
+          }
+          .cc-set-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+          }
+          .cc-set-row-info {
+            flex: 1;
+            min-width: 0;
+          }
+          .cc-set-row-lbl {
+            display: block;
+            font-size: 13px;
+            font-weight: 500;
+            color: #ECECEC;
+          }
+          .cc-set-bal {
+            display: block;
+            margin-top: 2px;
+            font-size: 16px;
+            font-weight: 600;
+            color: #ECECEC;
+            font-variant-numeric: tabular-nums;
+          }
+          .cc-set-actions {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-shrink: 0;
+          }
+          .cc-set-btn {
+            height: 32px;
+            padding: 0 12px;
+            border-radius: 8px;
+            border: 1px solid rgba(255, 255, 255, 0.13);
+            background: #242426;
+            color: #ECECEC;
+            font-size: 13px;
+            font-weight: 500;
+            cursor: pointer;
+            white-space: nowrap;
+          }
+          .cc-set-btn:hover:not(:disabled) {
+            background: #2B2B2E;
+            border-color: rgba(255, 255, 255, 0.22);
+          }
+          .cc-set-btn.is-primary {
+            background: #EAEAEA;
+            border-color: #EAEAEA;
+            color: #121213;
+          }
+          .cc-set-btn.is-primary:hover:not(:disabled) {
+            background: #FFFFFF;
+            border-color: #FFFFFF;
+          }
+          .cc-set-btn.is-danger {
+            color: #F28B82;
+            border-color: rgba(242, 139, 130, 0.28);
+            background: rgba(242, 139, 130, 0.08);
+          }
+          .cc-set-btn.is-danger:hover:not(:disabled) {
+            background: rgba(242, 139, 130, 0.16);
+          }
+          .cc-set-stats {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 8px;
+          }
+          .cc-set-stat {
+            background: #1C1C1E;
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 10px;
+            padding: 10px 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+          }
+          .cc-set-stat strong {
+            font-size: 16px;
+            font-weight: 600;
+            color: #ECECEC;
+            font-variant-numeric: tabular-nums;
+          }
+          .cc-set-stat span {
+            font-size: 12px;
+            color: #9E9E9E;
+          }
+          .cc-set-select {
+            height: 32px;
+            min-width: 190px;
+            max-width: 240px;
+            padding: 0 10px;
+            border-radius: 8px;
+            border: 1px solid rgba(255, 255, 255, 0.13);
+            background: #242426;
+            color: #ECECEC;
+            font-size: 13px;
+            cursor: pointer;
+          }
+          .cc-set-select:focus {
+            outline: none;
+            border-color: #8AB4F8;
+          }
+          .cc-set-switch {
+            position: relative;
+            flex: none;
+            width: 38px;
+            height: 22px;
+            padding: 0;
+            border-radius: 999px;
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            background: #3A3A3E;
+            cursor: pointer;
+          }
+          .cc-set-switch.is-on {
+            background: #8AB4F8;
+            border-color: #8AB4F8;
+          }
+          .cc-set-switch-thumb {
+            position: absolute;
+            top: 2px;
+            left: 2px;
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background: #ECECEC;
+            transition: transform 160ms var(--cc-ease-gemini);
+          }
+          .cc-set-switch.is-on .cc-set-switch-thumb {
+            transform: translateX(16px);
+            background: #121213;
+          }
+          .cc-set-pill-ok {
+            font-size: 12px;
+            font-weight: 500;
+            color: #6DD5A0;
+            background: rgba(109, 213, 160, 0.12);
+            padding: 2px 8px;
+            border-radius: 6px;
+            white-space: nowrap;
           }
 
           /* ---- Message Turns, Cards, Popovers & Modals ---- */

@@ -505,7 +505,12 @@ function registerStudy({
     const shell = windowOf()?.webContents;
     if (action === "style") return fs.readFileSync(path.join(__dirname, "study.css"), "utf8");
     if (action === "schoolCatalog") return getRawSchoolCatalogRows();
-    if (action === "profile") return shell.executeJavaScript("window.desktopControls.profile()");
+    if (action === "profile") {
+      const p = await shell.executeJavaScript("window.desktopControls.profile()");
+      let appVersion = "";
+      try { appVersion = require("../package.json").version || ""; } catch {}
+      return { ...(p || {}), appVersion };
+    }
     if (["btnLogout", "btnTopup", "btnRefresh"].includes(action)) {
       return shell.executeJavaScript("window.desktopControls.run(" + JSON.stringify(action) + ")");
     }

@@ -5887,21 +5887,29 @@
       } else {
         await initData();
         const aw = activeWorkspace();
-        menu.innerHTML = `<small>${esc(aw ? (aw.scope === "team" ? `团队 · ${aw.teamName} / ${aw.name}` : `个人 · ${aw.name}`) : "工作区")}</small><button data-act="wsRule">规范</button><button data-act="wsSkill">Skills</button><button data-act="wsMaterial">资料</button>${aw?.scope === "team" ? '<button data-act="syncNow">同步团队</button>' : ""}<button data-act="hub">学校公共区</button><button data-act="teams">加入 / 创建团队</button><hr><small>默认生图模型</small><select aria-label="默认生图模型">${p.models.map(([v, l]) => `<option value="${esc(v)}" ${v === p.image ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
-        menu.querySelector("select").onchange = (ev) => { if (ev.isTrusted) call("image", { model: ev.target.value }); };
+        menu.innerHTML = `<small>${esc(aw ? (aw.scope === "team" ? `团队 · ${aw.teamName} / ${aw.name}` : `个人 · ${aw.name}`) : "当前工作区")}</small><button data-act="wsAssets">工作区资料</button>${aw?.scope === "team" ? '<button data-act="syncNow">同步团队更新</button>' : ""}<hr><small>默认生图模型</small><select aria-label="默认生图模型">${(p.models || []).map(([v, l]) => `<option value="${esc(v)}" ${v === p.image ? "selected" : ""}>${esc(l)}</option>`).join("")}</select><hr><button data-act="openSettings">偏好与账号设置</button>`;
+        menu.querySelector("select").onchange = async (ev) => {
+          if (!ev.isTrusted) return;
+          await call("image", { model: ev.target.value });
+          if (typeof refreshSidebarAccount === "function") refreshSidebarAccount(true);
+        };
       }
       menu.onclick = async (ev) => {
         const act = ev.target.dataset.act;
         if (!act || !ev.isTrusted) return;
         if (act === "btnRefresh") { await call(act); return popup(b); }
         menu.hidePopover();
+        if (act === "openSettings") {
+          document.dispatchEvent(new CustomEvent("collab:openSettings", { detail: JSON.stringify({}) }));
+          return;
+        }
         if (act === "profile") { state.profAvatarColor = state.me?.user?.avatarColor || ""; showPage("profile"); return refreshMe(); }
         if (act === "hub") { state.hubDetail = null; showPage("hub"); return loadHub(); }
         if (act === "teams") { state.joinTab = "code"; return showPage("teamsJoin"); }
         if (act === "wsRule" || act === "wsSkill" || act === "wsMaterial" || act === "wsAssets") {
           const aw = activeWorkspace();
           if (aw) {
-            state.wsAssetsKind = act === "wsSkill" ? "skill" : act === "wsMaterial" ? "material" : "rule";
+            state.wsAssetsKind = act === "wsSkill" ? "skill" : act === "wsMaterial" ? "material" : act === "wsRule" ? "rule" : "";
             state.wsAssetsWsId = aw.id;
             showPage("wsAssets");
             return loadWorkspaceAssets(aw.id);
@@ -5948,33 +5956,74 @@
         if (list) { list.style.gridArea = ""; list.style.display = ""; }
         button("globe", "学校公共区", async () => { await initData(); state.hubDetail = null; showPage("hub"); await loadHub(); }, false);
       }
-      const account = document.createElement("button");
-      account.className = wide ? "acct-btn" : "acct-btn compact";
-      account.onclick = async (e) => { if (!e.isTrusted) return; try { await popup(account); } catch { notice("操作未完成，请稍后重试"); } };
-      nav.append(account);
       let cachedProfile = null;
-      const paintAccount = () => {
-        const u = state.me?.user;
-        const p = cachedProfile || { name: "", balance: "--", logout: "切换账号" };
-        const dispName = p.logout && p.logout !== "切换账号" ? p.logout : (u?.displayName || p.name || "我的账号");
-        const subLine = [u?.roleTitle, u?.school, u?.major].filter(Boolean).join(" · ") || (p.balance && p.balance !== "--" ? `余额 ${p.balance}` : "点击查看余额与资料");
-        account.title = `${dispName}${u?.school ? ` · ${u.school}` : ""}${p.balance ? ` · ${p.balance}` : ""}`;
-        account.setAttribute("aria-label", dispName);
-        if (wide) {
-          account.innerHTML = `${avatarHtml(dispName, u?.avatarColor, 28)}<div class="acct-meta"><strong>${esc(dispName)}</strong><small>${esc(subLine)}</small></div>`;
-        } else {
-          account.innerHTML = avatarHtml(dispName, u?.avatarColor, 26);
-        }
+      const emitAccountState = () => {
+        const u = state.me?.user || {};
+        const st = state.me?.stats || { teamsCount: (state.me?.teams || []).length, uploaded: 0, updates: 0, hubPublished: 0 };
+        const p = cachedProfile || { name: "", balance: "--", logout: "切换账号", image: "", models: [], appVersion: "" };
+        const dispName = p.logout && p.logout !== "切换账号" ? p.logout : (u.displayName || p.name || "我的账号");
+        const payload = {
+          displayName: dispName,
+          username: p.name || "",
+          balance: p.balance || "--",
+          logoutLabel: p.logout || "切换账号",
+          roleTitle: u.roleTitle || "",
+          school: u.school || "",
+          college: u.college || "",
+          major: u.major || "",
+          grade: u.grade || "",
+          uid: u.uid || "",
+          avatarColor: u.avatarColor || avatarColorFor(dispName),
+          stats: st,
+          imageModel: p.image || "",
+          imageModels: Array.isArray(p.models) ? p.models : [],
+          appVersion: p.appVersion || "",
+        };
+        document.dispatchEvent(new CustomEvent("collab:account", { detail: JSON.stringify(payload) }));
       };
       const syncProfile = async () => {
         cachedProfile = await call("profile").catch(() => cachedProfile);
-        paintAccount();
+        emitAccountState();
       };
-      refreshSidebarAccount = () => { if (account.isConnected) paintAccount(); };
+      refreshSidebarAccount = (forceProfile = false) => {
+        if (forceProfile) syncProfile().catch(() => {});
+        else emitAccountState();
+      };
       await syncProfile();
-      const timer = setInterval(() => { if (!account.isConnected) clearInterval(timer); else syncProfile().catch(() => {}); }, 15000);
+      if (!window.__cocollabAccountBridgeInstalled) {
+        window.__cocollabAccountBridgeInstalled = true;
+        document.addEventListener("collab:requestAccount", () => {
+          if (typeof refreshSidebarAccount === "function") refreshSidebarAccount(true);
+        });
+        document.addEventListener("collab:accountAction", async (ev) => {
+          try {
+            const req = JSON.parse(ev.detail || "{}");
+            if (req.action === "refresh") {
+              await call("btnRefresh");
+              await refreshMe().catch(() => {});
+              if (typeof refreshSidebarAccount === "function") refreshSidebarAccount(true);
+              notice("余额与账户信息已刷新");
+            } else if (req.action === "topup") {
+              await call("btnTopup");
+            } else if (req.action === "logout") {
+              if (confirm("确认退出当前账号？")) await call("btnLogout");
+            } else if (req.action === "openProfile") {
+              state.profAvatarColor = state.me?.user?.avatarColor || "";
+              showPage("profile");
+              await refreshMe();
+            } else if (req.action === "setImageModel" && typeof req.model === "string") {
+              await call("image", { model: req.model });
+              if (typeof refreshSidebarAccount === "function") refreshSidebarAccount(true);
+              notice("默认生图模型已更新");
+            }
+          } catch {
+            notice("操作未完成，请稍后重试");
+          }
+        });
+      }
+      const timer = setInterval(() => { if (!node.isConnected) clearInterval(timer); else syncProfile().catch(() => {}); }, 15000);
     } else if (role === "tools") {
-      button("tools", "工作区与团队设置", popup, false);
+      button("tools", "快捷工具与生图模型", popup, false);
     }
   }
 
