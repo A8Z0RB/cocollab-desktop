@@ -29,7 +29,7 @@ function quit(code) {
   child?.kill();
   app.exit(code);
 }
-setTimeout(() => quit(1), 95000);
+setTimeout(() => quit(1), 140000);
 
 async function startDsh() {
   const src = fs.readFileSync(path.join(root, "main.cjs"), "utf8");
@@ -313,6 +313,13 @@ app.whenReady().then(async () => {
   await clickAttr("data-cc-account-trigger", "");
   await delay(300);
   await snap("collab-unified-footer");
+
+  // Open Profile page from unified account popover to verify clean placeholder-free form
+  await clickAttr("data-cc-pop-act", "profile");
+  await delay(400);
+  await snap("collab-profile");
+  await clickAttr("data-do", "closePage");
+  await delay(300);
 
   await clickAttr("data-cc-settings-trigger", "");
   await delay(500);
